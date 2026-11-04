@@ -1,5 +1,8 @@
 //! Terminal emulation and complete-state snapshots, without host side effects.
 
+#[cfg(unix)]
+pub(crate) mod presentation;
+
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::terminal::{ClipboardWritePolicy, Mode};
@@ -43,7 +46,7 @@ impl Size {
 }
 
 /// Ordered, replayable terminal mutations. These never execute a command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Output(Vec<u8>),
     Resize(Size),
@@ -159,6 +162,27 @@ impl Engine {
         Ok(snapshot::encode(&self.terminal)
             .context("encode terminal snapshot")?
             .to_vec())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn attachment_snapshot(&self) -> Result<Vec<u8>> {
+        struct Limited(Vec<u8>);
+        impl std::io::Write for Limited {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.0.len() + bytes.len() > 64 * 1024 * 1024 {
+                    return Err(std::io::Error::other("attachment snapshot exceeds 64 MiB"));
+                }
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut bytes = Limited(Vec::new());
+        snapshot::encode_to(&self.terminal, &mut bytes)
+            .context("encode attachment snapshot (64 MiB maximum)")?;
+        Ok(bytes.0)
     }
 
     /// Rich comparison representation, not a persistence codec.

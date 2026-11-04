@@ -3,10 +3,11 @@
 A desktop workspace for terminals and coding agents, starting with a core focused
 on durable terminal state.
 
-The current build is a **headless core prototype** with detached Unix PTY workers,
-durable recordings, binary snapshots, and lossless history compaction. It can run
-shells and commands, accept input, resize live terminals, and recover recorded
-state. The desktop and coordinator are still planned. Linux is the tested platform.
+The current build has a **headless core and interactive CLI** with detached Unix
+PTY workers, a restartable coordinator, durable recordings, binary snapshots, and
+lossless history compaction. It can run shells and commands, attach to their live
+terminal state, and reconnect without restarting them. The desktop is still
+planned. Linux is the tested platform.
 
 ## Build
 
@@ -25,7 +26,63 @@ The lockfile pins the Ghostty snapshot implementation. Session stores record its
 source commit and our adapter version; incompatible codecs are rejected instead
 of opening old state with unverified semantics.
 
-## Run a live terminal
+## Create and attach to a session
+
+Start the coordinator in one terminal:
+
+```sh
+cargo run -- core /tmp/limora-demo
+```
+
+In another terminal, create a shell and attach using the `session_id` from its
+JSON receipt:
+
+```sh
+cargo run -- new /tmp/limora-demo -- /bin/sh
+cargo run -- sessions /tmp/limora-demo
+cargo run -- attach /tmp/limora-demo SESSION_ID
+```
+
+Press **Ctrl-]** to detach. Closing a client leaves the worker and shell running.
+Ended sessions remain readable until you detach. Use `attach ROOT SESSION --json`
+for a passive JSON observer that exits after publishing the final recorded state;
+it also distinguishes a disconnected worker from a recorded process exit.
+The session selector accepts its stable UUID or directory name. If copied
+recordings share a UUID, use the directory name; reconnects and controls retain
+that selector while checking the pinned recording identity.
+
+`core` creates its root if needed. An existing root must be owned by your user
+with private permissions (normally mode 0700); its parent must already exist.
+The coordinator discovers recordings in immediate child directories, including
+those created with the direct `start` command below. Damaged databases appear
+with an error in `sessions` and do not hide healthy recordings.
+Worker status probes take at most 100 ms each, with a shared 500 ms budget per
+listing. A failed or skipped sample returns `connected: false` and a
+`connection_error`; it does not establish that the process has exited. Heartbeats
+use the same short probe budget so stopped or busy workers do not force reconnects.
+
+The coordinator can be killed and restarted with the same root while shells keep
+running. Attachments reconnect automatically, pin the recording identity, and
+resume after their last fully applied event. Initial attachment restores a binary
+snapshot, including unfinished parser input, then streams committed journal events.
+Archived events remain available to reconnecting clients. A stalled viewer never
+blocks the worker's recording. The CLI renders emulator cells; it does not replay
+raw program output or terminal effects onto the host terminal.
+
+One interactive attachment controls input and geometry per session. Reconnection
+replaces its controller token; stale tokens cannot submit new controls. Other
+attachments may observe with `--json`. Direct worker commands remain available as
+administrative controls and bypass this coordinator ownership policy. Input is
+disabled while disconnected and is never queued or automatically retried. Paste
+is limited to 4096 bytes, including bracketed-paste delimiters.
+
+`new --request-id UUID` deduplicates creation, including concurrent requests and
+coordinator restarts. If a response is lost, reuse the same ID. An existing but
+incomplete directory is reported for inspection and never starts another command.
+The coordinator holds a single-instance lock and never replaces a regular file
+at `core.sock`.
+
+## Direct worker controls
 
 ```sh
 limora_live_root="$(mktemp -d)"
@@ -148,7 +205,8 @@ cargo test --workspace
 ```
 
 With `cgs`, the equivalent shortcuts are `cgs fmt-check`, `cgs lint`, and
-`cgs test`. Use `cgs test-core`, `cgs test-recovery`, or `cgs test-worker` for focused suites.
+`cgs test`. Use `cgs test-core`, `cgs test-recovery`, `cgs test-worker`, or
+`cgs test-coordinator` for focused suites.
 Run `cgs hooks-install` after cloning to install the Lefthook checks.
 
 Recovery tests cover every byte boundary in a fixture containing Unicode, escape
@@ -168,10 +226,23 @@ state and lifecycle metadata from the same SQLite transaction.
 Regressions cover termination after the original leader exits, retrying each final
 persistence stage, same-batch geometry queries, and clipboard denial responses.
 
+Coordinator tests cover duplicate and concurrent starts, coordinator replacement,
+partial parser restoration, archived update replay, slow viewers, controller
+handover and immediate detach, directory-selected reconnection with duplicate
+UUIDs, stopped workers and status deadlines, damaged recordings, private roots,
+and preservation of files at the socket path. Replica tests reject sequence gaps,
+identity changes, corrupt or incomplete snapshots, and invalid stream boundaries.
+
 ## Current limits
 
-- The core has a headless CLI; the desktop, coordinator, and streaming attach
-  interface are not available yet. Worker controls currently connect directly.
+- The native desktop is pending. The CLI view supports basic keyboard input,
+  colors, Unicode, resizing, and bracketed paste. Selection, scrollback navigation,
+  mouse reporting, IME integration, graphics, and complete text styling are pending.
+- The coordinator caps concurrent connections at 16 and recordings per root at
+  256. Requests are limited to 32 KiB, response/update frames to 512 KiB, and
+  attachment snapshots to 64 MiB. A larger terminal snapshot fails explicitly.
+  Slow connections time out and reconnect from applied state. These bounds are
+  prototype limits, not performance or resource-isolation guarantees.
 - Worker survival is tested across launcher exit, not worker death or reboot.
   Those failures preserve committed history, not the running program.
 - Forced-termination tests establish process-crash behavior, not power-loss safety.
@@ -185,5 +256,5 @@ persistence stage, same-batch geometry queries, and clipboard denial responses.
 - Offline recovery discards all terminal effects. Live execution forwards PTY
   replies, with bounded buffering, but does not provide clipboard or notifications.
 
-The implementation plans live in `docs/plans/`. Next are coordinator discovery,
-session reconnection, and streaming attach, followed by a native terminal view.
+The implementation plans live in `docs/plans/`. Next is the native terminal view
+using the shared attachment protocol, followed by workspaces and saved layouts.

@@ -27,6 +27,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Serve a private root; restarting this process never restarts its workers.
+    #[cfg(unix)]
+    Core { root: PathBuf },
+    /// Discover live and historical sessions under a coordinator root.
+    #[cfg(unix)]
+    Sessions { root: PathBuf },
+    /// Create a coordinated session. Reuse --request-id after a lost response.
+    #[cfg(unix)]
+    New {
+        root: PathBuf,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long, default_value_t = 80)]
+        cols: u16,
+        #[arg(long, default_value_t = 24)]
+        rows: u16,
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Attach interactively (Ctrl-] detaches), or observe committed state as JSON.
+    #[cfg(unix)]
+    Attach {
+        root: PathBuf,
+        session: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Start a detached PTY session in a new private directory.
     #[cfg(unix)]
     Start {
@@ -112,6 +141,54 @@ enum Command {
 /// Runs the CLI. The desktop will use the same core library.
 pub fn run() -> Result<()> {
     match Cli::parse().command {
+        #[cfg(unix)]
+        Some(Command::Core { root }) => crate::core::coordinator::serve(&root)?,
+        #[cfg(unix)]
+        Some(Command::Sessions { root }) => print_json(&crate::core::coordinator::request(
+            &root,
+            crate::core::coordinator::wire::Request::List,
+        )?)?,
+        #[cfg(unix)]
+        Some(Command::New {
+            root,
+            cwd,
+            cols,
+            rows,
+            request_id,
+            mut command,
+        }) => {
+            let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let cwd = match cwd {
+                Some(cwd) => cwd,
+                None => std::env::current_dir()?,
+            };
+            if command.is_empty() {
+                command.push(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+            }
+            let value = crate::core::coordinator::request(
+                &root,
+                crate::core::coordinator::wire::Request::Start {
+                    request_id: id.clone(),
+                    cwd: cwd
+                        .canonicalize()?
+                        .to_str()
+                        .context("coordinated cwd must be UTF-8")?
+                        .into(),
+                    size: Size::new(cols, rows)?,
+                    command,
+                },
+            )
+            .with_context(|| {
+                format!("start request {id}; reuse this request ID after uncertainty")
+            })?;
+            print_json(&value)?;
+        }
+        #[cfg(unix)]
+        Some(Command::Attach {
+            root,
+            session,
+            json,
+        }) => crate::core::attach::run(&root, &session, json)?,
         #[cfg(unix)]
         Some(Command::Start {
             directory,

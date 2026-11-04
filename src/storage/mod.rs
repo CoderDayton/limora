@@ -3,4 +3,4 @@
 mod archive;
 mod journal;
 
-pub use journal::{Compaction, Store};
+pub use journal::{Compaction, JournalEvent, Store};

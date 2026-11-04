@@ -1,4 +1,4 @@
-//! Independent Unix PTY owner. The coordinator will wrap this control API later.
+//! Independent Unix PTY owner with private controls and durable recording.
 
 pub mod protocol;
 

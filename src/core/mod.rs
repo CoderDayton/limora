@@ -1,6 +1,10 @@
 //! Durable terminal sessions, shared by offline tools and live workers.
 
 #[cfg(unix)]
+pub mod attach;
+#[cfg(unix)]
+pub mod coordinator;
+#[cfg(unix)]
 pub mod worker;
 
 use std::path::Path;

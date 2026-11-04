@@ -1,0 +1,714 @@
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use limora::core::{
+    Session,
+    attach::Replica,
+    coordinator::{
+        self,
+        wire::{self, Cursor, Packet, Request},
+    },
+    worker::protocol::{self, Request as WorkerRequest},
+};
+use limora::terminal::{Event, Size};
+use serde_json::Value;
+
+struct Harness {
+    root: tempfile::TempDir,
+    core: Child,
+}
+
+impl Harness {
+    fn new() -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let core = spawn_core(root.path())?;
+        let harness = Self { root, core };
+        wait(|| Ok(coordinator::request(harness.root.path(), Request::List).is_ok()))?;
+        Ok(harness)
+    }
+    fn start(&self, id: &str, script: &str) -> Result<Value> {
+        coordinator::request(
+            self.root.path(),
+            Request::Start {
+                request_id: id.into(),
+                cwd: self.root.path().to_str().unwrap().into(),
+                size: Size::new(30, 6)?,
+                command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            },
+        )
+    }
+    fn restart(&mut self) -> Result<()> {
+        self.core.kill()?;
+        self.core.wait()?;
+        self.core = spawn_core(self.root.path())?;
+        wait(|| Ok(coordinator::request(self.root.path(), Request::List).is_ok()))
+    }
+    fn attach(
+        &self,
+        session: &str,
+        cursor: Option<Cursor>,
+        control: bool,
+        previous_token: Option<String>,
+    ) -> Result<UnixStream> {
+        coordinator::connect(
+            self.root.path(),
+            Request::Attach {
+                session: session.into(),
+                cursor,
+                control,
+                previous_token,
+            },
+        )
+    }
+    fn control(&self, id: &str, token: Option<&str>, request: WorkerRequest) -> Result<Value> {
+        coordinator::request(
+            self.root.path(),
+            Request::Control {
+                session: id.into(),
+                token: token.map(str::to_owned),
+                request,
+            },
+        )
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Ok(entries) = std::fs::read_dir(self.root.path()) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    let _ = protocol::request(&entry.path(), WorkerRequest::Terminate);
+                    let _ = wait(|| Ok(!entry.path().join("worker.sock").exists()));
+                }
+            }
+        }
+        let _ = self.core.kill();
+        let _ = self.core.wait();
+    }
+}
+
+fn spawn_core(root: &Path) -> Result<Child> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_limora"))
+        .arg("core")
+        .arg(root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()?)
+}
+
+fn wait(mut condition: impl FnMut() -> Result<bool>) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition()? {
+        ensure!(Instant::now() < deadline, "coordinator test timed out");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+fn until(
+    stream: &mut UnixStream,
+    replica: &mut Replica,
+    mut condition: impl FnMut(&Replica) -> bool,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition(replica) {
+        ensure!(Instant::now() < deadline, "attachment test timed out");
+        replica.apply(wire::read(stream, false)?)?;
+    }
+    Ok(())
+}
+
+fn ready(stream: &mut UnixStream, replica: &mut Replica) -> Result<Option<String>> {
+    let mut token = None;
+    loop {
+        let packet = wire::read(stream, false)?;
+        if let Packet::Begin { token: value, .. } = &packet {
+            token = value.clone();
+        }
+        let ready = matches!(packet, Packet::Ready);
+        replica.apply(packet)?;
+        if ready {
+            return Ok(token);
+        }
+    }
+}
+
+fn send(harness: &Harness, id: &str, token: &str, bytes: &[u8]) -> Result<()> {
+    let receipt = harness.control(
+        id,
+        Some(token),
+        WorkerRequest::Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            bytes: bytes.into(),
+        },
+    )?;
+    ensure!(
+        receipt["delivery"] == "written",
+        "input was not fully written"
+    );
+    Ok(())
+}
+
+#[test]
+fn discovery_and_retry_do_not_duplicate_workers_across_core_restarts() -> Result<()> {
+    let mut harness = Harness::new()?;
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let script = "stty -echo; printf 'ready\\n'; IFS= read -r stop";
+    let first = harness.start(&request_id, script)?;
+    let repeated = harness.start(&request_id, script)?;
+    assert_eq!(first["session_id"], repeated["session_id"]);
+    assert_eq!(repeated["reused"], true);
+    let concurrent_id = uuid::Uuid::new_v4().to_string();
+    let (left, right) = std::thread::scope(|scope| {
+        let left = scope.spawn(|| harness.start(&concurrent_id, script));
+        let right = scope.spawn(|| harness.start(&concurrent_id, script));
+        (left.join().unwrap(), right.join().unwrap())
+    });
+    assert_eq!(left?["session_id"], right?["session_id"]);
+    let directory = PathBuf::from(first["directory"].as_str().unwrap());
+    let original = protocol::request(&directory, WorkerRequest::Status)?;
+    harness.restart()?;
+    let discovered = coordinator::request(harness.root.path(), Request::List)?;
+    assert_eq!(discovered.as_array().unwrap().len(), 2);
+    assert!(
+        discovered
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|session| session["session_id"] == first["session_id"])
+    );
+    assert_eq!(
+        protocol::request(&directory, WorkerRequest::Status)?["process"]["child_pid"],
+        original["process"]["child_pid"]
+    );
+    let second_core = Command::new(env!("CARGO_BIN_EXE_limora"))
+        .arg("core")
+        .arg(harness.root.path())
+        .output()?;
+    assert!(!second_core.status.success());
+    assert!(coordinator::request(harness.root.path(), Request::List).is_ok());
+    Ok(())
+}
+
+#[test]
+fn damaged_recordings_do_not_hide_healthy_sessions() -> Result<()> {
+    let harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
+    let broken = harness.root.path().join("broken");
+    std::fs::create_dir(&broken)?;
+    std::fs::write(broken.join("session.db"), b"damaged database")?;
+    let sessions = coordinator::request(harness.root.path(), Request::List)?;
+    assert_eq!(sessions.as_array().unwrap().len(), 2);
+    assert!(
+        sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "broken" && entry["error"].is_string())
+    );
+    let mut stream = harness.attach(started["session_id"].as_str().unwrap(), None, false, None)?;
+    ready(&mut stream, &mut Replica::default())?;
+    Ok(())
+}
+
+#[test]
+fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755))?;
+    let rejected = Command::new(env!("CARGO_BIN_EXE_limora"))
+        .arg("core")
+        .arg(root.path())
+        .output()?;
+    assert!(!rejected.status.success());
+    assert!(!root.path().join("core.sock").exists());
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let socket = root.path().join("core.sock");
+    std::fs::write(&socket, b"preserve")?;
+    let rejected = Command::new(env!("CARGO_BIN_EXE_limora"))
+        .arg("core")
+        .arg(root.path())
+        .output()?;
+    assert!(!rejected.status.success());
+    assert_eq!(std::fs::read(socket)?, b"preserve");
+    Ok(())
+}
+
+struct PausedWorkers(Vec<nix::unistd::Pid>);
+
+impl PausedWorkers {
+    fn pause(&mut self, pid: u32) -> Result<()> {
+        let pid = nix::unistd::Pid::from_raw(pid.try_into()?);
+        nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGSTOP)?;
+        self.0.push(pid);
+        Ok(())
+    }
+}
+
+impl Drop for PausedWorkers {
+    fn drop(&mut self) {
+        for &pid in &self.0 {
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGCONT);
+        }
+    }
+}
+
+#[test]
+fn stopped_workers_do_not_exhaust_listing_or_heartbeat_deadlines() -> Result<()> {
+    let harness = Harness::new()?;
+    // Resume workers before the harness tries to terminate them, including on failure.
+    let mut paused = PausedWorkers(Vec::new());
+    let mut sessions = Vec::new();
+    for _ in 0..8 {
+        let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
+        paused.pause(started["worker_pid"].as_u64().unwrap().try_into()?)?;
+        sessions.push(started);
+    }
+    let start = Instant::now();
+    let listed = coordinator::request(harness.root.path(), Request::List)?;
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(listed.as_array().unwrap().len(), sessions.len());
+    for entry in listed.as_array().unwrap() {
+        assert!(entry["session_id"].is_string());
+        assert!(entry["committed_sequence"].is_i64());
+        assert!(
+            entry["error"].is_null(),
+            "a healthy database must remain inspectable"
+        );
+        assert_eq!(entry["connected"], false);
+    }
+    let id = sessions[0]["session_id"].as_str().unwrap();
+    let mut stream = harness.attach(id, None, false, None)?;
+    let mut replica = Replica::default();
+    ready(&mut stream, &mut replica)?;
+    let start = Instant::now();
+    let mut heartbeats = 0;
+    // Read continuously with the real three-second client deadline. Delaying
+    // reads until after a stalled probe would conceal reconnection failures.
+    while start.elapsed() < Duration::from_secs(4) {
+        let packet = wire::read::<Packet>(&mut stream, false)?;
+        assert!(matches!(packet, Packet::Heartbeat { .. }));
+        assert!(!replica.apply(packet)?);
+        heartbeats += 1;
+    }
+    assert!(heartbeats >= 5);
+    Ok(())
+}
+
+#[test]
+fn attachment_restores_partial_parser_state_and_resumes_through_archives() -> Result<()> {
+    let mut harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(),
+        r"stty -echo; printf 'saved \360\237'; IFS= read -r one; printf '\231\202 first\n'; IFS= read -r two; printf 'second\n'; IFS= read -r stop")?;
+    let id = started["session_id"].as_str().unwrap();
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    let database = directory.join("session.db");
+    wait(|| {
+        Ok(Session::open_read_only(&database)?
+            .view()?
+            .terminal
+            .text
+            .contains("saved"))
+    })?;
+    let pid = protocol::request(&directory, WorkerRequest::Status)?["process"]["child_pid"].clone();
+    let mut replica = Replica::default();
+    let mut stream = harness.attach(id, None, true, None)?;
+    let token = ready(&mut stream, &mut replica)?.context("controller token")?;
+    send(&harness, id, &token, b"one\n")?;
+    until(&mut stream, &mut replica, |replica| {
+        replica
+            .view()
+            .is_ok_and(|view| view.text.contains("saved 🙂 first"))
+    })?;
+    let cursor = replica.cursor().unwrap();
+    drop(stream);
+    replica.disconnected();
+    protocol::request(
+        &directory,
+        WorkerRequest::Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            bytes: b"two\n".to_vec(),
+        },
+    )?;
+    harness.restart()?;
+    assert_eq!(
+        protocol::request(&directory, WorkerRequest::Status)?["process"]["child_pid"],
+        pid
+    );
+    let mut stream = harness.attach(id, Some(cursor), true, Some(token.clone()))?;
+    let replacement = ready(&mut stream, &mut replica)?.unwrap();
+    assert_ne!(replacement, token);
+    until(&mut stream, &mut replica, |replica| {
+        replica
+            .view()
+            .is_ok_and(|view| view.text.contains("second"))
+    })?;
+    assert_eq!(replica.view()?.text.matches("first").count(), 1);
+    assert!(
+        harness
+            .control(
+                id,
+                Some(&token),
+                WorkerRequest::Resize {
+                    size: Size::new(40, 8)?
+                }
+            )
+            .is_err()
+    );
+    send(&harness, id, &replacement, b"stop\n")?;
+    loop {
+        if replica.apply(wire::read(&mut stream, false)?)? {
+            break;
+        }
+    }
+    assert_eq!(
+        replica.view()?,
+        Session::open_read_only(&database)?.view()?.terminal
+    );
+    drop(stream);
+    replica.disconnected();
+    wait(|| Ok(Session::open(&database).is_ok()))?;
+    let mut recording = Session::open(&database)?;
+    for index in 0..40 {
+        recording.append(Event::Output(format!("archived {index}\r\n").into_bytes()))?;
+        if index == 30 {
+            recording.checkpoint()?;
+        }
+    }
+    assert!(recording.compact()?.archived_events > 0);
+    let expected = recording.view()?.terminal;
+    drop(recording);
+    let mut stream = harness.attach(id, replica.cursor(), false, None)?;
+    ready(&mut stream, &mut replica)?;
+    loop {
+        if replica.apply(wire::read(&mut stream, false)?)? {
+            break;
+        }
+    }
+    assert_eq!(replica.view()?, expected);
+    Session::open_read_only(&database)?.verify()?;
+    Ok(())
+}
+
+#[test]
+fn a_slow_controller_does_not_block_recording_or_permit_a_second_controller() -> Result<()> {
+    let harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(),
+        r"stty -echo; printf 'ready\n'; IFS= read -r go; dd if=/dev/zero bs=1024 count=256 2>/dev/null | tr '\000' x; printf '\noutput-done\n'; IFS= read -r stop")?;
+    let id = started["session_id"].as_str().unwrap();
+    let database = PathBuf::from(started["directory"].as_str().unwrap()).join("session.db");
+    wait(|| {
+        Ok(Session::open_read_only(&database)?
+            .view()?
+            .terminal
+            .text
+            .contains("ready"))
+    })?;
+    let mut frozen = harness.attach(id, None, true, None)?;
+    let Packet::Begin {
+        token: Some(token), ..
+    } = wire::read(&mut frozen, false)?
+    else {
+        anyhow::bail!("missing stream boundary");
+    };
+    let mut rejected = harness.attach(id, None, true, None)?;
+    assert!(matches!(
+        wire::read::<Packet>(&mut rejected, false)?,
+        Packet::Error { .. }
+    ));
+    send(&harness, id, &token, b"go\n")?;
+    wait(|| {
+        Ok(Session::open_read_only(&database)?
+            .view()?
+            .terminal
+            .text
+            .contains("output-done"))
+    })?;
+    // Recover with the same controller capability. Its old stream cannot retain
+    // ownership or send input after the new stream's token is issued.
+    let mut current = harness.attach(id, None, true, Some(token.clone()))?;
+    let mut replica = Replica::default();
+    let current_token = ready(&mut current, &mut replica)?.unwrap();
+    assert!(
+        harness
+            .control(
+                id,
+                Some(&token),
+                WorkerRequest::Input {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    bytes: b"wrong\n".to_vec()
+                }
+            )
+            .is_err()
+    );
+    coordinator::request(
+        harness.root.path(),
+        Request::Detach {
+            session: id.into(),
+            token: current_token.clone(),
+        },
+    )?;
+    let mut next = harness.attach(id, None, true, None)?;
+    let mut next_replica = Replica::default();
+    let next_token = ready(&mut next, &mut next_replica)?.unwrap();
+    assert!(
+        coordinator::request(
+            harness.root.path(),
+            Request::Detach {
+                session: id.into(),
+                token: current_token,
+            }
+        )
+        .is_err()
+    );
+    send(&harness, id, &next_token, b"stop\n")?;
+    loop {
+        if next_replica.apply(wire::read(&mut next, false)?)? {
+            break;
+        }
+    }
+    assert!(next_replica.view()?.text.contains("output-done"));
+    Ok(())
+}
+
+struct JsonClient {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl JsonClient {
+    fn new(root: &Path, id: &str) -> Result<Self> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_limora"))
+            .args(["attach", root.to_str().unwrap(), id, "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let output = child.stdout.take().unwrap();
+        let (sender, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                let Ok(line) = line else { break };
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self { child, lines })
+    }
+
+    fn until(&self, mut condition: impl FnMut(&Value) -> bool) -> Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let line = self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
+            let value = serde_json::from_str(&line)?;
+            if condition(&value) {
+                return Ok(value);
+            }
+        }
+    }
+}
+
+impl Drop for JsonClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn directory_selected_json_client_reconnects_despite_duplicate_session_uuids() -> Result<()> {
+    let mut harness = Harness::new()?;
+    let started = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        r"stty -echo; printf 'before\n'; IFS= read -r one; printf 'after\n'; IFS= read -r stop",
+    )?;
+    let id = started["session_id"].as_str().unwrap();
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    wait(|| {
+        Ok(Session::open_read_only(&directory.join("session.db"))?
+            .view()?
+            .terminal
+            .text
+            .contains("before"))
+    })?;
+    duplicate_recording(harness.root.path(), id)?;
+    let mut ambiguous = harness.attach(id, None, false, None)?;
+    assert!(matches!(
+        wire::read::<Packet>(&mut ambiguous, false)?,
+        Packet::Error { .. }
+    ));
+    let selector = directory.file_name().unwrap().to_str().unwrap();
+    let mut client = JsonClient::new(harness.root.path(), selector)?;
+    let initial = client.until(|value| value["state"] == "ready")?;
+    let initial_sequence = initial["sequence"].as_i64().unwrap();
+    harness.core.kill()?;
+    harness.core.wait()?;
+    client.until(|value| value["disconnected"] == true)?;
+    protocol::request(
+        &directory,
+        WorkerRequest::Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            bytes: b"one\n".to_vec(),
+        },
+    )?;
+    harness.core = spawn_core(harness.root.path())?;
+    let resumed = client.until(|value| {
+        value["terminal"]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("after"))
+    })?;
+    assert_eq!(resumed["session_id"], id);
+    assert!(resumed["sequence"].as_i64().unwrap() > initial_sequence);
+    assert_eq!(
+        resumed["terminal"]["text"]
+            .as_str()
+            .unwrap()
+            .matches("before")
+            .count(),
+        1
+    );
+    protocol::request(
+        &directory,
+        WorkerRequest::Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            bytes: b"stop\n".to_vec(),
+        },
+    )?;
+    let final_state = client.until(|value| value["ended"] == true)?;
+    assert_eq!(final_state["state"], "exited");
+    assert_eq!(final_state["process"]["phase"], "exited");
+    wait(|| Ok(client.child.try_wait()?.is_some()))?;
+    assert!(client.child.wait()?.success());
+    Ok(())
+}
+
+fn duplicate_recording(root: &Path, id: &str) -> Result<()> {
+    let duplicate = root.join("duplicate");
+    std::fs::create_dir(&duplicate)?;
+    let mut copy = Session::create(&duplicate.join("session.db"), Size::new(30, 6)?)?;
+    copy.append(Event::Output(b"different recording".to_vec()))?;
+    drop(copy);
+    rusqlite::Connection::open(duplicate.join("session.db"))?
+        .execute("UPDATE session SET id = ?1", [id])?;
+    Ok(())
+}
+
+struct PtyClient {
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    input: Box<dyn Write + Send>,
+    output: std::sync::mpsc::Receiver<Vec<u8>>,
+}
+
+impl PtyClient {
+    fn new(root: &Path, selector: &str) -> Result<Self> {
+        let pair = portable_pty::native_pty_system().openpty(portable_pty::PtySize {
+            rows: 10,
+            cols: 40,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
+        let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_limora"));
+        command.arg("attach");
+        command.arg(root);
+        command.arg(selector);
+        let child = pair.slave.spawn_command(command)?;
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader()?;
+        let input = pair.master.take_writer()?;
+        let (sender, output) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            while let Ok(count) = reader.read(&mut buffer) {
+                if count == 0 || sender.send(buffer[..count].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
+    }
+
+    fn notice(&self, text: &[u8]) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut bytes = Vec::new();
+        loop {
+            bytes.extend(
+                self.output
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))?,
+            );
+            if bytes.windows(text.len()).any(|part| part == text) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn detach(&mut self) -> Result<()> {
+        self.input.write_all(b"\x1d")?;
+        self.input.flush()?;
+        wait(|| Ok(self.child.try_wait()?.is_some()))?;
+        ensure!(
+            self.child.wait()?.success(),
+            "interactive attachment failed"
+        );
+        Ok(())
+    }
+}
+
+impl Drop for PtyClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn directory_selected_interactive_controls_survive_reconnect_and_detach() -> Result<()> {
+    let mut harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(),
+        r#"stty -echo; printf 'ready\n'; IFS= read -r value; printf 'received:%s\n' "$value"; IFS= read -r stop"#)?;
+    let id = started["session_id"].as_str().unwrap();
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    let database = directory.join("session.db");
+    duplicate_recording(harness.root.path(), id)?;
+    let selector = directory.file_name().unwrap().to_str().unwrap();
+    let mut client = PtyClient::new(harness.root.path(), selector)?;
+    client.notice(b"Connected; Ctrl-] detaches")?;
+    wait(|| Ok(Session::open_read_only(&database)?.view()?.terminal.size == Size::new(40, 9)?))?;
+    harness.core.kill()?;
+    harness.core.wait()?;
+    client.notice(b"Disconnected; reconnecting")?;
+    harness.core = spawn_core(harness.root.path())?;
+    client.notice(b"Connected; Ctrl-] detaches")?;
+    client.input.write_all(b"hello\r")?;
+    client.input.flush()?;
+    wait(|| {
+        Ok(Session::open_read_only(&database)?
+            .view()?
+            .terminal
+            .text
+            .contains("received:hello"))
+    })?;
+    client.detach()?;
+    // Detach must release the directory-selected controller immediately.
+    let mut next = PtyClient::new(harness.root.path(), selector)?;
+    next.notice(b"Connected; Ctrl-] detaches")?;
+    next.detach()?;
+    let copy = Session::open_read_only(&harness.root.path().join("duplicate/session.db"))?
+        .view()?
+        .terminal;
+    assert_eq!(copy.text, "different recording");
+    assert_eq!(copy.size, Size::new(30, 6)?);
+    Ok(())
+}

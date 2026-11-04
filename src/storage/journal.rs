@@ -28,6 +28,18 @@ pub struct Recovery {
     pub runtime: Option<serde_json::Value>,
 }
 
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct JournalEvent {
+    pub sequence: i64,
+    pub event: Event,
+}
+
+pub struct Updates {
+    pub events: Vec<JournalEvent>,
+    pub committed_sequence: i64,
+    pub runtime: Option<serde_json::Value>,
+}
+
 /// Committed archive progress. Raw history is preserved, not discarded.
 #[derive(Debug, serde::Serialize)]
 pub struct Compaction {
@@ -44,6 +56,45 @@ enum CompactBoundary {
 }
 
 impl Store {
+    pub fn head(&mut self) -> Result<(i64, Option<serde_json::Value>)> {
+        let transaction = self.connection.transaction()?;
+        let sequence =
+            transaction.query_row("SELECT sequence FROM session", [], |row| row.get(0))?;
+        let runtime = read_runtime(&transaction)?;
+        transaction.commit()?;
+        Ok((sequence, runtime))
+    }
+    /// Read a bounded, coherent committed prefix, including compressed history.
+    pub fn updates(&mut self, after: i64) -> Result<Updates> {
+        ensure!(after >= 0, "invalid attachment sequence");
+        let transaction = self.connection.transaction()?;
+        let committed_sequence: i64 =
+            transaction.query_row("SELECT sequence FROM session", [], |row| row.get(0))?;
+        ensure!(
+            after <= committed_sequence,
+            "attachment cursor is ahead of the recording"
+        );
+        let through = after.saturating_add(16).min(committed_sequence);
+        let mut events = Vec::new();
+        visit_records(&transaction, after, through, |record| {
+            events.push(JournalEvent {
+                sequence: record.sequence,
+                event: decode_record(record)?,
+            });
+            Ok(())
+        })?;
+        ensure!(
+            events.last().map_or(after, |event| event.sequence) == through,
+            "incomplete attachment journal"
+        );
+        let runtime = read_runtime(&transaction)?;
+        transaction.commit()?;
+        Ok(Updates {
+            events,
+            committed_sequence,
+            runtime,
+        })
+    }
     pub fn create(path: &Path, size: Size) -> Result<Self> {
         let engine = Engine::new(size)?;
         let snapshot = engine.snapshot()?;
@@ -506,6 +557,21 @@ fn check_sequence(connection: &Connection, expected: i64) -> Result<()> {
 }
 
 fn replay(connection: &Connection, engine: &mut Engine, after: i64, through: i64) -> Result<i64> {
+    let mut last = after;
+    visit_records(connection, after, through, |record| {
+        engine.apply(&decode_record(record)?)?;
+        last = record.sequence;
+        Ok(())
+    })?;
+    Ok(last)
+}
+
+fn visit_records(
+    connection: &Connection,
+    after: i64,
+    through: i64,
+    mut visit: impl FnMut(&Record) -> Result<()>,
+) -> Result<()> {
     let mut previous = after;
     if has_archives(connection)? {
         let mut statement = connection.prepare(
@@ -523,7 +589,8 @@ fn replay(connection: &Connection, engine: &mut Engine, after: i64, through: i64
             };
             for record in block.decode()? {
                 if record.sequence > after && record.sequence <= through {
-                    apply_record(engine, previous, &record)?;
+                    validate_record(previous, &record)?;
+                    visit(&record)?;
                     previous = record.sequence;
                 }
             }
@@ -540,13 +607,18 @@ fn replay(connection: &Connection, engine: &mut Engine, after: i64, through: i64
             payload: row.get(2)?,
             digest: row.get(3)?,
         };
-        apply_record(engine, previous, &record)?;
+        validate_record(previous, &record)?;
+        visit(&record)?;
         previous = record.sequence;
     }
-    Ok(previous)
+    ensure!(
+        previous == through,
+        "journal ends before sequence {through}"
+    );
+    Ok(())
 }
 
-fn apply_record(engine: &mut Engine, previous: i64, record: &Record) -> Result<()> {
+fn validate_record(previous: i64, record: &Record) -> Result<()> {
     let Record {
         sequence,
         kind,
@@ -558,13 +630,18 @@ fn apply_record(engine: &mut Engine, previous: i64, record: &Record) -> Result<(
         "journal sequence gap after {previous}"
     );
     verify_checksum(*sequence, kind, payload, digest)?;
+    Ok(())
+}
+
+fn decode_record(record: &Record) -> Result<Event> {
+    let Record { kind, payload, .. } = record;
     let event = match kind.as_str() {
         "output" => Event::Output(payload.clone()),
         "resize" => Event::Resize(serde_json::from_slice(payload).context("decode resize event")?),
         _ => bail!("unsupported journal event {kind}"),
     };
-    engine.apply(&event)?;
-    Ok(())
+    event.validate()?;
+    Ok(event)
 }
 
 fn encode_event(event: &Event) -> Result<(&'static str, Vec<u8>)> {
