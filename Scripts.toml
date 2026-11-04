@@ -1,0 +1,17 @@
+
+[global_env]
+
+[scripts]
+cargo-run = "cargo run"
+dev = "cargo run"
+build = { command = "cargo build", env = { RUST_LOG = "info" } }
+release = "cargo build --release"
+test = { command = "cargo test", env = { RUST_LOG = "warn" } }
+doc = "cargo doc --no-deps --open"
+fmt = "cargo fmt --all"
+fmt-check = "cargo fmt --all -- --check"
+lint = "cargo clippy --workspace --all-targets -- -D warnings"
+hooks-install = "lefthook install"
+test-core = "cargo test --lib --test session_store --test terminal_recovery --test compaction"
+test-recovery = "cargo test --lib --test crash_recovery --test worker"
+test-worker = "cargo test --test worker"

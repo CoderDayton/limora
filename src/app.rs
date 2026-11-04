@@ -1,0 +1,266 @@
+//! Headless tools for exercising the durable terminal core.
+
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{CommandFactory, Parser, Subcommand};
+use serde::Serialize;
+
+use crate::core::Session;
+#[cfg(unix)]
+use crate::core::worker::{
+    self,
+    protocol::{self, Request},
+};
+use crate::terminal::{Event, MAX_OUTPUT_BYTES, Size};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Limora — durable terminal workspaces (headless prototype)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Start a detached PTY session in a new private directory.
+    #[cfg(unix)]
+    Start {
+        directory: PathBuf,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long, default_value_t = 80)]
+        cols: u16,
+        #[arg(long, default_value_t = 24)]
+        rows: u16,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Inspect a live worker, or its last persisted process state if disconnected.
+    #[cfg(unix)]
+    Status { directory: PathBuf },
+    /// Send up to 4096 input bytes from stdin. Never automatically retries input.
+    #[cfg(unix)]
+    Send {
+        directory: PathBuf,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Inspect a durable input receipt without sending input again.
+    #[cfg(unix)]
+    InputReceipt {
+        directory: PathBuf,
+        request_id: String,
+    },
+    /// Resize a live PTY and durably record its terminal dimensions.
+    #[cfg(unix)]
+    SetSize {
+        directory: PathBuf,
+        #[arg(long)]
+        cols: u16,
+        #[arg(long)]
+        rows: u16,
+    },
+    /// Explicitly terminate the live session's foreground process group.
+    #[cfg(unix)]
+    Terminate { directory: PathBuf },
+    #[cfg(unix)]
+    #[command(name = "_worker", hide = true)]
+    Worker {
+        directory: PathBuf,
+        #[arg(long)]
+        cwd: PathBuf,
+        #[arg(long)]
+        cols: u16,
+        #[arg(long)]
+        rows: u16,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Create a terminal recording. Never overwrites an existing file.
+    Init {
+        database: PathBuf,
+        #[arg(long, default_value_t = 80)]
+        cols: u16,
+        #[arg(long, default_value_t = 24)]
+        rows: u16,
+    },
+    /// Journal raw terminal output from stdin; emit a JSON receipt after each commit.
+    Record { database: PathBuf },
+    /// Inspect recovered state as JSON, without executing terminal escape sequences.
+    Show { database: PathBuf },
+    /// Record an offline emulator resize. Use set-size for a live worker.
+    Resize {
+        database: PathBuf,
+        #[arg(long)]
+        cols: u16,
+        #[arg(long)]
+        rows: u16,
+    },
+    /// Save and verify a complete binary terminal snapshot. Retains the journal.
+    Checkpoint { database: PathBuf },
+    /// Losslessly compress older events, retaining two recent checkpoints.
+    Compact { database: PathBuf },
+    /// Verify all journal checksums and compare snapshots against full replay.
+    Verify { database: PathBuf },
+}
+
+/// Runs the CLI. The desktop will use the same core library.
+pub fn run() -> Result<()> {
+    match Cli::parse().command {
+        #[cfg(unix)]
+        Some(Command::Start {
+            directory,
+            cwd,
+            cols,
+            rows,
+            command,
+        }) => {
+            print_json(&worker::launch(
+                &directory,
+                &cwd.unwrap_or(std::env::current_dir()?),
+                Size::new(cols, rows)?,
+                command,
+            )?)?;
+        }
+        #[cfg(unix)]
+        Some(Command::Worker {
+            directory,
+            cwd,
+            cols,
+            rows,
+            command,
+        }) => {
+            worker::run(&directory, &cwd, Size::new(cols, rows)?, command)?;
+        }
+        #[cfg(unix)]
+        Some(Command::Status { directory }) => print_json(&worker::status(&directory)?)?,
+        #[cfg(unix)]
+        Some(Command::Send {
+            directory,
+            request_id,
+        }) => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(protocol::MAX_INPUT as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            anyhow::ensure!(
+                !bytes.is_empty() && bytes.len() <= protocol::MAX_INPUT,
+                "input must contain 1..={} bytes",
+                protocol::MAX_INPUT
+            );
+            let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            // Print the ID on error too, so an ambiguous response can be looked up.
+            let receipt = protocol::request(
+                &directory,
+                Request::Input {
+                    id: id.clone(),
+                    bytes,
+                },
+            )
+            .with_context(|| {
+                format!("input request {id}; query input-receipt before sending again")
+            })?;
+            print_json(&receipt)?;
+        }
+        #[cfg(unix)]
+        Some(Command::InputReceipt {
+            directory,
+            request_id,
+        }) => {
+            let receipt = match protocol::request(
+                &directory,
+                Request::Receipt {
+                    id: request_id.clone(),
+                },
+            ) {
+                Ok(receipt) => receipt,
+                Err(_) => Session::open_read_only(&directory.join("session.db"))?
+                    .input_receipt(&request_id)?
+                    .unwrap_or(serde_json::Value::Null),
+            };
+            print_json(&receipt)?;
+        }
+        #[cfg(unix)]
+        Some(Command::SetSize {
+            directory,
+            cols,
+            rows,
+        }) => print_json(&protocol::request(
+            &directory,
+            Request::Resize {
+                size: Size::new(cols, rows)?,
+            },
+        )?)?,
+        #[cfg(unix)]
+        Some(Command::Terminate { directory }) => {
+            print_json(&protocol::request(&directory, Request::Terminate)?)?
+        }
+        None => {
+            Cli::command().print_help()?;
+            println!();
+        }
+        Some(Command::Init {
+            database,
+            cols,
+            rows,
+        }) => {
+            let session = Session::create(&database, Size::new(cols, rows)?)?;
+            print_json(&session.view()?)?;
+        }
+        Some(Command::Record { database }) => {
+            let mut session = Session::open(&database)?;
+            let mut input = io::stdin().lock();
+            let mut buffer = vec![0; MAX_OUTPUT_BYTES];
+            loop {
+                let count = match input.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => count,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error).context("read terminal output from stdin"),
+                };
+                let sequence = session.append(Event::Output(buffer[..count].to_vec()))?;
+                print_json(&serde_json::json!({ "committed_sequence": sequence }))?;
+            }
+        }
+        Some(Command::Show { database }) => {
+            print_json(&Session::open_read_only(&database)?.view()?)?;
+        }
+        Some(Command::Resize {
+            database,
+            cols,
+            rows,
+        }) => {
+            let mut session = Session::open(&database)?;
+            session.append(Event::Resize(Size::new(cols, rows)?))?;
+            print_json(&session.view()?)?;
+        }
+        Some(Command::Checkpoint { database }) => {
+            let mut session = Session::open(&database)?;
+            session.checkpoint()?;
+            print_json(&serde_json::json!({ "checkpoint_sequence": session.sequence() }))?;
+        }
+        Some(Command::Verify { database }) => {
+            let mut session = Session::open_read_only(&database)?;
+            session.verify()?;
+            print_json(&serde_json::json!({ "verified_sequence": session.sequence() }))?;
+        }
+        Some(Command::Compact { database }) => {
+            let mut session = Session::open(&database)?;
+            print_json(&session.compact()?)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_json(value: &impl Serialize) -> Result<()> {
+    let mut output = io::stdout().lock();
+    serde_json::to_writer(&mut output, value)?;
+    writeln!(output)?;
+    output.flush()?;
+    Ok(())
+}

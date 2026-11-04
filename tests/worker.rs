@@ -1,0 +1,467 @@
+#![cfg(unix)]
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use limora::core::{
+    Session,
+    worker::{
+        self,
+        protocol::{self, Request},
+    },
+};
+use limora::terminal::Size;
+use serde_json::Value;
+
+struct Live {
+    directory: PathBuf,
+    _root: tempfile::TempDir,
+}
+
+impl Live {
+    fn start(script: &str) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        let directory = root.path().join("s");
+        let output = cli(&[
+            "start",
+            directory.to_str().unwrap(),
+            "--cwd",
+            root.path().to_str().unwrap(),
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+        ])?;
+        ensure!(
+            output.status.success(),
+            "start failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let receipt: Value = serde_json::from_slice(&output.stdout)?;
+        ensure!(
+            receipt["worker_pid"].as_u64().is_some(),
+            "missing readiness receipt"
+        );
+        Ok(Self {
+            directory,
+            _root: root,
+        })
+    }
+
+    fn view(&self) -> Result<limora::core::SessionView> {
+        Session::open_read_only(&self.directory.join("session.db"))?.view()
+    }
+
+    fn wait_text(&self, text: &str) -> Result<()> {
+        wait(|| Ok(self.view()?.terminal.text.contains(text)))
+    }
+
+    fn wait_exit(&self) -> Result<()> {
+        wait(|| {
+            Ok(self
+                .view()?
+                .last_process
+                .as_ref()
+                .is_some_and(|runtime| runtime["phase"] == "exited"))
+        })
+    }
+
+    fn send(&self, id: &str, bytes: &[u8]) -> Result<Value> {
+        protocol::request(
+            &self.directory,
+            Request::Input {
+                id: id.into(),
+                bytes: bytes.into(),
+            },
+        )
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = protocol::request(&self.directory, Request::Terminate);
+        let _ = wait(|| Ok(protocol::request(&self.directory, Request::Status).is_err()));
+    }
+}
+
+fn cli(args: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_limora"))
+        .args(args)
+        .output()?)
+}
+
+fn wait(mut condition: impl FnMut() -> Result<bool>) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if condition()? {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "worker did not reach expected state before deadline"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn detached_worker_records_after_launcher_exits_and_saves_exit_status() -> Result<()> {
+    let live = Live::start(
+        "test -t 0 && test -t 1 || exit 99; printf 'before\\n'; sleep 0.15; pwd; printf 'after\\n'; exit 7",
+    )?;
+    live.wait_text("before")?;
+    assert!(
+        worker::status(&live.directory)?["connected"]
+            .as_bool()
+            .unwrap()
+    );
+    live.wait_exit()?;
+    let view = live.view()?;
+    assert!(view.terminal.text.contains("after"));
+    assert!(
+        view.terminal
+            .text
+            .contains(live._root.path().to_str().unwrap())
+    );
+    assert_eq!(view.last_process.as_ref().unwrap()["exit_code"], 7);
+    assert!(
+        !worker::status(&live.directory)?["connected"]
+            .as_bool()
+            .unwrap()
+    );
+    Session::open_read_only(&live.directory.join("session.db"))?.verify()?;
+    Ok(())
+}
+
+#[test]
+fn input_receipts_prevent_duplicate_delivery_and_survive_exit() -> Result<()> {
+    let live = Live::start(
+        "stty -echo; printf 'ready\\n'; IFS= read -r first; printf 'got:%s\\n' \"$first\"; IFS= read -r second; printf 'next:%s\\n' \"$second\"",
+    )?;
+    live.wait_text("ready")?;
+    let snapshot = Session::open_read_only(&live.directory.join("session.db"))?;
+    let snapshot_before = snapshot.view()?;
+    assert!(Session::open(&live.directory.join("session.db")).is_err());
+    let id = uuid::Uuid::new_v4().to_string();
+    let receipt = live.send(&id, b"hello\n")?;
+    assert_eq!(receipt["delivery"], "written");
+    assert_eq!(live.send(&id, b"hello\n")?, receipt);
+    live.wait_text("got:hello")?;
+    live.send(&uuid::Uuid::new_v4().to_string(), b"world\n")?;
+    live.wait_exit()?;
+    assert!(live.view()?.terminal.text.contains("next:world"));
+    let output = cli(&["input-receipt", live.directory.to_str().unwrap(), &id])?;
+    assert!(output.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, receipt);
+    assert_eq!(snapshot.view()?, snapshot_before);
+    Ok(())
+}
+
+#[test]
+fn live_resize_changes_kernel_and_recorded_dimensions() -> Result<()> {
+    let live = Live::start("stty -echo; printf 'ready\\n'; IFS= read -r go; stty size")?;
+    live.wait_text("ready")?;
+    let response = protocol::request(
+        &live.directory,
+        Request::Resize {
+            size: Size::new(100, 40)?,
+        },
+    )?;
+    assert_eq!(response["applied"], true);
+    live.send(&uuid::Uuid::new_v4().to_string(), b"go\n")?;
+    live.wait_exit()?;
+    let view = live.view()?;
+    assert!(view.terminal.text.contains("40 100"));
+    assert_eq!(view.terminal.size, Size::new(100, 40)?);
+    Ok(())
+}
+
+#[test]
+fn terminal_query_replies_are_sent_only_during_live_execution() -> Result<()> {
+    // Read the cursor report without line buffering or echo. The reply must
+    // originate from the committed live output, not from later inspection.
+    let live = Live::start(
+        "stty raw -echo min 1 time 0; printf '\\033[6n'; reply=$(dd bs=1 count=6 2>/dev/null); printf '\\r\\nreply:%s\\r\\n' \"$reply\"",
+    )?;
+    live.wait_exit()?;
+    assert!(live.view()?.terminal.text.contains("reply:"));
+    let before = live.view()?;
+    for _ in 0..2 {
+        let mut session = Session::open_read_only(&live.directory.join("session.db"))?;
+        session.verify()?;
+        assert_eq!(session.view()?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_clients_and_storage_failures_do_not_end_the_worker() -> Result<()> {
+    let live = Live::start(
+        "stty -echo; printf 'ready\\n'; IFS= read -r go; printf 'saved-after-pause\\n'; IFS= read -r stop",
+    )?;
+    live.wait_text("ready")?;
+    let mut bad = std::os::unix::net::UnixStream::connect(live.directory.join("worker.sock"))?;
+    bad.write_all(&u32::MAX.to_be_bytes())?;
+    drop(bad);
+    let database = live.directory.join("session.db");
+    let connection = rusqlite::Connection::open(&database)?;
+    connection.execute_batch("CREATE TRIGGER reject_output BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test storage failure'); END;")?;
+    live.send(&uuid::Uuid::new_v4().to_string(), b"go\n")?;
+    wait(|| Ok(!protocol::request(&live.directory, Request::Status)?["paused_error"].is_null()))?;
+    assert!(!live.view()?.terminal.text.contains("saved-after-pause"));
+    connection.execute_batch("DROP TRIGGER reject_output")?;
+    live.wait_text("saved-after-pause")?;
+    assert_eq!(
+        live.view()?
+            .terminal
+            .text
+            .matches("saved-after-pause")
+            .count(),
+        1
+    );
+    protocol::request(&live.directory, Request::Terminate)?;
+    live.wait_exit()?;
+    assert!(live.view()?.last_process.as_ref().unwrap()["signal"].is_string());
+    Ok(())
+}
+
+#[test]
+fn killed_worker_leaves_history_and_releases_writer_without_respawning() -> Result<()> {
+    let live = Live::start("stty -echo; printf 'durable-ready\\n'; IFS= read -r stop")?;
+    live.wait_text("durable-ready")?;
+    let status = protocol::request(&live.directory, Request::Status)?;
+    let pid = status["process"]["worker_pid"]
+        .as_u64()
+        .context("worker pid")?;
+    let before = live.view()?;
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid as i32),
+        nix::sys::signal::Signal::SIGKILL,
+    )?;
+    wait(|| Ok(Session::open(&live.directory.join("session.db")).is_ok()))?;
+    assert_eq!(live.view()?, before);
+    let status = worker::status(&live.directory)?;
+    assert_eq!(status["connected"], false);
+    assert_eq!(status["process_liveness"], "unknown");
+    Session::open_read_only(&live.directory.join("session.db"))?.verify()?;
+    Ok(())
+}
+
+#[test]
+fn failed_spawn_is_recorded_and_existing_sessions_are_never_overwritten() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let directory = root.path().join("failed");
+    let output = cli(&[
+        "start",
+        directory.to_str().unwrap(),
+        "--",
+        "/limora/command/does-not-exist",
+    ])?;
+    assert!(!output.status.success());
+    let before = Session::open_read_only(&directory.join("session.db"))?.view()?;
+    assert_eq!(before.last_process.as_ref().unwrap()["phase"], "failed");
+    let repeated = cli(&[
+        "start",
+        directory.to_str().unwrap(),
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo must-not-run",
+    ])?;
+    assert!(!repeated.status.success());
+    assert_eq!(
+        Session::open_read_only(&directory.join("session.db"))?.view()?,
+        before
+    );
+    Ok(())
+}
+
+#[test]
+fn uncertain_input_receipt_does_not_cause_redelivery() -> Result<()> {
+    let live = Live::start(
+        "stty -echo; printf 'ready\\n'; IFS= read -r first; printf 'got:%s\\n' \"$first\"; IFS= read -r second; printf 'next:%s\\n' \"$second\"",
+    )?;
+    live.wait_text("ready")?;
+    let connection = rusqlite::Connection::open(live.directory.join("session.db"))?;
+    connection.execute_batch("CREATE TRIGGER fail_receipt BEFORE UPDATE ON input_receipts BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END;")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(live.send(&id, b"first\n").is_err());
+    let receipt = protocol::request(&live.directory, Request::Receipt { id: id.clone() })?;
+    assert_eq!(receipt["delivery"], "uncertain");
+    connection.execute_batch("DROP TRIGGER fail_receipt")?;
+    live.wait_text("got:first")?;
+    assert_eq!(live.send(&id, b"first\n")?["delivery"], "written");
+    live.send(&uuid::Uuid::new_v4().to_string(), b"second\n")?;
+    live.wait_exit()?;
+    assert!(live.view()?.terminal.text.contains("next:second"));
+    Ok(())
+}
+
+#[test]
+fn output_column_mode_resizes_the_live_pty() -> Result<()> {
+    let live = Live::start(
+        r"stty -echo; printf '\033[?40h\033[?3hmode-ready\n'; IFS= read -r go; stty size",
+    )?;
+    live.wait_text("mode-ready")?;
+    assert_eq!(live.view()?.terminal.size, Size::new(132, 24)?);
+    live.send(&uuid::Uuid::new_v4().to_string(), b"go\n")?;
+    live.wait_exit()?;
+    assert!(live.view()?.terminal.text.contains("24 132"));
+    Ok(())
+}
+
+#[test]
+fn slow_frame_cannot_indefinitely_block_recording() -> Result<()> {
+    let live = Live::start("printf 'ready\\n'; sleep 0.15; printf 'continued\\n'; sleep 0.5")?;
+    live.wait_text("ready")?;
+    let stream = std::os::unix::net::UnixStream::connect(live.directory.join("worker.sock"))?;
+    let sender = std::thread::spawn(move || {
+        let mut stream = stream;
+        for byte in 100_u32.to_be_bytes().into_iter().chain([b' '; 40]) {
+            if stream.write_all(&[byte]).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    });
+    let start = Instant::now();
+    live.wait_text("continued")?;
+    assert!(start.elapsed() < Duration::from_secs(2));
+    sender.join().unwrap();
+    live.wait_exit()?;
+    Ok(())
+}
+
+#[test]
+fn terminate_reaches_descendants_after_the_original_leader_exits() -> Result<()> {
+    let live = Live::start(r#"trap '' HUP; sleep 60 & printf 'descendant:%s\n' "$!"; exit 0"#)?;
+    live.wait_text("descendant:")?;
+    wait(|| {
+        Ok(protocol::request(&live.directory, Request::Status)?["process"]["phase"] == "draining")
+    })?;
+    let text = live.view()?.terminal.text;
+    let descendant: i32 = text
+        .split("descendant:")
+        .nth(1)
+        .context("descendant pid")?
+        .split_whitespace()
+        .next()
+        .context("missing pid")?
+        .parse()?;
+    protocol::request(&live.directory, Request::Terminate)?;
+    let result = live.wait_exit();
+    if result.is_err() {
+        // Clean up the known long-lived test child if the regression returns.
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(descendant),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+        let _ = live.wait_exit();
+    }
+    result?;
+    assert_eq!(live.view()?.last_process.as_ref().unwrap()["exit_code"], 0);
+    Ok(())
+}
+
+#[test]
+fn final_persistence_failures_pause_and_retry_without_losing_normal_exit() -> Result<()> {
+    for stage in ["snapshot", "draining", "exited"] {
+        let live = Live::start(
+            "stty -echo; printf 'ready\\n'; IFS= read -r go; printf 'final-output\\n'; exit 7",
+        )?;
+        live.wait_text("ready")?;
+        let connection = rusqlite::Connection::open(live.directory.join("session.db"))?;
+        let trigger = if stage == "snapshot" {
+            "CREATE TRIGGER fail_final BEFORE INSERT ON snapshots BEGIN SELECT RAISE(ABORT, 'final snapshot failure'); END;".to_owned()
+        } else {
+            format!(
+                "CREATE TRIGGER fail_final BEFORE UPDATE ON runtime WHEN json_extract(NEW.payload, '$.phase') = '{stage}' BEGIN SELECT RAISE(ABORT, 'final lifecycle failure'); END;"
+            )
+        };
+        connection.execute_batch(&trigger)?;
+        live.send(&uuid::Uuid::new_v4().to_string(), b"finish\n")?;
+        let paused = wait(|| {
+            Ok(!protocol::request(&live.directory, Request::Status)?["paused_error"].is_null())
+        });
+        if let Err(error) = paused {
+            connection.execute_batch("DROP TRIGGER fail_final")?;
+            return Err(error)
+                .with_context(|| format!("worker disconnected during {stage} persistence"));
+        }
+        let status = protocol::request(&live.directory, Request::Status)?;
+        assert_ne!(status["process"]["phase"], "failed");
+        assert_ne!(status["process"]["phase"], "exited");
+        assert_eq!(status["process"]["exit_code"], 7);
+        if stage == "exited" {
+            // The checkpoint already committed. Retrying the lifecycle write
+            // must not require another successful checkpoint insertion.
+            connection.execute_batch("CREATE TRIGGER block_repeat BEFORE INSERT ON snapshots BEGIN SELECT RAISE(ABORT, 'checkpoint already saved'); END;")?;
+        }
+        connection.execute_batch("DROP TRIGGER fail_final")?;
+        live.wait_exit()?;
+        let final_view = live.view()?;
+        assert!(final_view.terminal.text.contains("final-output"));
+        let runtime = final_view.last_process.as_ref().unwrap();
+        assert_eq!(runtime["phase"], "exited");
+        assert_eq!(runtime["exit_code"], 7);
+        assert!(runtime["error"].is_null());
+        Session::open_read_only(&live.directory.join("session.db"))?.verify()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn live_size_reports_and_clipboard_denials_reach_the_program() -> Result<()> {
+    let initial = b"\x1b[8;24;80t";
+    let columns = b"\x1b[8;40;132t";
+    let denied = b"\x1b]5522;type=write:status=EPERM:id=blocked\x1b\\";
+    let script = format!(
+        r#"
+        stty raw -echo min 1 time 0
+        printf '\033[18t'
+        reply=$(dd bs=1 count={} 2>/dev/null | od -An -tx1 | tr -d ' \n')
+        printf '\r\ninitial:%s\r\n' "$reply"
+        IFS= read -r go
+        printf '\033[?40h\033[?3h\033[18t'
+        reply=$(dd bs=1 count={} 2>/dev/null | od -An -tx1 | tr -d ' \n')
+        printf '\r\ncolumns:%s\r\n' "$reply"
+        printf '\033]5522;type=write:id=blocked\033\\\033]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\033\\\033]5522;type=wdata\033\\'
+        reply=$(dd bs=1 count={} 2>/dev/null | od -An -tx1 | tr -d ' \n')
+        printf '\r\nclipboard:%s\r\n' "$reply"
+    "#,
+        initial.len(),
+        columns.len(),
+        denied.len()
+    );
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+    let live = Live::start(&script)?;
+    live.wait_text(&format!("initial:{}", hex(initial)))?;
+    protocol::request(
+        &live.directory,
+        Request::Resize {
+            size: Size::new(100, 40)?,
+        },
+    )?;
+    live.send(&uuid::Uuid::new_v4().to_string(), b"\n")?;
+    live.wait_exit()?;
+    let view = live.view()?;
+    assert!(
+        view.terminal
+            .text
+            .contains(&format!("columns:{}", hex(columns)))
+    );
+    assert!(
+        view.terminal
+            .text
+            .contains(&format!("clipboard:{}", hex(denied)))
+    );
+    assert_eq!(view.terminal.size, Size::new(132, 40)?);
+    assert_eq!(view.last_process.as_ref().unwrap()["exit_code"], 0);
+    Session::open_read_only(&live.directory.join("session.db"))?.verify()?;
+    Ok(())
+}

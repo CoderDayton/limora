@@ -1,0 +1,13 @@
+# Configuration: https://lefthook.dev/configuration/
+pre-commit:
+  parallel: true
+  commands:
+    fmt:
+      run: cargo fmt --all -- --check
+    clippy:
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+pre-push:
+  commands:
+    test:
+      run: cargo test --workspace

@@ -1,0 +1,316 @@
+//! Terminal emulation and complete-state snapshots, without host side effects.
+
+use anyhow::{Context, Result, ensure};
+use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
+use ghostty_vt::terminal::{ClipboardWritePolicy, Mode};
+use ghostty_vt::{Terminal, TerminalOptions, snapshot};
+use serde::{Deserialize, Serialize};
+
+/// Maximum output batch accepted as one durable event.
+pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const CONTINUATION_BYTES: usize = 65 * 1024 * 1024;
+const MAX_CELLS: u32 = 1_000_000;
+// DECCOLM resizes inside Ghostty without an Event::Resize or a host callback.
+// Its widest grid is 132 columns. Reserve that width even for narrow requests
+// so every accepted size stays bounded before any output-driven allocation.
+const OUTPUT_RESIZE_COLS: u16 = 132;
+
+/// Emulator dimensions, bounded before allocation, including DECCOLM resizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl Size {
+    pub fn new(cols: u16, rows: u16) -> Result<Self> {
+        let size = Self { cols, rows };
+        size.validate()?;
+        Ok(size)
+    }
+
+    pub fn validate(self) -> Result<()> {
+        ensure!(
+            self.cols > 0 && self.rows > 0,
+            "terminal dimensions must be nonzero"
+        );
+        ensure!(
+            u32::from(self.cols.max(OUTPUT_RESIZE_COLS)) * u32::from(self.rows) <= MAX_CELLS,
+            "terminal dimensions exceed the prototype's 1,000,000-cell limit (reserving at least 132 columns for output-driven resizes)"
+        );
+        Ok(())
+    }
+}
+
+/// Ordered, replayable terminal mutations. These never execute a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Output(Vec<u8>),
+    Resize(Size),
+}
+
+impl Event {
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Output(bytes) => ensure!(
+                !bytes.is_empty() && bytes.len() <= MAX_OUTPUT_BYTES,
+                "output events must contain 1..={MAX_OUTPUT_BYTES} bytes"
+            ),
+            Self::Resize(size) => size.validate()?,
+        }
+        Ok(())
+    }
+}
+
+/// Exact adapter and engine identity required to read this prototype's stores.
+pub fn codec_id() -> String {
+    format!(
+        "limora-ghostty-v1:{}",
+        ghostty_vt::build_info::pinned_commit()
+    )
+}
+
+/// A terminal whose queued effects are discarded. Safe for offline replay.
+pub struct Engine {
+    terminal: Terminal,
+    reported_size: Size,
+}
+
+impl Engine {
+    pub fn new(size: Size) -> Result<Self> {
+        size.validate()?;
+        let mut terminal = Terminal::new(TerminalOptions {
+            cols: size.cols,
+            rows: size.rows,
+            ..Default::default()
+        })
+        .context("create terminal emulator")?;
+        let reported_size = configure(&mut terminal)?;
+        Ok(Self {
+            terminal,
+            reported_size,
+        })
+    }
+
+    pub fn restore(bytes: &[u8]) -> Result<Self> {
+        let mut decoder = snapshot::Decoder::from_slice(bytes);
+        decoder.set_max_continuation_bytes(CONTINUATION_BYTES)?;
+        decoder.set_retain_continuation(true)?;
+        let mut terminal = decoder.decode().context("decode terminal snapshot")?;
+        Size::new(terminal.cols()?, terminal.rows()?)?;
+        let reported_size = configure(&mut terminal)?;
+        terminal.events().for_each(drop);
+        Ok(Self {
+            terminal,
+            reported_size,
+        })
+    }
+
+    pub fn apply(&mut self, event: &Event) -> Result<()> {
+        self.apply_with_replies(event, false).map(|_| ())
+    }
+
+    pub(crate) fn apply_live(&mut self, event: &Event) -> Result<Vec<Vec<u8>>> {
+        self.apply_with_replies(event, true)
+    }
+
+    fn apply_with_replies(&mut self, event: &Event, live: bool) -> Result<Vec<Vec<u8>>> {
+        event.validate()?;
+        match event {
+            Event::Output(bytes) => {
+                // The pinned engine changes columns on SM/RM and mode restore
+                // (CSI h/l/r). Split at those action boundaries so a query later
+                // in this same batch sees the new geometry. This also handles
+                // sequences split across events without introducing a VT parser.
+                for chunk in bytes.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
+                    self.terminal.vt_write(chunk);
+                    if self.size()? != self.reported_size {
+                        self.reported_size = refresh_geometry(&mut self.terminal)?;
+                    }
+                }
+            }
+            Event::Resize(size) => {
+                self.terminal.resize(size.cols, size.rows, 0, 0)?;
+                self.reported_size = *size;
+            }
+        }
+        // Query replies, clipboard writes, bells, and notifications must never
+        // escape offline replay. Live PTY effects need a separate execution path.
+        let replies = self
+            .terminal
+            .events()
+            .filter_map(|event| match event {
+                ghostty_vt::Event::PtyWrite(bytes) if live => Some(bytes),
+                _ => None,
+            })
+            .collect();
+        ensure!(
+            !self.terminal.has_vt_processing_error()?,
+            "terminal processing failed; reopen from the durable journal"
+        );
+        // Also enforce the invariant during journal replay, so verification
+        // cannot report success for a terminal that inspection would reject.
+        self.size()?;
+        Ok(replies)
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>> {
+        self.size()?;
+        Ok(snapshot::encode(&self.terminal)
+            .context("encode terminal snapshot")?
+            .to_vec())
+    }
+
+    /// Rich comparison representation, not a persistence codec.
+    pub fn comparison_state(&self) -> Result<Vec<u8>> {
+        let options = FormatterOptions::new()
+            .with_format(Format::Vt)
+            .with_palette(true)
+            .with_modes(true)
+            .with_scrolling_region(true)
+            .with_tabstops(true)
+            .with_pwd(true)
+            .with_keyboard(true)
+            .with_cursor(true)
+            .with_style(true)
+            .with_hyperlink(true)
+            .with_protection(true)
+            .with_kitty_keyboard(true)
+            .with_charsets(true);
+        let mut bytes = Vec::new();
+        Formatter::new(&self.terminal, options)?.format_to(&mut bytes)?;
+        bytes.extend(self.terminal.continuation()?);
+        Ok(bytes)
+    }
+
+    pub fn view(&self) -> Result<TerminalView> {
+        let size = self.size()?;
+        let options = FormatterOptions::new()
+            .with_format(Format::Plain)
+            .with_trim(true);
+        // Streaming also handles a blank screen: the binding's allocating
+        // formatter treats a valid null/zero-length result as an allocation error.
+        let mut text = Vec::new();
+        Formatter::new(&self.terminal, options)?.format_to(&mut text)?;
+        Ok(TerminalView {
+            size,
+            cursor_col: self.terminal.cursor_x()?,
+            cursor_row: self.terminal.cursor_y()?,
+            alternate_screen: self.terminal.active_screen()?
+                == ghostty_vt::screen::Screen::Alternate,
+            title: self.terminal.title()?.to_owned(),
+            text: String::from_utf8_lossy(&text).into_owned(),
+        })
+    }
+
+    pub(crate) fn size(&self) -> Result<Size> {
+        Size::new(self.terminal.cols()?, self.terminal.rows()?)
+    }
+}
+
+fn configure(terminal: &mut Terminal) -> Result<Size> {
+    // Clipboard effects are unsupported. Deny at the protocol boundary so
+    // acknowledged writes receive EPERM rather than a misleading DONE reply.
+    terminal.set_clipboard_write_policy(ClipboardWritePolicy::Deny);
+    terminal.set_continuation_max_bytes(CONTINUATION_BYTES)?;
+    // No silent scrollback pruning. The journal also retains every event.
+    // Disk-backed history paging is a later milestone; memory is unbounded here.
+    terminal.set_scrollback_max_bytes(None)?;
+    terminal.set_scrollback_max_lines(None)?;
+    refresh_geometry(terminal)
+}
+
+fn refresh_geometry(terminal: &mut Terminal) -> Result<Size> {
+    let size = Size::new(terminal.cols()?, terminal.rows()?)?;
+    // The binding caches size-query geometry outside the serialized terminal.
+    // A same-grid resize initializes/refreshes it without reflow. Preserve
+    // synchronized-output mode, which the resize API otherwise clears even
+    // when merely restoring a snapshot or refreshing callback geometry.
+    let synchronized = terminal.mode(Mode::SYNC_OUTPUT)?;
+    terminal.resize(size.cols, size.rows, 0, 0)?;
+    terminal.set_mode(Mode::SYNC_OUTPUT, synchronized)?;
+    Ok(size)
+}
+
+/// Safe JSON inspection; escape sequences are never written to the host terminal.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct TerminalView {
+    pub size: Size,
+    pub cursor_col: u16,
+    pub cursor_row: u16,
+    pub alternate_screen: bool,
+    pub title: String,
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostty_vt::terminal::Mode;
+
+    #[test]
+    fn size_reports_work_on_creation_and_after_restore_without_resetting_modes() -> Result<()> {
+        let mut engine = Engine::new(Size::new(80, 24)?)?;
+        let query = Event::Output(b"\x1b[18t".to_vec());
+        assert_eq!(engine.apply_live(&query)?.concat(), b"\x1b[8;24;80t");
+        engine.apply(&Event::Output(b"\x1b[?2026h\x1b[18".to_vec()))?;
+        let mut restored = Engine::restore(&engine.snapshot()?)?;
+        assert!(restored.terminal.mode(Mode::SYNC_OUTPUT)?);
+        assert_eq!(
+            restored.apply_live(&Event::Output(b"t".to_vec()))?.concat(),
+            b"\x1b[8;24;80t"
+        );
+        assert!(restored.terminal.mode(Mode::SYNC_OUTPUT)?);
+        Ok(())
+    }
+
+    #[test]
+    fn size_reports_follow_output_resizes_within_the_same_batch() -> Result<()> {
+        let stream = b"\x1b[?40h\x1b[?3h\x1b[18t\x1b[?3l\x1b[18t\x1b[?3s\x1b[?3h\x1b[?3r\x1b[18t";
+        for cut in 0..=stream.len() {
+            let mut engine = Engine::new(Size::new(80, 24)?)?;
+            engine.apply(&Event::Resize(Size::new(100, 40)?))?;
+            let mut replies = Vec::new();
+            for bytes in [&stream[..cut], &stream[cut..]] {
+                if !bytes.is_empty() {
+                    replies.extend(engine.apply_live(&Event::Output(bytes.to_vec()))?.concat());
+                }
+            }
+            assert_eq!(
+                replies, b"\x1b[8;40;132t\x1b[8;40;80t\x1b[8;40;80t",
+                "cut {cut}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_clipboard_writes_are_denied_instead_of_acknowledged() -> Result<()> {
+        let transaction = concat!(
+            "\x1b]5522;type=write:id=blocked\x1b\\",
+            "\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\x1b\\",
+            "\x1b]5522;type=wdata\x1b\\"
+        );
+        let fresh = Engine::new(Size::new(80, 24)?)?;
+        for mut engine in [
+            Engine::new(Size::new(80, 24)?)?,
+            Engine::restore(&fresh.snapshot()?)?,
+        ] {
+            let replies = engine
+                .apply_live(&Event::Output(transaction.as_bytes().to_vec()))?
+                .concat();
+            assert_eq!(
+                replies,
+                b"\x1b]5522;type=write:status=EPERM:id=blocked\x1b\\"
+            );
+            engine.apply(&Event::Output(transaction.as_bytes().to_vec()))?;
+            assert_eq!(
+                engine
+                    .apply_live(&Event::Output(b"\x1b[6n".to_vec()))?
+                    .concat(),
+                b"\x1b[1;1R"
+            );
+        }
+        Ok(())
+    }
+}
