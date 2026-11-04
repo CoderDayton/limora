@@ -121,6 +121,68 @@ fn safe_text(text: &str) -> String {
         .collect()
 }
 
+/// The physical key for a US-layout character.
+fn char_key(character: char) -> key::Key {
+    use key::Key;
+    const LETTERS: [Key; 26] = [
+        Key::A,
+        Key::B,
+        Key::C,
+        Key::D,
+        Key::E,
+        Key::F,
+        Key::G,
+        Key::H,
+        Key::I,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::M,
+        Key::N,
+        Key::O,
+        Key::P,
+        Key::Q,
+        Key::R,
+        Key::S,
+        Key::T,
+        Key::U,
+        Key::V,
+        Key::W,
+        Key::X,
+        Key::Y,
+        Key::Z,
+    ];
+    const DIGITS: [Key; 10] = [
+        Key::Digit0,
+        Key::Digit1,
+        Key::Digit2,
+        Key::Digit3,
+        Key::Digit4,
+        Key::Digit5,
+        Key::Digit6,
+        Key::Digit7,
+        Key::Digit8,
+        Key::Digit9,
+    ];
+    match character {
+        'a'..='z' | 'A'..='Z' => LETTERS[(character.to_ascii_lowercase() as u8 - b'a') as usize],
+        '0'..='9' => DIGITS[(character as u8 - b'0') as usize],
+        ' ' => Key::Space,
+        ']' => Key::BracketRight,
+        '[' => Key::BracketLeft,
+        '\\' => Key::Backslash,
+        '=' => Key::Equal,
+        '-' => Key::Minus,
+        ',' => Key::Comma,
+        '.' => Key::Period,
+        '/' => Key::Slash,
+        ';' => Key::Semicolon,
+        '\'' => Key::Quote,
+        '`' => Key::Backquote,
+        _ => Key::Unidentified,
+    }
+}
+
 pub(crate) fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
     use key::Key;
     let mut encoder = key::Encoder::new()?;
@@ -142,45 +204,7 @@ pub(crate) fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
             key_event
                 .set_utf8(Some(character.to_string()))
                 .set_unshifted_codepoint(character.to_ascii_lowercase());
-            if character.is_ascii_alphabetic() {
-                const LETTERS: [Key; 26] = [
-                    Key::A,
-                    Key::B,
-                    Key::C,
-                    Key::D,
-                    Key::E,
-                    Key::F,
-                    Key::G,
-                    Key::H,
-                    Key::I,
-                    Key::J,
-                    Key::K,
-                    Key::L,
-                    Key::M,
-                    Key::N,
-                    Key::O,
-                    Key::P,
-                    Key::Q,
-                    Key::R,
-                    Key::S,
-                    Key::T,
-                    Key::U,
-                    Key::V,
-                    Key::W,
-                    Key::X,
-                    Key::Y,
-                    Key::Z,
-                ];
-                LETTERS[(character.to_ascii_lowercase() as u8 - b'a') as usize]
-            } else {
-                match character {
-                    ' ' => Key::Space,
-                    ']' => Key::BracketRight,
-                    '[' => Key::BracketLeft,
-                    '\\' => Key::Backslash,
-                    _ => Key::Unidentified,
-                }
-            }
+            char_key(character)
         }
         KeyCode::Enter => Key::Enter,
         KeyCode::Backspace => Key::Backspace,
@@ -226,6 +250,28 @@ pub(crate) fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
         });
     let mut bytes = Vec::new();
     encoder.encode_to_vec(&key_event, &mut bytes)?;
+    // Ghostty sends CSI u for Ctrl+symbol keys with no control code even in
+    // legacy mode; shells that never asked for it print the parameters. Send
+    // the character as xterm does unless the program enabled the kitty protocol.
+    if let KeyCode::Char(character) = event.code
+        && bytes.starts_with(b"\x1b[")
+        && bytes.ends_with(b"u")
+        && engine
+            .terminal
+            .kitty_keyboard_flags()
+            .is_ok_and(|flags| flags.is_empty())
+    {
+        bytes.clear();
+        if mods.contains(key::Mods::ALT) {
+            bytes.push(0x1b);
+        }
+        if mods.contains(key::Mods::CTRL) && character.is_ascii_alphabetic() {
+            // Ctrl+Shift+letter: xterm sends the control code.
+            bytes.push(character.to_ascii_uppercase() as u8 & 0x1f);
+        } else {
+            bytes.extend_from_slice(character.to_string().as_bytes());
+        }
+    }
     Ok(bytes)
 }
 
@@ -275,6 +321,43 @@ mod tests {
             encode_key(&engine, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))?,
             b"\r"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_punctuation_and_digits_use_legacy_encoding() -> Result<()> {
+        let ctrl = |character| KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL);
+        let mut engine = Engine::new(Size::new(20, 4)?)?;
+        // xterm's default: symbols without a control code are sent as typed.
+        for character in "=-,.;'`".chars() {
+            let bytes = encode_key(&engine, ctrl(character))?;
+            assert_eq!(
+                bytes,
+                character.to_string().into_bytes(),
+                "Ctrl+{character}"
+            );
+        }
+        assert_eq!(encode_key(&engine, ctrl('2'))?, [0]);
+        assert_eq!(encode_key(&engine, ctrl('8'))?, [127]);
+        assert_eq!(encode_key(&engine, ctrl('/'))?, [31]);
+        assert_eq!(
+            encode_key(
+                &engine,
+                KeyEvent::new(
+                    KeyCode::Char('='),
+                    KeyModifiers::CONTROL | KeyModifiers::ALT
+                )
+            )?,
+            b"\x1b="
+        );
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        assert_eq!(
+            encode_key(&engine, KeyEvent::new(KeyCode::Char('A'), ctrl_shift))?,
+            [1]
+        );
+        // A program that asks for the kitty protocol still gets CSI u.
+        engine.apply(&Event::Output(b"\x1b[>1u".to_vec()))?;
+        assert_eq!(encode_key(&engine, ctrl('='))?, b"\x1b[61;5u");
         Ok(())
     }
 }
