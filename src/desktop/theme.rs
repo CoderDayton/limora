@@ -7,28 +7,62 @@ use gpui::{Hsla, rgb};
 
 /// Interface text.
 pub const SANS: &str = "Geist";
+/// Default interface text weight; headings use heavier weights explicitly.
+pub const UI_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 /// Labels, metadata, and paths.
 pub const MONO: &str = "JetBrains Mono";
-/// Large titles.
-pub const SERIF: &str = "DejaVu Serif";
 /// Terminal cells and icons; the Nerd Font build carries prompt and UI glyphs.
 pub const TERMINAL: &str = "JetBrainsMono Nerd Font Mono";
 
-pub const APP: u32 = 0x16171e;
-pub const PANE: u32 = 0x1b1c25;
-pub const RAISED: u32 = 0x23242f;
-pub const SELECTED: u32 = 0x2a2b3a;
-pub const BORDER: u32 = 0x282937;
-pub const TEXT: u32 = 0xe3e5f0;
-pub const SUBTLE: u32 = 0xb4b7cc;
-pub const MUTED: u32 = 0x7d8099;
-pub const FAINT: u32 = 0x50536a;
+// Neutral charcoal surfaces (teaching session) with a trace of Herdr's blue.
+pub const APP: u32 = 0x131417;
+pub const PANE: u32 = 0x18191c;
+pub const RAISED: u32 = 0x1f2024;
+pub const BORDER: u32 = 0x2e2f35;
+pub const TEXT: u32 = 0xeaeaec;
+pub const SUBTLE: u32 = 0xc0c1c8;
+pub const MUTED: u32 = 0x8a8b93;
+pub const FAINT: u32 = 0x5a5b63;
+/// Herdr's lavender, kept for focus.
 pub const ACCENT: u32 = 0xb3a4f7;
-pub const WARM: u32 = 0xe9c46a;
+/// The teaching session's yellow, used sparingly for emphasis.
+pub const WARM: u32 = 0xe8c15a;
 pub const OK: u32 = 0x9fd7a0;
 pub const WARN: u32 = 0xe0b070;
 pub const DANGER: u32 = 0xf28fad;
 pub const SELECTION: u32 = 0x3b3760;
+
+/// UI zoom: chrome sizes are rems of `BASE` design pixels.
+pub mod zoom {
+    pub const BASE: f32 = 16.;
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 2.5;
+    pub const STEP: f32 = 0.1;
+
+    /// Clamped and rounded to whole percents.
+    pub fn clamp(zoom: f32) -> f32 {
+        let zoom = if zoom.is_finite() { zoom } else { 1. };
+        (zoom.clamp(MIN, MAX) * 100.).round() / 100.
+    }
+
+    pub fn rem(zoom: f32) -> f32 {
+        BASE * clamp(zoom)
+    }
+}
+
+/// Type and spacing scale, in design pixels at 100% zoom.
+pub mod size {
+    pub const BODY: f32 = 14.5;
+    pub const SMALL: f32 = 13.5;
+    pub const META: f32 = 12.;
+    pub const LABEL: f32 = 11.;
+    pub const ICON: f32 = 15.;
+    pub const SIDEBAR: f32 = 280.;
+    pub const FILES: f32 = 320.;
+    pub const RADIUS: f32 = 10.;
+    /// Border width, heavier to match the medium text weight.
+    pub const BORDER: f32 = 1.5;
+}
 
 /// Badge colours for space initials, picked by name so they stay stable.
 const BADGES: [u32; 7] = [
@@ -57,11 +91,11 @@ const fn rgb8(value: u32) -> RgbColor {
 /// Soft pastel defaults. Programs that set their own colours still win.
 pub fn terminal_colors() -> Colors {
     Colors {
-        foreground: rgb8(0xdfe2f2),
+        foreground: rgb8(0xe2e3e8),
         background: rgb8(PANE),
         cursor: rgb8(0xc7bbff),
         ansi: [
-            rgb8(0x2c2e40),
+            rgb8(0x2a2b30),
             rgb8(0xf28fad),
             rgb8(0xa6dba0),
             rgb8(0xf2d48f),
@@ -69,7 +103,7 @@ pub fn terminal_colors() -> Colors {
             rgb8(0xc6a5f2),
             rgb8(0x8fd9d0),
             rgb8(0xc9cce0),
-            rgb8(0x5a5d78),
+            rgb8(0x5c5d66),
             rgb8(0xf7a8c0),
             rgb8(0xbce8b6),
             rgb8(0xf7e0a8),

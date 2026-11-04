@@ -202,9 +202,9 @@ impl EntityInputHandler for TerminalView {
             self.bounds.origin
                 + point(
                     px(f32::from(col) * self.cell_width),
-                    px(f32::from(row) * LINE_HEIGHT),
+                    px(f32::from(row) * self.line_height),
                 ),
-            size(px(self.cell_width), px(LINE_HEIGHT)),
+            size(px(self.cell_width), px(self.line_height)),
         ))
     }
     fn character_index_for_point(

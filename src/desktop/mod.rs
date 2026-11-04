@@ -1,6 +1,8 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod input;
+mod names;
 mod paint;
+mod settings;
 mod shell;
 mod theme;
 mod workspace;
@@ -28,8 +30,6 @@ use std::{
     time::Duration,
 };
 
-const FONT_SIZE: f32 = 14.;
-const LINE_HEIGHT: f32 = 21.;
 const FONT: &str = theme::TERMINAL;
 /// Safety net for a missed wake; output itself wakes the view.
 const HEARTBEAT: Duration = Duration::from_millis(500);
@@ -44,6 +44,8 @@ struct TerminalView {
     frame: Option<Arc<Frame>>,
     bounds: Bounds<Pixels>,
     cell_width: f32,
+    font_size: f32,
+    line_height: f32,
     last_size: Option<Size>,
     was_connected: bool,
     anchors: Option<(Anchor, Anchor)>,
@@ -59,11 +61,18 @@ struct TerminalView {
 }
 
 impl TerminalView {
-    fn new(root: &Path, selector: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        root: &Path,
+        selector: &str,
+        settings: settings::Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let font_size = settings.terminal_font_size;
         let font_id = window.text_system().resolve_font(&font(FONT));
         let cell_width = window
             .text_system()
-            .advance(font_id, px(FONT_SIZE), 'm')
+            .advance(font_id, px(font_size), 'm')
             .map(|size| f32::from(size.width))
             .unwrap_or(9.);
         let focus = cx.focus_handle();
@@ -103,6 +112,8 @@ impl TerminalView {
             frame: None,
             bounds: Bounds::default(),
             cell_width,
+            font_size,
+            line_height: settings.line_height(),
             last_size: None,
             was_connected: false,
             anchors: None,
@@ -189,7 +200,7 @@ impl TerminalView {
         let cols = (f32::from(bounds.size.width) / self.cell_width)
             .floor()
             .clamp(1., u16::MAX as f32) as u16;
-        let rows = (f32::from(bounds.size.height) / LINE_HEIGHT)
+        let rows = (f32::from(bounds.size.height) / self.line_height)
             .floor()
             .clamp(1., u16::MAX as f32) as u16;
         match Size::new(cols, rows) {
@@ -257,7 +268,7 @@ impl TerminalView {
         let col = (f32::from(point.x - self.bounds.left()) / self.cell_width)
             .floor()
             .max(0.) as usize;
-        let row = (f32::from(point.y - self.bounds.top()) / LINE_HEIGHT)
+        let row = (f32::from(point.y - self.bounds.top()) / self.line_height)
             .floor()
             .max(0.) as usize;
         let row = row.min(rows.saturating_sub(1));
@@ -320,7 +331,7 @@ impl TerminalView {
             screen_width: (f32::from(self.bounds.size.width) * scale).round().max(1.) as u32,
             screen_height: f32::from(self.bounds.size.height).round().max(1.) as u32,
             cell_width: cell_width as u32,
-            cell_height: LINE_HEIGHT as u32,
+            cell_height: self.line_height as u32,
             padding_top: 0,
             padding_bottom: 0,
             padding_left: 0,
@@ -412,7 +423,8 @@ impl TerminalView {
     }
 
     fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.wheel_remainder -= f32::from(event.delta.pixel_delta(px(LINE_HEIGHT)).y) / LINE_HEIGHT;
+        self.wheel_remainder -=
+            f32::from(event.delta.pixel_delta(px(self.line_height)).y) / self.line_height;
         let rows = self.wheel_remainder.trunc() as isize;
         self.wheel_remainder -= rows as f32;
         if rows == 0 {
@@ -469,6 +481,8 @@ pub(super) struct Status {
     notice: Option<String>,
     grid: Option<Size>,
     reported: Option<PathBuf>,
+    /// Title set by the program (OSC 0/2).
+    title: Option<String>,
 }
 
 impl TerminalView {
@@ -483,11 +497,16 @@ impl TerminalView {
                 .or_else(|| (phase != Phase::Live).then(|| self.client.notice().to_owned())),
             grid: engine.and_then(|engine| engine.size().ok()),
             reported: engine.and_then(|engine| engine.reported_directory()),
+            title: engine.and_then(|engine| engine.title()),
         }
     }
 
     fn focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    fn focus(&self, window: &mut Window) {
+        window.focus(&self.focus);
     }
 }
 
@@ -507,8 +526,8 @@ impl Render for TerminalView {
         div()
             .id("terminal")
             .size_full()
-            .px(px(12.))
-            .py(px(8.))
+            .px(px(18.))
+            .py(px(12.))
             .overflow_hidden()
             .bg(theme::color(theme::PANE))
             .font_family(FONT)

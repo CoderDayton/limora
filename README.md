@@ -108,7 +108,10 @@ The window's layout:
 - **Spaces** in the sidebar group the coordinator's sessions by the git project
   (or directory) they started in, with a count of live sessions. Clicking a space
   opens its newest live session.
-- **Tabs** list the focused space's live and recovered sessions. `+` or
+- **Tabs** list the focused space's live and recovered sessions, named by a custom
+  name, else the title the program set (paths are skipped), else the program.
+  Double-click a tab to rename it; Enter saves, Escape cancels, and an empty name
+  restores the automatic one. Names are saved in `ROOT/tab-names.json`. `+` or
   Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
   Ctrl+Shift+Tab cycle tabs. Switching detaches the previous session, which keeps
   running.
@@ -117,6 +120,12 @@ The window's layout:
 - **Files** (Ctrl+Shift+E) lists the session's current directory with git badges
   (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand in place.
   Ctrl+Shift+B hides the sidebar.
+- **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+- /
+  Ctrl+0 when focus is outside the terminal (click the sidebar or a panel first;
+  inside the terminal those keys go to the program). Zoom and the terminal font
+  size are saved in `$XDG_CONFIG_HOME/limora/settings.json` (default
+  `~/.config/limora/settings.json`) as `ui_zoom` (0.5–2.5) and
+  `terminal_font_size` (8–40, default 16).
 - **The status bar** shows the folder, git branch, changed-file count, and any
   notice. The Agents section stays empty until agents report status.
 
@@ -126,7 +135,7 @@ and paste go through the engine's encoders. Wheel and Shift+PageUp/PageDown scro
 local scrollback. Mouse reports go to programs that enable mouse tracking; hold
 Shift to select text instead. Ctrl+Shift+C/V copy and paste. IME composition is
 shown at the cursor and sent on commit. The UI uses the Geist, JetBrains Mono,
-JetBrainsMono Nerd Font Mono, and DejaVu Serif fonts when installed.
+and JetBrainsMono Nerd Font Mono fonts when installed.
 
 Closing the window (Ctrl+Shift+W or the window's close button) only
 detaches: the shell keeps running and the next `gui` reattaches to it. While the

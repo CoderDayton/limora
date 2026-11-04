@@ -8,6 +8,8 @@ pub(super) struct Prepared {
     background: Hsla,
     quads: Vec<PaintQuad>,
     lines: Vec<(Point<Pixels>, ShapedLine)>,
+    font_size: f32,
+    line_height: f32,
 }
 
 fn color(color: RgbColor) -> Hsla {
@@ -21,7 +23,10 @@ fn flush_fill(result: &mut Prepared, run: Option<(usize, usize, Hsla)>, cell_wid
         result.quads.push(fill(
             Bounds::new(
                 point(px(start as f32 * cell_width), px(y)),
-                size(px((end - start) as f32 * cell_width), px(LINE_HEIGHT)),
+                size(
+                    px((end - start) as f32 * cell_width),
+                    px(result.line_height),
+                ),
             ),
             background,
         ));
@@ -118,7 +123,7 @@ impl Text {
             .collect();
         let line = window.text_system().shape_line(
             std::mem::take(&mut self.string).into(),
-            px(FONT_SIZE),
+            px(result.font_size),
             &runs,
             None,
         );
@@ -131,14 +136,17 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         background: super::theme::color(super::theme::PANE),
         quads: Vec::new(),
         lines: Vec::new(),
+        font_size: view.font_size,
+        line_height: view.line_height,
     };
+    let line_height = view.line_height;
     let Some(frame) = &view.frame else {
         return result;
     };
     result.background = color(frame.background);
     let width = f32::from(view.bounds.size.width);
     for (row, cells) in frame.cells.iter().enumerate() {
-        let y = row as f32 * LINE_HEIGHT;
+        let y = row as f32 * line_height;
         if y >= f32::from(view.bounds.size.height) {
             break;
         }
@@ -197,17 +205,17 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
     if let Some((col, row, style)) = frame.cursor.filter(|_| view.client.connected()) {
         let origin = point(
             px(f32::from(col) * view.cell_width),
-            px(f32::from(row) * LINE_HEIGHT),
+            px(f32::from(row) * line_height),
         );
-        let bounds = Bounds::new(origin, size(px(view.cell_width), px(LINE_HEIGHT)));
+        let bounds = Bounds::new(origin, size(px(view.cell_width), px(line_height)));
         let color = color(frame.cursor_color);
         let cursor = match style {
             CursorVisualStyle::Bar => {
-                fill(Bounds::new(origin, size(px(2.), px(LINE_HEIGHT))), color)
+                fill(Bounds::new(origin, size(px(2.), px(line_height))), color)
             }
             CursorVisualStyle::Underline => fill(
                 Bounds::new(
-                    origin + point(px(0.), px(LINE_HEIGHT - 2.)),
+                    origin + point(px(0.), px(line_height - 2.)),
                     size(px(view.cell_width), px(2.)),
                 ),
                 color,
@@ -239,7 +247,7 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                 origin,
                 window.text_system().shape_line(
                     view.preedit.clone().into(),
-                    px(FONT_SIZE),
+                    px(view.font_size),
                     &[run],
                     None,
                 ),
@@ -257,7 +265,7 @@ pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
             window.paint_quad(quad);
         }
         for (origin, line) in prepared.lines {
-            let _ = line.paint(bounds.origin + origin, px(LINE_HEIGHT), window, cx);
+            let _ = line.paint(bounds.origin + origin, px(prepared.line_height), window, cx);
         }
     });
 }
