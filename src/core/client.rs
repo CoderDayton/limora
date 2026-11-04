@@ -45,6 +45,19 @@ fn merge(job: &mut Job, receiver: &Receiver<Job>) -> Option<Job> {
     None
 }
 
+/// Where the attachment stands, for views that must not imply a dead program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Connecting,
+    Live,
+    Reconnecting,
+    /// The program exited; the saved recording is shown.
+    Ended,
+    /// The worker is gone; the recovered recording is shown.
+    Offline,
+    Failed,
+}
+
 /// UI-owned passive replica with bounded background control requests.
 /// No socket I/O runs in `poll`, `input`, or `resize`.
 pub struct Client {
@@ -56,6 +69,7 @@ pub struct Client {
     results: Receiver<(u64, String)>,
     generation: Arc<AtomicU64>,
     connected: bool,
+    phase: Phase,
     notice: String,
 }
 
@@ -117,6 +131,7 @@ impl Client {
             results: completed,
             generation,
             connected: false,
+            phase: Phase::Connecting,
             notice: "Connecting…".into(),
         }
     }
@@ -142,7 +157,7 @@ impl Client {
                 Ok(delivery) => delivery,
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    self.fail("Attachment stream ended unexpectedly".into());
+                    self.fail(Phase::Failed, "Attachment stream ended unexpectedly".into());
                     return true;
                 }
             };
@@ -152,28 +167,28 @@ impl Client {
                 Ok(Update::Ready) => {
                     self.generation.fetch_add(1, Ordering::SeqCst);
                     self.connected = true;
+                    self.phase = Phase::Live;
                     self.notice = "Connected".into();
                     changed = true;
                 }
                 Ok(Update::Reconnecting(error)) => {
                     self.generation.fetch_add(1, Ordering::SeqCst);
                     self.connected = false;
+                    self.phase = Phase::Reconnecting;
                     self.notice = format!("Reconnecting; input disabled · {error}");
                     changed = true;
                 }
                 Ok(Update::Ended { offline }) => {
-                    self.fail(
-                        if offline {
-                            "Worker offline · recovered recording"
-                        } else {
-                            "Session ended · saved recording"
-                        }
-                        .into(),
-                    );
+                    let (phase, notice) = if offline {
+                        (Phase::Offline, "Worker offline · recovered recording")
+                    } else {
+                        (Phase::Ended, "Session ended · saved recording")
+                    };
+                    self.fail(phase, notice.into());
                     return true;
                 }
                 Err(error) => {
-                    self.fail(format!("Attachment failed: {error:#}"));
+                    self.fail(Phase::Failed, format!("Attachment failed: {error:#}"));
                     return true;
                 }
             }
@@ -191,12 +206,17 @@ impl Client {
         changed
     }
 
-    fn fail(&mut self, notice: String) {
+    fn fail(&mut self, phase: Phase, notice: String) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.subscription = None;
         self.replica.disconnected();
         self.connected = false;
+        self.phase = phase;
         self.notice = notice;
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
     }
 
     pub fn engine(&self) -> Option<&Engine> {

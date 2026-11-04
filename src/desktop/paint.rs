@@ -128,7 +128,7 @@ impl Text {
 
 pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
     let mut result = Prepared {
-        background: rgb(0x0c1119).into(),
+        background: super::theme::color(super::theme::PANE),
         quads: Vec::new(),
         lines: Vec::new(),
     };
@@ -159,7 +159,7 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                 .selection
                 .is_some_and(|selection| selection.contains(row, col));
             let background = if selected {
-                rgb(0x31506d).into()
+                super::theme::color(super::theme::SELECTION)
             } else {
                 color(cell.background)
             };
@@ -193,7 +193,8 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         text.flush(&mut result, window, at);
         flush_fill(&mut result, fill_run, view.cell_width, y);
     }
-    if let Some((col, row, style)) = frame.cursor {
+    // No cursor without a live program, so a saved screen never looks interactive.
+    if let Some((col, row, style)) = frame.cursor.filter(|_| view.client.connected()) {
         let origin = point(
             px(f32::from(col) * view.cell_width),
             px(f32::from(row) * LINE_HEIGHT),

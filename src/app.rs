@@ -340,7 +340,7 @@ pub fn run() -> Result<()> {
 
 /// Create a coordinated session; an empty command runs $SHELL (or /bin/sh).
 #[cfg(unix)]
-fn start_session(
+pub(crate) fn start_session(
     root: &Path,
     cwd: Option<PathBuf>,
     size: Size,

@@ -1,9 +1,12 @@
-//! Optional native GPUI terminal, attached to the independent core.
+//! Optional native GPUI desktop, attached to the independent core.
 mod input;
 mod paint;
+mod shell;
+mod theme;
+mod workspace;
 
 use crate::{
-    core::client::Client,
+    core::client::{Client, Phase},
     terminal::{
         Size, presentation,
         surface::{Anchor, Frame, Position, Selection, Surface},
@@ -19,11 +22,15 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, WindowBounds, WindowOptions, canvas, div, fill, font,
     point, prelude::*, px, quad, rgb, size, transparent_black,
 };
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
-const FONT_SIZE: f32 = 15.;
-const LINE_HEIGHT: f32 = 23.;
-const FONT: &str = "DejaVu Sans Mono";
+const FONT_SIZE: f32 = 14.;
+const LINE_HEIGHT: f32 = 21.;
+const FONT: &str = theme::TERMINAL;
 /// Safety net for a missed wake; output itself wakes the view.
 const HEARTBEAT: Duration = Duration::from_millis(500);
 /// Motion reports are coalesced to the latest position within this window.
@@ -121,6 +128,11 @@ impl TerminalView {
                 }
                 self.anchors = None;
                 self.selecting = false;
+                if let Some(engine) = self.client.engine_mut()
+                    && let Err(error) = engine.set_default_colors(&theme::terminal_colors())
+                {
+                    self.error = Some(format!("Theme failed: {error:#}"));
+                }
             }
             if self.client.connected() != self.was_connected {
                 self.last_size = None;
@@ -238,14 +250,6 @@ impl TerminalView {
                 }
             }
         }
-    }
-
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        if let Some(engine) = self.client.engine_mut() {
-            engine.follow_output();
-        }
-        self.capture();
-        cx.notify();
     }
 
     fn position(&self, point: Point<Pixels>) -> Position {
@@ -446,6 +450,47 @@ impl TerminalView {
     }
 }
 
+/// Workspace shortcuts typed in the pane; the shell carries them out.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PaneCommand {
+    NewTab,
+    CycleTab(isize),
+    ToggleSidebar,
+    ToggleFiles,
+}
+
+impl gpui::EventEmitter<PaneCommand> for TerminalView {}
+
+/// What the chrome shows about the pane; compared to avoid needless re-renders.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Status {
+    phase: Phase,
+    /// Only set when something needs saying (errors, reconnects, ends).
+    notice: Option<String>,
+    grid: Option<Size>,
+    reported: Option<PathBuf>,
+}
+
+impl TerminalView {
+    fn status(&self) -> Status {
+        let phase = self.client.phase();
+        let engine = self.client.engine();
+        Status {
+            phase,
+            notice: self
+                .error
+                .clone()
+                .or_else(|| (phase != Phase::Live).then(|| self.client.notice().to_owned())),
+            grid: engine.and_then(|engine| engine.size().ok()),
+            reported: engine.and_then(|engine| engine.reported_directory()),
+        }
+    }
+
+    fn focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+}
+
 fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
     match button {
         MouseButton::Left => Some(mouse::Button::Left),
@@ -455,159 +500,47 @@ fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
     }
 }
 
-fn button(
-    label: &'static str,
-    action: impl Fn(&mut TerminalView, &mut Window, &mut Context<TerminalView>) + 'static,
-    cx: &Context<TerminalView>,
-) -> impl IntoElement {
-    div()
-        .id(label)
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .cursor_pointer()
-        .text_size(px(12.))
-        .text_color(rgb(0xa8b4c7))
-        .hover(|style| style.bg(rgb(0x263244)).text_color(rgb(0xe5ecf6)))
-        .child(label)
-        .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
-}
-
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let prepaint = cx.entity();
         let painter = cx.entity();
-        let notice = self
-            .error
-            .as_deref()
-            .unwrap_or(self.client.notice())
-            .to_owned();
-        let grid = self
-            .client
-            .engine()
-            .and_then(|engine| engine.size().ok())
-            .map(|size| format!("{} × {}", size.cols, size.rows))
-            .unwrap_or_default();
         div()
+            .id("terminal")
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x101722))
-            .text_color(rgb(0xdbe4f1))
+            .px(px(12.))
+            .py(px(8.))
+            .overflow_hidden()
+            .bg(theme::color(theme::PANE))
             .font_family(FONT)
+            .cursor(CursorStyle::IBeam)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_any_mouse_down(cx.listener(Self::mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_scroll_wheel(cx.listener(Self::wheel))
             .child(
-                div()
-                    .h(px(54.))
-                    .flex_none()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(rgb(0x243044))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .size(px(26.))
-                                    .rounded_md()
-                                    .bg(rgb(0x8be0b1))
-                                    .text_color(rgb(0x12231c))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child("L"),
-                            )
-                            .child(div().text_size(px(16.)).child("limora"))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(0x8493a8))
-                                    .child("/  Terminal"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(button("Copy", |view, _, cx| view.copy(cx), cx))
-                            .child(button("Paste", |view, _, cx| view.paste(cx), cx))
-                            .child(button("Follow", |view, _, cx| view.follow(cx), cx))
-                            .child(button("Detach", |_, window, _| window.remove_window(), cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("terminal")
-                    .flex_1()
-                    .min_h_0()
-                    .p_4()
-                    .overflow_hidden()
-                    .bg(rgb(0x0c1119))
-                    .cursor(CursorStyle::IBeam)
-                    .on_any_mouse_down(cx.listener(Self::mouse_down))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
-                    .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_scroll_wheel(cx.listener(Self::wheel))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                prepaint.update(cx, |view, _| view.fit(bounds));
-                                paint::prepare(prepaint.read(cx), window)
-                            },
-                            move |bounds, prepared, window, cx| {
-                                let view = painter.read(cx);
-                                window.handle_input(
-                                    &view.focus,
-                                    ElementInputHandler::new(bounds, painter.clone()),
-                                    cx,
-                                );
-                                paint::draw(bounds, prepared, window, cx);
-                            },
-                        )
-                        .size_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(34.))
-                    .flex_none()
-                    .px_5()
-                    .border_t_1()
-                    .border_color(rgb(0x243044))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(11.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(6.)).rounded_full().bg(
-                                if self.client.connected() {
-                                    rgb(0x8be0b1)
-                                } else {
-                                    rgb(0xd7ad70)
-                                },
-                            ))
-                            .child(notice),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(0x8493a8))
-                            .child(format!("{grid}   ·   Ctrl+Shift+C / V")),
-                    ),
+                canvas(
+                    move |bounds, window, cx| {
+                        prepaint.update(cx, |view, _| view.fit(bounds));
+                        paint::prepare(prepaint.read(cx), window)
+                    },
+                    move |bounds, prepared, window, cx| {
+                        let view = painter.read(cx);
+                        window.handle_input(
+                            &view.focus,
+                            ElementInputHandler::new(bounds, painter.clone()),
+                            cx,
+                        );
+                        paint::draw(bounds, prepared, window, cx);
+                    },
+                )
+                .size_full(),
             )
     }
 }
@@ -618,17 +551,17 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
     Application::new().run(move |cx| {
-        let bounds = Bounds::centered(None, size(px(1060.), px(720.)), cx);
+        let bounds = Bounds::centered(None, size(px(1440.), px(880.)), cx);
         if let Err(error) = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Limora · Terminal".into()),
+                    title: Some("Limora".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| TerminalView::new(&root, &selector, window, cx)),
+            |window, cx| cx.new(|cx| shell::Shell::new(root.clone(), selector.clone(), window, cx)),
         ) {
             *failed.borrow_mut() = Some(error);
             cx.quit();

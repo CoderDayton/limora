@@ -27,8 +27,27 @@ impl TerminalView {
                     cx.stop_propagation();
                     return;
                 }
-                _ => {}
+                key => {
+                    let command = match key {
+                        "t" | "T" => Some(PaneCommand::NewTab),
+                        "b" | "B" => Some(PaneCommand::ToggleSidebar),
+                        "e" | "E" => Some(PaneCommand::ToggleFiles),
+                        "tab" => Some(PaneCommand::CycleTab(-1)),
+                        _ => None,
+                    };
+                    if let Some(command) = command {
+                        cx.emit(command);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
             }
+        }
+        // Legacy terminal encodings cannot carry Ctrl+Tab, so the app can own it.
+        if key.modifiers.control && !key.modifiers.shift && key.key == "tab" {
+            cx.emit(PaneCommand::CycleTab(1));
+            cx.stop_propagation();
+            return;
         }
         if key.modifiers.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let rows = self.frame.as_ref().map_or(24, |frame| frame.cells.len()) as isize;

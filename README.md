@@ -91,7 +91,7 @@ incomplete directory is reported for inspection and never starts another command
 The coordinator holds a single-instance lock and never replaces a regular file
 at `core.sock`.
 
-## Native terminal window
+## Desktop window
 
 With a coordinator running:
 
@@ -101,15 +101,34 @@ cargo run --features desktop -- gui /tmp/limora-demo SESSION_ID # reattach
 ```
 
 Without a session, `gui` starts `$SHELL` (or `/bin/sh`) in the current directory,
-prints the session receipt, and attaches to it. The window renders the engine's
-cells with colors, text styles, wide and combined Unicode, and the cursor. The grid
-follows the window size. Keyboard input and paste go through the engine's
-encoders. Wheel and Shift+PageUp/PageDown scroll local scrollback; Follow returns
-to live output. Mouse reports go to programs that enable mouse tracking; hold Shift
-to select text instead. Ctrl+Shift+C/V copy and paste. IME composition is shown at
-the cursor and sent on commit.
+prints the session receipt, and attaches to it.
 
-Closing the window (Detach, Ctrl+Shift+W, or the window's close button) only
+The window's layout:
+
+- **Spaces** in the sidebar group the coordinator's sessions by the git project
+  (or directory) they started in, with a count of live sessions. Clicking a space
+  opens its newest live session.
+- **Tabs** list the focused space's live and recovered sessions. `+` or
+  Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
+  Ctrl+Shift+Tab cycle tabs. Switching detaches the previous session, which keeps
+  running.
+- **The pane** shows the program, its current directory, and whether it is live,
+  reconnecting, ended, or recovered. Saved screens have no cursor.
+- **Files** (Ctrl+Shift+E) lists the session's current directory with git badges
+  (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand in place.
+  Ctrl+Shift+B hides the sidebar.
+- **The status bar** shows the folder, git branch, changed-file count, and any
+  notice. The Agents section stays empty until agents report status.
+
+The terminal renders the engine's cells with colors, text styles, wide and
+combined Unicode, and the cursor; the grid follows the pane size. Keyboard input
+and paste go through the engine's encoders. Wheel and Shift+PageUp/PageDown scroll
+local scrollback. Mouse reports go to programs that enable mouse tracking; hold
+Shift to select text instead. Ctrl+Shift+C/V copy and paste. IME composition is
+shown at the cursor and sent on commit. The UI uses the Geist, JetBrains Mono,
+JetBrainsMono Nerd Font Mono, and DejaVu Serif fonts when installed.
+
+Closing the window (Ctrl+Shift+W or the window's close button) only
 detaches: the shell keeps running and the next `gui` reattaches to it. While the
 coordinator is unreachable the window keeps the last state, disables input, and
 reconnects on its own; input is never queued or retried. Closing waits at most
@@ -283,9 +302,11 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 
 ## Current limits
 
-- The workspace desktop (projects, tabs, splits, agents, files) is pending; see
-  `docs/plans/`. The native window is a single-session prototype with a fixed
-  font (DejaVu Sans Mono) and a non-blinking cursor. Graphics protocols, the Kitty
+- The desktop shows one pane at a time: splits, saved layouts, agent status, the
+  file editor, search, and settings are pending; see `docs/plans/`. Spaces come
+  from where sessions started rather than a saved list, and ended sessions are
+  not reachable from the tabs. Fonts are fixed and the cursor does not blink.
+  Graphics protocols, the Kitty
   keyboard protocol, and alternate-scroll mode are not supported. A selection
   follows its rows as output scrolls and is dropped once either end leaves the
   screen; copy takes only what is visible. A failed resize is retried only after the

@@ -214,7 +214,38 @@ impl Frame {
     }
 }
 
+/// Local default colours for a viewer. They never reach the worker, so query
+/// replies and recordings are unaffected; OSC colour changes still override them.
+#[derive(Clone, Copy, Debug)]
+pub struct Colors {
+    pub foreground: RgbColor,
+    pub background: RgbColor,
+    pub cursor: RgbColor,
+    pub ansi: [RgbColor; 16],
+}
+
 impl Engine {
+    pub fn set_default_colors(&mut self, colors: &Colors) -> Result<()> {
+        let mut palette = self.terminal.default_color_palette()?;
+        palette.0[..16].copy_from_slice(&colors.ansi);
+        self.terminal
+            .set_default_color_palette(Some(palette))?
+            .set_default_fg_color(Some(colors.foreground))?
+            .set_default_bg_color(Some(colors.background))?
+            .set_default_cursor_color(Some(colors.cursor))?;
+        Ok(())
+    }
+
+    /// The directory reported through OSC 7, if the shell reports one.
+    pub fn reported_directory(&self) -> Option<std::path::PathBuf> {
+        osc7_path(self.terminal.pwd().ok()?)
+    }
+
+    pub fn title(&self) -> Option<String> {
+        let title = self.terminal.title().ok()?;
+        (!title.is_empty()).then(|| title.to_owned())
+    }
+
     pub fn scroll_view(&mut self, rows: isize) {
         self.terminal
             .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Delta(rows));
@@ -243,9 +274,70 @@ impl Engine {
     }
 }
 
+/// Parses `file://host/path` (percent-encoded) or a bare absolute path.
+fn osc7_path(value: &str) -> Option<std::path::PathBuf> {
+    let path = match value.strip_prefix("file://") {
+        Some(rest) => &rest[rest.find('/')?..],
+        None if value.starts_with('/') => value,
+        None => return None,
+    };
+    let bytes = path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let Some(byte) = bytes
+                .get(index + 1..index + 3)
+                .and_then(|hex| std::str::from_utf8(hex).ok())
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    use std::os::unix::ffi::OsStringExt;
+    Some(std::ffi::OsString::from_vec(decoded).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn osc7_paths_decode_hosts_and_escapes() {
+        assert_eq!(
+            osc7_path("file://box/home/a%20b/x").unwrap(),
+            std::path::PathBuf::from("/home/a b/x")
+        );
+        assert_eq!(osc7_path("/tmp").unwrap(), std::path::PathBuf::from("/tmp"));
+        assert!(osc7_path("").is_none());
+        assert!(osc7_path("relative").is_none());
+    }
+
+    #[test]
+    fn default_colors_apply_until_a_program_overrides_them() -> Result<()> {
+        let mut engine = Engine::new(Size::new(10, 2)?)?;
+        let red = RgbColor { r: 1, g: 2, b: 3 };
+        let background = RgbColor { r: 9, g: 9, b: 9 };
+        let mut ansi = [RgbColor { r: 0, g: 0, b: 0 }; 16];
+        ansi[1] = red;
+        engine.set_default_colors(&Colors {
+            foreground: red,
+            background,
+            cursor: red,
+            ansi,
+        })?;
+        engine.apply(&Event::Output(b"\x1b[31mx".to_vec()))?;
+        let frame = Frame::capture(&engine)?;
+        assert_eq!(frame.background, background);
+        assert_eq!(frame.cells[0][0].foreground, red);
+        engine.apply(&Event::Output(b"\x1b]11;#ffffff\x07".to_vec()))?;
+        assert_ne!(Frame::capture(&engine)?.background, background);
+        Ok(())
+    }
     use crate::terminal::{Event, Size};
     #[test]
     fn frames_preserve_wide_graphemes_styles_and_passive_effects() -> Result<()> {
