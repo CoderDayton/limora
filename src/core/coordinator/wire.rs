@@ -103,12 +103,23 @@ pub fn write(stream: &mut UnixStream, value: &impl Serialize) -> Result<()> {
 }
 
 pub fn read<T: DeserializeOwned>(stream: &mut UnixStream, request: bool) -> Result<T> {
-    let deadline = Instant::now()
-        + if request {
+    read_within(
+        stream,
+        request,
+        if request {
             Duration::from_millis(250)
         } else {
             Duration::from_secs(3)
-        };
+        },
+    )
+}
+
+pub fn read_within<T: DeserializeOwned>(
+    stream: &mut UnixStream,
+    request: bool,
+    timeout: Duration,
+) -> Result<T> {
+    let deadline = Instant::now() + timeout;
     let mut header = [0; 4];
     read_before(stream, &mut header, deadline)?;
     let length = u32::from_be_bytes(header) as usize;

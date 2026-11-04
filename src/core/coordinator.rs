@@ -26,8 +26,13 @@ const STATUS_PROBE_BUDGET: Duration = Duration::from_millis(100);
 const LIST_PROBE_BUDGET: Duration = Duration::from_millis(500);
 
 pub fn request(root: &Path, request: Request) -> Result<Value> {
-    let mut stream = connect(root, request)?;
-    match wire::read(&mut stream, false)? {
+    request_within(root, request, Duration::from_secs(3))
+}
+
+/// Gives up when the coordinator is stalled past `timeout`.
+pub fn request_within(root: &Path, request: Request, timeout: Duration) -> Result<Value> {
+    let mut stream = open(root, request, Some(timeout))?;
+    match wire::read_within(&mut stream, false, timeout)? {
         Packet::Result { value } => Ok(value),
         Packet::Error { message } => bail!("{message}"),
         _ => bail!("unexpected coordinator response"),
@@ -35,8 +40,14 @@ pub fn request(root: &Path, request: Request) -> Result<Value> {
 }
 
 pub fn connect(root: &Path, request: Request) -> Result<UnixStream> {
+    open(root, request, None)
+}
+
+fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(root.join("core.sock"))
         .context("connect to coordinator (run `limora core ROOT`)")?;
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
     wire::write(
         &mut stream,
         &Envelope {

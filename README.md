@@ -1,12 +1,13 @@
 # Limora
 
-A desktop workspace for terminals and coding agents, starting with a core focused
-on durable terminal state.
+An Agentic Development Environment (ADE): a desktop workspace for terminals and
+coding agents, starting with a core focused on durable terminal state.
 
 The current build has a **headless core and interactive CLI** with detached Unix
 PTY workers, a restartable coordinator, durable recordings, binary snapshots, and
 lossless history compaction. It can run shells and commands, attach to their live
-terminal state, and reconnect without restarting them. The desktop is still
+terminal state, and reconnect without restarting them. An optional native terminal
+window (GPUI) attaches to the same sessions; the workspace desktop is still
 planned. Linux is the tested platform.
 
 ## Build
@@ -20,6 +21,14 @@ planned. Linux is the tested platform.
 ```sh
 cargo build --locked
 cargo run -- --help
+```
+
+The native window is behind the `desktop` feature, so default builds stay
+headless. It also needs GPUI's Linux system libraries (see Zed's Linux build
+documentation):
+
+```sh
+cargo build --locked --features desktop
 ```
 
 The lockfile pins the Ghostty snapshot implementation. Session stores record its
@@ -81,6 +90,37 @@ coordinator restarts. If a response is lost, reuse the same ID. An existing but
 incomplete directory is reported for inspection and never starts another command.
 The coordinator holds a single-instance lock and never replaces a regular file
 at `core.sock`.
+
+## Native terminal window
+
+With a coordinator running:
+
+```sh
+cargo run --features desktop -- gui /tmp/limora-demo            # new $SHELL session
+cargo run --features desktop -- gui /tmp/limora-demo SESSION_ID # reattach
+```
+
+Without a session, `gui` starts `$SHELL` (or `/bin/sh`) in the current directory,
+prints the session receipt, and attaches to it. The window renders the engine's
+cells with colors, text styles, wide and combined Unicode, and the cursor. The grid
+follows the window size. Keyboard input and paste go through the engine's
+encoders. Wheel and Shift+PageUp/PageDown scroll local scrollback; Follow returns
+to live output. Mouse reports go to programs that enable mouse tracking; hold Shift
+to select text instead. Ctrl+Shift+C/V copy and paste. IME composition is shown at
+the cursor and sent on commit.
+
+Closing the window (Detach, Ctrl+Shift+W, or the window's close button) only
+detaches: the shell keeps running and the next `gui` reattaches to it. While the
+coordinator is unreachable the window keeps the last state, disables input, and
+reconnects on its own; input is never queued or retried. Closing waits at most
+half a second for the coordinator before giving up. Ended or offline
+sessions stay readable. Like the CLI, the window takes the session's single
+controller, so a second window on the same session is refused. Recorded clipboard
+and other terminal effects never reach the host clipboard, live or on replay.
+
+The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`;
+native Wayland startup is untested. Restart `limora core` after rebuilding the
+binary; a coordinator started from a replaced binary cannot launch new workers.
 
 ## Direct worker controls
 
@@ -204,8 +244,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The desktop feature has its own checks:
+
+```sh
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --features desktop --lib
+```
+
 With `cgs`, the equivalent shortcuts are `cgs fmt-check`, `cgs lint`, and
-`cgs test`. Use `cgs test-core`, `cgs test-recovery`, `cgs test-worker`, or
+`cgs test`; `cgs lint-desktop` and `cgs test-desktop` cover the desktop feature.
+Use `cgs test-core`, `cgs test-recovery`, `cgs test-worker`, or
 `cgs test-coordinator` for focused suites.
 Run `cgs hooks-install` after cloning to install the Lefthook checks.
 
@@ -235,9 +283,18 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 
 ## Current limits
 
-- The native desktop is pending. The CLI view supports basic keyboard input,
-  colors, Unicode, resizing, and bracketed paste. Selection, scrollback navigation,
-  mouse reporting, IME integration, graphics, and complete text styling are pending.
+- The workspace desktop (projects, tabs, splits, agents, files) is pending; see
+  `docs/plans/`. The native window is a single-session prototype with a fixed
+  font (DejaVu Sans Mono) and a non-blinking cursor. Graphics protocols, the Kitty
+  keyboard protocol, and alternate-scroll mode are not supported. A selection
+  follows its rows as output scrolls and is dropped once either end leaves the
+  screen; copy takes only what is visible. A failed resize is retried only after the
+  window size or connection changes.
+- Native mouse reporting, drag-to-copy, and real IME composition have unit or
+  headless coverage but no automated native-window test.
+- The CLI view supports basic keyboard input, colors, Unicode, resizing, and
+  bracketed paste; selection, scrollback navigation, and mouse reporting are
+  native-window only.
 - The coordinator caps concurrent connections at 16 and recordings per root at
   256. Requests are limited to 32 KiB, response/update frames to 512 KiB, and
   attachment snapshots to 64 MiB. A larger terminal snapshot fails explicitly.
@@ -256,5 +313,5 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 - Offline recovery discards all terminal effects. Live execution forwards PTY
   replies, with bounded buffering, but does not provide clipboard or notifications.
 
-The implementation plans live in `docs/plans/`. Next is the native terminal view
-using the shared attachment protocol, followed by workspaces and saved layouts.
+The implementation plans live in `docs/plans/`. Next are workspaces and saved
+layouts.

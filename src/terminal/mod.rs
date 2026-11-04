@@ -2,6 +2,8 @@
 
 #[cfg(unix)]
 pub(crate) mod presentation;
+#[cfg(unix)]
+pub mod surface;
 
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};

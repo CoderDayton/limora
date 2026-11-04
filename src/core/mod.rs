@@ -3,6 +3,8 @@
 #[cfg(unix)]
 pub mod attach;
 #[cfg(unix)]
+pub mod client;
+#[cfg(unix)]
 pub mod coordinator;
 #[cfg(unix)]
 pub mod worker;

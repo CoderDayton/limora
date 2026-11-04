@@ -712,3 +712,151 @@ fn directory_selected_interactive_controls_survive_reconnect_and_detach() -> Res
     assert_eq!(copy.size, Size::new(30, 6)?);
     Ok(())
 }
+
+#[test]
+fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> {
+    use limora::core::client::Client;
+    let mut harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(),
+        r#"stty -echo; printf 'ready\n'; while IFS= read -r line; do [ "$line" = stop ] && break; printf 'received:%s\n' "$line"; done"#)?;
+    let id = started["session_id"].as_str().unwrap();
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    let selector = directory.file_name().unwrap().to_str().unwrap();
+    duplicate_recording(harness.root.path(), id)?;
+    let mut client = Client::connect(harness.root.path(), selector);
+    wait(|| {
+        client.poll();
+        Ok(client.connected())
+    })?;
+    client.resize(Size::new(40, 8)?)?;
+    client.input("native🙂\n".as_bytes().to_vec())?;
+    wait(|| {
+        client.poll();
+        Ok(client.engine().is_some_and(|engine| {
+            engine.view().is_ok_and(|view| {
+                view.text.contains("received:native🙂") && view.size == Size::new(40, 8).unwrap()
+            })
+        }))
+    })?;
+    harness.core.kill()?;
+    harness.core.wait()?;
+    wait(|| {
+        client.poll();
+        Ok(!client.connected())
+    })?;
+    assert!(client.input(b"never-send\n".to_vec()).is_err());
+    protocol::request(
+        &directory,
+        WorkerRequest::Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            bytes: b"offline\n".to_vec(),
+        },
+    )?;
+    harness.core = spawn_core(harness.root.path())?;
+    wait(|| {
+        client.poll();
+        Ok(client.connected()
+            && client.engine().is_some_and(|engine| {
+                engine
+                    .view()
+                    .is_ok_and(|view| view.text.contains("received:offline"))
+            }))
+    })?;
+    let text = client.engine().unwrap().view()?.text;
+    assert_eq!(text.matches("received:native🙂").count(), 1);
+    assert!(!text.contains("never-send"));
+    drop(client);
+    let mut reopened = Client::connect(harness.root.path(), selector);
+    wait(|| {
+        reopened.poll();
+        Ok(reopened.connected())
+    })?;
+    reopened.input(b"stop\n".to_vec())?;
+    wait(|| {
+        reopened.poll();
+        Ok(reopened.notice().starts_with("Session ended"))
+    })?;
+    assert!(
+        reopened
+            .engine()
+            .unwrap()
+            .view()?
+            .text
+            .contains("received:offline")
+    );
+    Ok(())
+}
+
+#[test]
+fn native_client_accepts_keystrokes_faster_than_round_trips() -> Result<()> {
+    use limora::core::client::Client;
+    let harness = Harness::new()?;
+    let started = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        r#"stty -echo; IFS= read -r line; printf 'got:%s:end\n' "$line"; IFS= read -r stop"#,
+    )?;
+    let mut client = Client::connect(harness.root.path(), started["session_id"].as_str().unwrap());
+    wait(|| {
+        client.poll();
+        Ok(client.connected())
+    })?;
+    let typed: String = (0..200)
+        .map(|index| char::from(b'a' + index % 26))
+        .collect();
+    for byte in typed.bytes().chain(*b"\n") {
+        client.input(vec![byte])?;
+    }
+    let expected = format!("got:{typed}:end");
+    wait(|| {
+        client.poll();
+        Ok(client.engine().is_some_and(|engine| {
+            engine
+                .view()
+                .is_ok_and(|view| view.text.replace('\n', "").contains(&expected))
+        }))
+    })?;
+    client.input(b"\n".to_vec())?;
+    Ok(())
+}
+
+#[test]
+fn bounded_requests_give_up_on_a_stalled_coordinator() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    // Accepts into the backlog but never answers.
+    let _listener = std::os::unix::net::UnixListener::bind(root.path().join("core.sock"))?;
+    let started = Instant::now();
+    let result = coordinator::request_within(
+        root.path(),
+        Request::Detach {
+            session: "stalled".into(),
+            token: "token".into(),
+        },
+        Duration::from_millis(200),
+    );
+    assert!(result.is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    Ok(())
+}
+
+#[test]
+fn native_client_controls_do_not_block_the_ui_on_a_stopped_worker() -> Result<()> {
+    use limora::core::client::Client;
+    let harness = Harness::new()?;
+    let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
+    let mut paused = PausedWorkers(Vec::new());
+    let mut client = Client::connect(harness.root.path(), started["session_id"].as_str().unwrap());
+    wait(|| {
+        client.poll();
+        Ok(client.connected())
+    })?;
+    paused.pause(started["worker_pid"].as_u64().unwrap().try_into()?)?;
+    let start = Instant::now();
+    client.resize(Size::new(40, 8)?)?;
+    client.input(b"queued\n".to_vec())?;
+    client.poll();
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "UI calls waited for worker I/O"
+    );
+    Ok(())
+}

@@ -19,7 +19,7 @@ use super::{
         self,
         wire::{self, Cursor, Packet, Request, VERSION},
     },
-    worker::protocol::Request as WorkerRequest,
+    worker::protocol::{MAX_INPUT, Request as WorkerRequest},
 };
 use crate::terminal::{Engine, Size, codec_id, presentation};
 
@@ -32,7 +32,7 @@ struct Bookmark {
 
 #[derive(Default)]
 pub struct Replica {
-    engine: Option<Engine>,
+    pub(crate) engine: Option<Engine>,
     bookmark: Bookmark,
     snapshot: Option<(i64, Vec<u8>)>,
     connected: bool,
@@ -183,12 +183,137 @@ impl Replica {
     }
 }
 
-struct Delivery {
+pub(crate) struct Delivery {
     packet: std::result::Result<Packet, String>,
     ack: SyncSender<Bookmark>,
 }
 
-fn network(root: PathBuf, session: String, interactive: bool, sender: SyncSender<Delivery>) {
+impl Delivery {
+    pub(crate) fn receive(self, replica: &mut Replica) -> Result<Update> {
+        let update = match self.packet {
+            Ok(packet) => {
+                let update = match &packet {
+                    Packet::Ready => Update::Ready,
+                    Packet::Event { .. } => Update::Changed,
+                    Packet::End { .. } => Update::Ended { offline: false },
+                    Packet::Offline { .. } => Update::Ended { offline: true },
+                    _ => Update::Pending,
+                };
+                replica.apply(packet)?;
+                update
+            }
+            Err(error) => {
+                replica.disconnected();
+                Update::Reconnecting(error)
+            }
+        };
+        let _ = self.ack.send(replica.bookmark.clone());
+        Ok(update)
+    }
+}
+
+pub(crate) enum Update {
+    Pending,
+    Ready,
+    Changed,
+    Ended { offline: bool },
+    Reconnecting(String),
+}
+
+/// Called from transport threads before a delivery or result is handed over.
+pub(crate) type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// How long closing a view waits for the coordinator to release its controller.
+pub(crate) const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
+
+pub(crate) fn subscribe(
+    root: &Path,
+    session: &str,
+    interactive: bool,
+    wake: Wake,
+) -> Receiver<Delivery> {
+    let (sender, receiver) = mpsc::sync_channel(0);
+    let root = root.to_owned();
+    let session = session.to_owned();
+    std::thread::spawn(move || network(root, session, interactive, sender, wake));
+    receiver
+}
+
+/// Bounded best-effort release of the controller lease.
+pub(crate) fn detach(root: &Path, session: &str, token: String) {
+    let _ = coordinator::request_within(
+        root,
+        Request::Detach {
+            session: session.into(),
+            token,
+        },
+        DETACH_TIMEOUT,
+    );
+}
+
+pub(crate) fn control(
+    root: &Path,
+    session: &str,
+    token: Option<String>,
+    request: WorkerRequest,
+) -> Result<serde_json::Value> {
+    coordinator::request(
+        root,
+        Request::Control {
+            session: session.into(),
+            token,
+            request,
+        },
+    )
+}
+
+/// A labelled input request, or `None` for nothing to send.
+pub(crate) fn input_request(bytes: Vec<u8>) -> Result<Option<(WorkerRequest, String)>> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        bytes.len() <= MAX_INPUT,
+        "input/paste exceeds {MAX_INPUT} bytes; nothing sent"
+    );
+    let id = uuid::Uuid::new_v4().to_string();
+    Ok(Some((
+        WorkerRequest::Input {
+            id: id.clone(),
+            bytes,
+        },
+        format!("Input {id}"),
+    )))
+}
+
+/// A notice for any control outcome other than a full write. Never retried.
+pub(crate) fn control_notice(label: &str, result: Result<serde_json::Value>) -> Option<String> {
+    match result {
+        Ok(value)
+            if value
+                .get("delivery")
+                .is_some_and(|delivery| delivery != "written") =>
+        {
+            Some(format!("{label}: {} (not retried)", value["delivery"]))
+        }
+        Err(error) => Some(format!("{label} uncertain; not retried: {error:#}")),
+        _ => None,
+    }
+}
+
+impl Replica {
+    pub(crate) fn controller_token(&self) -> Option<String> {
+        self.bookmark.token.clone()
+    }
+}
+
+fn network(
+    root: PathBuf,
+    session: String,
+    interactive: bool,
+    sender: SyncSender<Delivery>,
+    wake: Wake,
+) {
     let mut bookmark = Bookmark::default();
     loop {
         let request = Request::Attach {
@@ -203,7 +328,7 @@ fn network(root: PathBuf, session: String, interactive: bool, sender: SyncSender
         let mut stream = match result {
             Ok(stream) => stream,
             Err(error) => {
-                if !deliver(&sender, Err(format!("{error:#}")), &mut bookmark) {
+                if !deliver(&sender, &wake, Err(format!("{error:#}")), &mut bookmark) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(250));
@@ -217,12 +342,12 @@ fn network(root: PathBuf, session: String, interactive: bool, sender: SyncSender
                         packet,
                         Packet::End { .. } | Packet::Offline { .. } | Packet::Error { .. }
                     );
-                    if !deliver(&sender, Ok(packet), &mut bookmark) || ended {
+                    if !deliver(&sender, &wake, Ok(packet), &mut bookmark) || ended {
                         return;
                     }
                 }
                 Err(error) => {
-                    if !deliver(&sender, Err(format!("{error:#}")), &mut bookmark) {
+                    if !deliver(&sender, &wake, Err(format!("{error:#}")), &mut bookmark) {
                         return;
                     }
                     break;
@@ -235,10 +360,12 @@ fn network(root: PathBuf, session: String, interactive: bool, sender: SyncSender
 
 fn deliver(
     sender: &SyncSender<Delivery>,
+    wake: &Wake,
     packet: std::result::Result<Packet, String>,
     bookmark: &mut Bookmark,
 ) -> bool {
     let (ack, receiver) = mpsc::sync_channel(0);
+    wake();
     if sender.send(Delivery { packet, ack }).is_err() {
         return false;
     }
@@ -290,10 +417,7 @@ pub fn run(root: &Path, session: &str, json_output: bool) -> Result<()> {
     } else {
         Some(Screen::enter()?)
     };
-    let (sender, receiver) = mpsc::sync_channel(0);
-    let root_owned = root.to_owned();
-    let session_owned = session.to_owned();
-    std::thread::spawn(move || network(root_owned, session_owned, !json_output, sender));
+    let receiver = subscribe(root, session, !json_output, std::sync::Arc::new(|| {}));
     run_loop(root, session, receiver, json_output)
 }
 
@@ -305,14 +429,8 @@ fn run_loop(
 ) -> Result<()> {
     let mut replica = Replica::default();
     let result = drive_loop(root, session, receiver, json_output, &mut replica);
-    if let Some(token) = &replica.bookmark.token {
-        let _ = coordinator::request(
-            root,
-            Request::Detach {
-                session: session.into(),
-                token: token.clone(),
-            },
-        );
+    if let Some(token) = replica.controller_token() {
+        detach(root, session, token);
     }
     result
 }
@@ -392,7 +510,7 @@ fn drive_loop(
                     if let Err(error) = control(
                         root,
                         session,
-                        replica,
+                        replica.controller_token(),
                         WorkerRequest::Resize {
                             size: Size::new(cols, rows.saturating_sub(1).max(1))?,
                         },
@@ -442,7 +560,7 @@ fn drive_loop(
                             && let Err(error) = control(
                                 root,
                                 session,
-                                replica,
+                                replica.controller_token(),
                                 WorkerRequest::Resize {
                                     size: Size::new(cols, rows.saturating_sub(1).max(1))?,
                                 },
@@ -465,43 +583,16 @@ fn is_detach(key: KeyEvent) -> bool {
     matches!(key.code, KeyCode::Char(']' | '5')) && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
-fn control(
-    root: &Path,
-    session: &str,
-    replica: &Replica,
-    request: WorkerRequest,
-) -> Result<serde_json::Value> {
-    coordinator::request(
-        root,
-        Request::Control {
-            session: session.into(),
-            token: replica.bookmark.token.clone(),
-            request,
-        },
-    )
-}
-
 fn send_input(root: &Path, session: &str, replica: &Replica, bytes: Vec<u8>, notice: &mut String) {
-    if bytes.is_empty() {
-        return;
-    }
-    if bytes.len() > super::worker::protocol::MAX_INPUT {
-        *notice = "Input/paste exceeds 4096 bytes; nothing sent".into();
-        return;
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    match control(
-        root,
-        session,
-        replica,
-        WorkerRequest::Input {
-            id: id.clone(),
-            bytes,
-        },
-    ) {
-        Ok(receipt) if receipt["delivery"] == "written" => {}
-        Ok(receipt) => *notice = format!("Input {id}: {} (not retried)", receipt["delivery"]),
-        Err(error) => *notice = format!("Input {id} uncertain; not retried: {error:#}"),
+    match input_request(bytes) {
+        Ok(Some((request, label))) => {
+            let result = control(root, session, replica.controller_token(), request);
+            if let Some(message) = control_notice(&label, result) {
+                *notice = message;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => *notice = format!("{error:#}"),
     }
 }
 

@@ -1,7 +1,7 @@
 //! Headless tools for exercising the durable terminal core.
 
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -27,6 +27,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open a native terminal window. Without SESSION, starts a new $SHELL session.
+    #[cfg(all(unix, feature = "desktop"))]
+    Gui {
+        root: PathBuf,
+        session: Option<String>,
+    },
     /// Serve a private root; restarting this process never restarts its workers.
     #[cfg(unix)]
     Core { root: PathBuf },
@@ -141,6 +147,24 @@ enum Command {
 /// Runs the CLI. The desktop will use the same core library.
 pub fn run() -> Result<()> {
     match Cli::parse().command {
+        #[cfg(all(unix, feature = "desktop"))]
+        Some(Command::Gui { root, session }) => {
+            let session = match session {
+                Some(session) => session,
+                None => {
+                    let value = start_session(&root, None, Size::new(80, 24)?, None, Vec::new())?;
+                    print_json(&value)?;
+                    // The directory name stays unique even if recordings share a UUID.
+                    value["directory"]
+                        .as_str()
+                        .and_then(|directory| Path::new(directory).file_name())
+                        .and_then(|name| name.to_str())
+                        .context("start response has no session directory")?
+                        .to_owned()
+                }
+            };
+            crate::desktop::run(&root, &session)?
+        }
         #[cfg(unix)]
         Some(Command::Core { root }) => crate::core::coordinator::serve(&root)?,
         #[cfg(unix)]
@@ -155,34 +179,14 @@ pub fn run() -> Result<()> {
             cols,
             rows,
             request_id,
-            mut command,
-        }) => {
-            let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let cwd = match cwd {
-                Some(cwd) => cwd,
-                None => std::env::current_dir()?,
-            };
-            if command.is_empty() {
-                command.push(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
-            }
-            let value = crate::core::coordinator::request(
-                &root,
-                crate::core::coordinator::wire::Request::Start {
-                    request_id: id.clone(),
-                    cwd: cwd
-                        .canonicalize()?
-                        .to_str()
-                        .context("coordinated cwd must be UTF-8")?
-                        .into(),
-                    size: Size::new(cols, rows)?,
-                    command,
-                },
-            )
-            .with_context(|| {
-                format!("start request {id}; reuse this request ID after uncertainty")
-            })?;
-            print_json(&value)?;
-        }
+            command,
+        }) => print_json(&start_session(
+            &root,
+            cwd,
+            Size::new(cols, rows)?,
+            request_id,
+            command,
+        )?)?,
         #[cfg(unix)]
         Some(Command::Attach {
             root,
@@ -332,6 +336,39 @@ pub fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Create a coordinated session; an empty command runs $SHELL (or /bin/sh).
+#[cfg(unix)]
+fn start_session(
+    root: &Path,
+    cwd: Option<PathBuf>,
+    size: Size,
+    request_id: Option<String>,
+    mut command: Vec<String>,
+) -> Result<serde_json::Value> {
+    let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let cwd = match cwd {
+        Some(cwd) => cwd,
+        None => std::env::current_dir()?,
+    };
+    if command.is_empty() {
+        command.push(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+    }
+    crate::core::coordinator::request(
+        root,
+        crate::core::coordinator::wire::Request::Start {
+            request_id: id.clone(),
+            cwd: cwd
+                .canonicalize()?
+                .to_str()
+                .context("coordinated cwd must be UTF-8")?
+                .into(),
+            size,
+            command,
+        },
+    )
+    .with_context(|| format!("start request {id}; reuse this request ID after uncertainty"))
 }
 
 fn print_json(value: &impl Serialize) -> Result<()> {
