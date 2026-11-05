@@ -11,14 +11,19 @@ pub const SANS: &str = "Geist";
 pub const UI_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 /// Labels, metadata, and paths.
 pub const MONO: &str = "JetBrains Mono";
-/// Terminal cells and icons; the Nerd Font build carries prompt and UI glyphs.
+/// Terminal cells; the Mono Nerd Font build keeps prompt glyphs one cell wide.
 pub const TERMINAL: &str = "JetBrainsMono Nerd Font Mono";
+/// Interface icons at full size. The Mono build shrinks icons to one cell,
+/// about 0.6em, which made them look small next to text. (GPUI drew some
+/// glyphs of the symbols-only Nerd Font wrong, so this is the Propo build.)
+pub const ICONS: &str = "JetBrainsMono Nerd Font Propo";
 
 // Neutral charcoal surfaces (teaching session) with a trace of Herdr's blue.
 pub const APP: u32 = 0x131417;
 pub const PANE: u32 = 0x18191c;
 pub const RAISED: u32 = 0x1f2024;
-pub const BORDER: u32 = 0x2e2f35;
+/// A notch brighter than it would be at 1.5px, since borders are now 1px.
+pub const BORDER: u32 = 0x34353c;
 pub const TEXT: u32 = 0xeaeaec;
 pub const SUBTLE: u32 = 0xc0c1c8;
 pub const MUTED: u32 = 0x8a8b93;
@@ -50,18 +55,39 @@ pub mod zoom {
     }
 }
 
-/// Type and spacing scale, in design pixels at 100% zoom.
+/// Type and spacing scale, in design pixels at 100% zoom. Heights sit on a
+/// 24/32/40/48 ladder: a 24px text line plus 0/4/8/12 padding each side.
+/// See `docs/plans/reports/Desktop UI sizing system.md`.
 pub mod size {
-    pub const BODY: f32 = 14.5;
-    pub const SMALL: f32 = 13.5;
-    pub const META: f32 = 12.;
-    pub const LABEL: f32 = 11.;
-    pub const ICON: f32 = 15.;
-    pub const SIDEBAR: f32 = 280.;
-    pub const FILES: f32 = 320.;
-    pub const RADIUS: f32 = 10.;
-    /// Border width, heavier to match the medium text weight.
-    pub const BORDER: f32 = 1.5;
+    pub const BODY: f32 = 17.5;
+    pub const BODY_LINE: f32 = 24.;
+    pub const SMALL: f32 = 16.5;
+    pub const META: f32 = 14.5;
+    pub const META_LINE: f32 = 20.;
+    pub const LABEL: f32 = 13.;
+    pub const LABEL_LINE: f32 = 16.;
+    /// Icon box beside body and small text (1.14× body).
+    pub const ICON: f32 = 20.;
+    /// Icon box beside meta and label text.
+    pub const ICON_SMALL: f32 = 16.;
+    /// Rows, tabs, and icon buttons.
+    pub const ROW: f32 = 32.;
+    /// Two-line space rows.
+    pub const SPACE_ROW: f32 = 48.;
+    /// Card headers: a 32px control with 8px above and below.
+    pub const HEADER: f32 = 48.;
+    pub const FOOTER: f32 = 32.;
+    pub const INDENT: f32 = 16.;
+    pub const SIDEBAR: f32 = 272.;
+    pub const FILES: f32 = 312.;
+    pub const RADIUS: f32 = 12.;
+    /// Controls inset 4px inside a card: 12 − 4.
+    pub const CONTROL_RADIUS: f32 = 8.;
+    /// Window padding and the gap between cards.
+    pub const GAP: f32 = 12.;
+    /// Hairline and focus ring widths in logical pixels; not zoomed.
+    pub const BORDER: f32 = 1.;
+    pub const FOCUS: f32 = 2.;
 }
 
 /// Badge colours for space initials, picked by name so they stay stable.
@@ -121,7 +147,6 @@ pub mod icon {
     pub const FOLDER: &str = "\u{f413}";
     pub const FILE: &str = "\u{f4a5}";
     pub const BRANCH: &str = "\u{f418}";
-    pub const PENCIL: &str = "\u{f448}";
     pub const CHEVRON_RIGHT: &str = "\u{f460}";
     pub const CHEVRON_DOWN: &str = "\u{f47c}";
     pub const SIDEBAR: &str = "\u{f0db}";

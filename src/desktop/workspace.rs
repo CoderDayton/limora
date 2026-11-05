@@ -36,6 +36,13 @@ pub struct Space {
     pub sessions: Vec<Session>,
 }
 
+impl Session {
+    /// Time since the session was created.
+    pub fn age(&self) -> Duration {
+        self.created.elapsed().unwrap_or_default()
+    }
+}
+
 impl Space {
     pub fn count(&self, state: State) -> usize {
         self.sessions.iter().filter(|s| s.state == state).count()

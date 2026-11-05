@@ -2,7 +2,7 @@
 [global_env]
 
 [scripts]
-cargo-run = "cargo run"
+start = "cargo run"
 dev = "cargo run"
 build = { command = "cargo build", env = { RUST_LOG = "info" } }
 release = "cargo build --release"

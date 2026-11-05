@@ -1,4 +1,4 @@
-use super::*;
+use super::{glyphs, *};
 use ghostty_vt::{
     render::CursorVisualStyle,
     style::{RgbColor, Underline},
@@ -8,8 +8,16 @@ pub(super) struct Prepared {
     background: Hsla,
     quads: Vec<PaintQuad>,
     lines: Vec<(Point<Pixels>, ShapedLine)>,
+    /// Box-drawing and similar cells, drawn to fill the cell.
+    glyphs: Vec<(char, Bounds<Pixels>, Hsla)>,
+    stroke: f32,
     font_size: f32,
     line_height: f32,
+}
+
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    chars.next().filter(|_| chars.next().is_none())
 }
 
 fn color(color: RgbColor) -> Hsla {
@@ -136,6 +144,8 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         background: super::theme::color(super::theme::PANE),
         quads: Vec::new(),
         lines: Vec::new(),
+        glyphs: Vec::new(),
+        stroke: glyphs::stroke(view.font_size),
         font_size: view.font_size,
         line_height: view.line_height,
     };
@@ -190,6 +200,16 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                     style.foreground,
                 ));
             }
+            // Decorated cells stay with the font, which draws the decoration.
+            let plain = style.underline == Underline::None && !style.strikethrough;
+            if let Some(ch) = single_char(&cell.text).filter(|&ch| plain && glyphs::handles(ch)) {
+                text.flush(&mut result, window, at);
+                let extent = size(px(view.cell_width * span as f32), px(line_height));
+                result
+                    .glyphs
+                    .push((ch, Bounds::new(at(col), extent), style.foreground));
+                continue;
+            }
             if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() {
                 text.push(col, &cell.text, style);
             } else {
@@ -201,6 +221,13 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         text.flush(&mut result, window, at);
         flush_fill(&mut result, fill_run, view.cell_width, y);
     }
+    cursor(view, frame, &mut result, window);
+    result
+}
+
+/// The cursor and any IME preedit text at it.
+fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mut Window) {
+    let line_height = view.line_height;
     // No cursor without a live program, so a saved screen never looks interactive.
     if let Some((col, row, style)) = frame.cursor.filter(|_| view.client.connected()) {
         let origin = point(
@@ -254,7 +281,6 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
             ));
         }
     }
-    result
 }
 
 pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Window, cx: &mut App) {
@@ -263,6 +289,10 @@ pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
         for mut quad in prepared.quads {
             quad.bounds.origin += bounds.origin;
             window.paint_quad(quad);
+        }
+        for (ch, mut cell, color) in prepared.glyphs {
+            cell.origin += bounds.origin;
+            glyphs::paint(ch, cell, color, prepared.stroke, window);
         }
         for (origin, line) in prepared.lines {
             let _ = line.paint(bounds.origin + origin, px(prepared.line_height), window, cx);

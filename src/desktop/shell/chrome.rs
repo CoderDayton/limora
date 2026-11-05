@@ -1,18 +1,21 @@
-//! Drawing for the workspace: sidebar, tab bar, pane card, Files card, status bar.
+//! Drawing for the workspace: three cards on the window background — the
+//! sidebar, the terminal (tabs, pane, footer), and Files.
 use super::Shell;
 use crate::{
     core::client::Phase,
     desktop::{
-        names,
         theme::{self, color, icon, size},
         workspace::{Badge, Entry, Session, Space, State},
     },
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, IntoElement, ParentElement, Rems, Render,
-    SharedString, Styled, Window, div, prelude::*, rems,
+    AnyElement, ClickEvent, Context, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Rems,
+    Render, SharedString, Styled, Window, div, prelude::*, px, rems,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// A size in design pixels at 100% zoom. Chrome sizes are rems, so the window's
 /// rem size (`theme::zoom::rem`) scales them all; the terminal uses real pixels.
@@ -20,15 +23,24 @@ fn zpx(design: f32) -> Rems {
     rems(design / theme::zoom::BASE)
 }
 
-fn line() -> Rems {
-    zpx(size::BORDER)
+/// Hairline borders stay one logical pixel at any zoom; scaled ones blur.
+fn line() -> Pixels {
+    px(size::BORDER)
 }
 
-fn glyph(icon: &'static str, size: f32, tint: Hsla) -> impl IntoElement {
+/// An icon centered in a square box; Nerd Font icon glyphs fill about 0.9 of
+/// the font size, so font size = box size.
+fn glyph(icon: &'static str, box_size: f32, tint: Hsla) -> impl IntoElement {
     div()
+        .size(zpx(box_size))
         .flex_none()
-        .font_family(theme::TERMINAL)
-        .text_size(zpx(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(theme::ICONS)
+        .font_weight(FontWeight::NORMAL)
+        .text_size(zpx(box_size))
+        .line_height(zpx(box_size))
         .text_color(tint)
         .child(icon)
 }
@@ -37,6 +49,7 @@ fn label(text: &'static str) -> impl IntoElement {
     div()
         .font_family(theme::MONO)
         .text_size(zpx(size::LABEL))
+        .line_height(zpx(size::LABEL_LINE))
         .text_color(color(theme::MUTED))
         .child(text)
 }
@@ -45,30 +58,14 @@ fn meta(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .font_family(theme::MONO)
         .text_size(zpx(size::META))
+        .line_height(zpx(size::META_LINE))
         .text_color(color(theme::MUTED))
         .truncate()
         .child(text.into())
 }
 
-/// Outlined pill, as in the teaching session's header chips.
-fn chip(dot: Option<u32>, text: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .flex_none()
-        .h(zpx(26.))
-        .px(zpx(11.))
-        .flex()
-        .items_center()
-        .gap(zpx(7.))
-        .rounded_full()
-        .border(line())
-        .border_color(color(theme::BORDER))
-        .font_family(theme::MONO)
-        .text_size(zpx(size::LABEL))
-        .text_color(color(theme::SUBTLE))
-        .when_some(dot, |chip, tint| {
-            chip.child(div().size(zpx(7.)).rounded_full().bg(color(tint)))
-        })
-        .child(text.into())
+fn dot(tint: Hsla) -> impl IntoElement {
+    div().size(zpx(7.)).flex_none().rounded_full().bg(tint)
 }
 
 fn tilde(path: &Path) -> String {
@@ -105,6 +102,16 @@ fn summary(space: &Space) -> String {
     parts.join(" · ")
 }
 
+/// `now`, `12m`, `3h`, `2d`.
+fn short_age(age: Duration) -> String {
+    match age.as_secs() / 60 {
+        0 => "now".into(),
+        minutes if minutes < 60 => format!("{minutes}m"),
+        minutes if minutes < 60 * 24 => format!("{}h", minutes / 60),
+        minutes => format!("{}d", minutes / (60 * 24)),
+    }
+}
+
 fn state_tint(state: State) -> Hsla {
     match state {
         State::Live => color(theme::OK),
@@ -113,7 +120,7 @@ fn state_tint(state: State) -> Hsla {
     }
 }
 
-/// A card: the shared surface for the pane and the Files panel.
+/// The shared surface for the sidebar, the terminal, and Files.
 fn card(focused: bool) -> gpui::Div {
     div()
         .h_full()
@@ -121,13 +128,43 @@ fn card(focused: bool) -> gpui::Div {
         .flex_col()
         .rounded(zpx(size::RADIUS))
         .border(line())
-        .border_color(color(if focused {
-            theme::ACCENT
-        } else {
-            theme::BORDER
-        }))
+        .border_color(color(theme::BORDER))
+        // A 2px focus ring; the negative margin keeps the content from moving.
+        .when(focused, |card| {
+            card.border(px(size::FOCUS))
+                .m(px(size::BORDER - size::FOCUS))
+                .border_color(color(theme::ACCENT))
+        })
         .bg(color(theme::PANE))
         .overflow_hidden()
+}
+
+/// Stays at 0 until agents report status.
+fn agents_row() -> impl IntoElement {
+    div()
+        .mx(zpx(8.))
+        .mt(zpx(8.))
+        .h(zpx(size::ROW))
+        .px(zpx(10.))
+        .flex()
+        .items_center()
+        .gap(zpx(8.))
+        .text_color(color(theme::SUBTLE))
+        .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
+        .child(div().flex_1().child("Agents"))
+        .child(dot(color(theme::FAINT)))
+        .child(meta("0").flex_none())
+}
+
+/// A card's top row; all three share its height so they line up.
+fn card_header() -> gpui::Div {
+    div()
+        .h(zpx(size::HEADER))
+        .flex_none()
+        .flex()
+        .items_center()
+        .border_b(line())
+        .border_color(color(theme::BORDER))
 }
 
 impl Shell {
@@ -140,9 +177,9 @@ impl Shell {
     ) -> impl IntoElement {
         div()
             .id(id)
-            .size(zpx(32.))
+            .size(zpx(size::ROW))
             .flex_none()
-            .rounded(zpx(8.))
+            .rounded(zpx(size::CONTROL_RADIUS))
             .flex()
             .items_center()
             .justify_center()
@@ -168,15 +205,12 @@ impl Shell {
             .to_string();
         div()
             .id(SharedString::from(format!("space-{index}")))
-            .mx(zpx(10.))
+            .h(zpx(size::SPACE_ROW))
             .px(zpx(10.))
-            .py(zpx(8.))
             .flex()
             .items_center()
             .gap(zpx(12.))
-            .rounded(zpx(10.))
-            .border(line())
-            .border_color(color(if selected { theme::BORDER } else { theme::APP }))
+            .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
             .when(selected, |row| row.bg(color(theme::RAISED)))
             .hover(|row| row.bg(color(theme::RAISED)))
@@ -200,7 +234,6 @@ impl Shell {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(zpx(2.))
                     .child(
                         div()
                             .truncate()
@@ -213,156 +246,129 @@ impl Shell {
             .into_any_element()
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.current_space().map(|space| space.path.clone());
-        let rows: Vec<_> = self
-            .snapshot
-            .spaces
-            .iter()
-            .enumerate()
-            .map(|(index, space)| {
-                self.space_row(index, space, Some(&space.path) == focused.as_ref(), cx)
-            })
-            .collect();
-        let (core_tint, core) = match &self.snapshot.core_error {
-            None => (theme::OK, "core"),
-            Some(_) => (theme::DANGER, "core unreachable"),
-        };
+    /// A session under the focused space; ended ones stay reachable here.
+    fn session_row(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+        let active = session.selector == self.focus;
+        let selector = session.selector.clone();
         div()
-            .w(zpx(size::SIDEBAR))
-            .flex_none()
-            .h_full()
+            .id(SharedString::from(format!("session-{selector}")))
+            .h(zpx(size::ROW))
+            // Lines the dot up under the space name (badge + gap).
+            .pl(zpx(50.))
+            .pr(zpx(10.))
             .flex()
-            .flex_col()
-            .border_r(line())
-            .border_color(color(theme::BORDER))
+            .items_center()
+            .gap(zpx(10.))
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .cursor_pointer()
+            .text_size(zpx(size::SMALL))
+            .text_color(color(if active {
+                theme::TEXT
+            } else if session.state == State::Ended {
+                theme::MUTED
+            } else {
+                theme::SUBTLE
+            }))
+            .when(active, |row| row.bg(color(theme::RAISED)))
+            .hover(|row| row.bg(color(theme::RAISED)))
+            .child(dot(state_tint(session.state)))
             .child(
                 div()
-                    .h(zpx(58.))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.tab_label(session)),
+            )
+            .child(
+                meta(short_age(session.age()))
                     .flex_none()
-                    .px(zpx(20.))
+                    .text_color(color(theme::FAINT)),
+            )
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.current_space().map(|space| space.path.clone());
+        let mut rows = Vec::new();
+        for (index, space) in self.snapshot.spaces.iter().enumerate() {
+            let selected = Some(&space.path) == focused.as_ref();
+            rows.push(self.space_row(index, space, selected, cx));
+            if selected {
+                rows.extend(space.sessions.iter().map(|s| self.session_row(s, cx)));
+            }
+        }
+        card(false)
+            .w(zpx(size::SIDEBAR))
+            .flex_none()
+            .child(self.brand(cx))
+            .child(agents_row())
+            .child(
+                div()
+                    .mt(zpx(10.))
+                    .pl(zpx(18.))
+                    .pr(zpx(8.))
                     .flex()
                     .items_center()
                     .justify_between()
+                    .child(label("SPACES"))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(zpx(11.))
-                            .child(
-                                div()
-                                    .size(zpx(26.))
-                                    .rounded(zpx(8.))
-                                    .bg(color(theme::ACCENT))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(zpx(size::SMALL))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(color(theme::APP))
-                                    .child("L"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(zpx(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Limora"),
-                            ),
-                    )
-                    .child(
-                        self.icon_button("hide-sidebar", icon::SIDEBAR, cx, |this, _, cx| {
-                            this.sidebar = false;
-                            cx.notify();
+                        self.icon_button("new-session", icon::PLUS, cx, |this, window, cx| {
+                            this.new_tab(window, cx)
                         }),
                     ),
             )
             .child(
                 div()
-                    .px(zpx(20.))
-                    .pt(zpx(8.))
-                    .pb(zpx(10.))
-                    .child(label("SPACES")),
-            )
-            .child(
-                div()
                     .id("spaces")
+                    .flex_1()
+                    .min_h_0()
+                    .px(zpx(8.))
+                    .pt(zpx(2.))
+                    .pb(zpx(8.))
                     .flex()
                     .flex_col()
-                    .gap(zpx(4.))
+                    .gap(zpx(2.))
                     .overflow_y_scroll()
-                    .max_h(zpx(520.))
                     .children(rows)
                     .when(self.snapshot.spaces.is_empty(), |list| {
-                        list.child(div().px(zpx(20.)).child(meta("no sessions yet")))
+                        list.child(div().px(zpx(10.)).child(meta("no sessions yet")))
                     }),
             )
-            .child(div().flex_1())
+    }
+
+    fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        card_header()
+            .pl(zpx(18.))
+            .pr(zpx(8.))
+            .gap(zpx(11.))
             .child(
                 div()
-                    .mx(zpx(12.))
-                    .mb(zpx(12.))
-                    .p(zpx(14.))
-                    .rounded(zpx(size::RADIUS))
-                    .border(line())
-                    .border_color(color(theme::BORDER))
-                    .bg(color(theme::PANE))
+                    .size(zpx(26.))
+                    .rounded(zpx(8.))
+                    .bg(color(theme::ACCENT))
                     .flex()
-                    .flex_col()
-                    .gap(zpx(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(label("AGENTS"))
-                            .child(meta("0")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(zpx(12.))
-                            .child(glyph(icon::AGENT, 18., color(theme::FAINT)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(zpx(2.))
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_size(zpx(size::SMALL))
-                                            .text_color(color(theme::SUBTLE))
-                                            .child("No agents reporting"),
-                                    )
-                                    .child(meta("waiting for status")),
-                            ),
-                    ),
+                    .items_center()
+                    .justify_center()
+                    .text_size(zpx(size::SMALL))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(color(theme::APP))
+                    .child("L"),
             )
             .child(
                 div()
-                    .h(zpx(40.))
-                    .flex_none()
-                    .px(zpx(20.))
-                    .border_t(line())
-                    .border_color(color(theme::BORDER))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(9.))
-                    .child(
-                        div()
-                            .size(zpx(7.))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(color(core_tint)),
-                    )
-                    .child(meta(core).flex_none())
-                    .child(
-                        meta(tilde(&self.root))
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(color(theme::FAINT)),
-                    ),
+                    .flex_1()
+                    .text_size(zpx(19.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Limora"),
+            )
+            .child(
+                self.icon_button("hide-sidebar", icon::SIDEBAR, cx, |this, _, cx| {
+                    this.sidebar = false;
+                    cx.notify();
+                }),
             )
     }
 
@@ -390,30 +396,24 @@ impl Shell {
         }
     }
 
-    fn tab(&self, index: usize, session: Session, cx: &mut Context<Self>) -> AnyElement {
+    fn tab(&self, session: Session, cx: &mut Context<Self>) -> AnyElement {
         let active = session.selector == self.focus;
         div()
             .id(SharedString::from(format!("tab-{}", session.selector)))
-            .h(zpx(36.))
+            .h(zpx(size::ROW))
             .max_w(zpx(240.))
             .px(zpx(12.))
             .flex()
             .items_center()
-            .gap(zpx(9.))
-            .rounded(zpx(9.))
+            .gap(zpx(8.))
+            .rounded_full()
             .border(line())
-            .border_color(color(if active { theme::BORDER } else { theme::APP }))
+            .border_color(color(if active { theme::BORDER } else { theme::PANE }))
             .cursor_pointer()
             .text_size(zpx(size::SMALL))
             .when(active, |tab| tab.bg(color(theme::RAISED)))
             .hover(|tab| tab.bg(color(theme::RAISED)))
             .child(glyph(icon::TERMINAL, size::ICON, state_tint(session.state)))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(color(theme::MUTED))
-                    .child((index + 1).to_string()),
-            )
             .child(self.tab_name(&session, active, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
@@ -425,87 +425,62 @@ impl Shell {
             .into_any_element()
     }
 
-    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let space = self.current_space().map(|space| space.name.clone());
+    /// The terminal card: tabs on top, the pane, and a status footer.
+    fn terminal_card(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.terminal.read(cx).focused(window);
         let tabs: Vec<_> = self
             .tab_sessions()
             .into_iter()
-            .enumerate()
-            .map(|(index, session)| self.tab(index, session, cx))
+            .map(|session| self.tab(session, cx))
             .collect();
-        let files = self.files;
-        div()
-            .h(zpx(58.))
-            .flex_none()
-            .px(zpx(12.))
-            .flex()
-            .items_center()
-            .gap(zpx(6.))
-            .when(!self.sidebar, |bar| {
-                bar.child(
-                    self.icon_button("show-sidebar", icon::SIDEBAR, cx, |this, _, cx| {
-                        this.sidebar = true;
-                        cx.notify();
+        card(focused)
+            .flex_1()
+            .min_w_0()
+            .child(
+                card_header()
+                    .px(zpx(10.))
+                    .gap(zpx(6.))
+                    .when(!self.sidebar, |bar| {
+                        bar.child(self.icon_button(
+                            "show-sidebar",
+                            icon::SIDEBAR,
+                            cx,
+                            |this, _, cx| {
+                                this.sidebar = true;
+                                cx.notify();
+                            },
+                        ))
+                    })
+                    .children(tabs)
+                    .child(
+                        self.icon_button("new-tab", icon::PLUS, cx, |this, window, cx| {
+                            this.new_tab(window, cx)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pl(zpx(8.))
+                            .pr(zpx(6.))
+                            .flex()
+                            .justify_end()
+                            .child(meta(self.cwd().map(|cwd| tilde(&cwd)).unwrap_or_default())),
+                    )
+                    .when(!self.files, |bar| {
+                        bar.child(
+                            self.icon_button("show-files", icon::FILE, cx, |this, _, cx| {
+                                this.files = true;
+                                cx.notify();
+                            }),
+                        )
                     }),
-                )
-            })
-            .when_some(space, |bar, name| {
-                bar.child(
-                    div()
-                        .h(zpx(36.))
-                        .px(zpx(13.))
-                        .mr(zpx(4.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(zpx(8.))
-                        .rounded_full()
-                        .border(line())
-                        .border_color(color(theme::BORDER))
-                        .text_size(zpx(size::SMALL))
-                        .child(glyph(icon::FOLDER, size::ICON, color(theme::MUTED)))
-                        .child(name),
-                )
-            })
-            .children(tabs)
-            .child(
-                self.icon_button("new-tab", icon::PLUS, cx, |this, window, cx| {
-                    this.new_tab(window, cx)
-                }),
             )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("files-toggle")
-                    .h(zpx(36.))
-                    .px(zpx(13.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(zpx(8.))
-                    .rounded(zpx(9.))
-                    .border(line())
-                    .border_color(color(if files { theme::BORDER } else { theme::APP }))
-                    .cursor_pointer()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(color(if files { theme::TEXT } else { theme::MUTED }))
-                    .when(files, |button| button.bg(color(theme::RAISED)))
-                    .hover(|button| button.bg(color(theme::RAISED)))
-                    .child(glyph(icon::FILE, size::ICON, color(theme::MUTED)))
-                    .child("Files")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.files = !this.files;
-                        cx.notify();
-                    })),
-            )
+            .child(div().flex_1().min_h_0().child(self.terminal.clone()))
+            .child(self.footer())
     }
 
-    fn pane(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.terminal.read(cx).focused(window);
-        let title = match self.snapshot.session(&self.focus) {
-            Some((_, session)) => self.tab_label(session),
-            None => names::label(None, self.status.title.as_deref(), "terminal").to_owned(),
-        };
+    fn footer(&self) -> impl IntoElement {
         let (state, tint) = match self.status.phase {
             Phase::Connecting => ("connecting", theme::MUTED),
             Phase::Live => ("live", theme::OK),
@@ -514,43 +489,63 @@ impl Shell {
             Phase::Offline => ("recovered", theme::WARN),
             Phase::Failed => ("failed", theme::DANGER),
         };
-        card(focused)
-            .flex_1()
-            .min_w_0()
+        let git = &self.snapshot.git;
+        let notice = self.error.clone().or_else(|| self.status.notice.clone());
+        let item = |tint: u32| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(zpx(8.))
+                .text_color(color(tint))
+        };
+        div()
+            .h(zpx(size::FOOTER))
+            .flex_none()
+            .px(zpx(16.))
+            .flex()
+            .items_center()
+            .gap(zpx(16.))
+            .border_t(line())
+            .border_color(color(theme::BORDER))
+            .font_family(theme::MONO)
+            .text_size(zpx(size::META))
+            .text_color(color(theme::MUTED))
+            .child(item(theme::MUTED).child(dot(color(tint))).child(state))
+            .when(self.snapshot.core_error.is_some(), |bar| {
+                bar.child(
+                    item(theme::DANGER)
+                        .child(dot(color(theme::DANGER)))
+                        .child("core unreachable"),
+                )
+            })
+            .when_some(git.branch.clone(), |bar, branch| {
+                bar.child(
+                    item(theme::MUTED)
+                        .child(glyph(icon::BRANCH, size::ICON_SMALL, color(theme::MUTED)))
+                        .child(branch),
+                )
+            })
+            .when(git.changed > 0, |bar| {
+                bar.child(item(theme::WARM).child(format!("{} changed", git.changed)))
+            })
             .child(
                 div()
-                    .h(zpx(46.))
-                    .flex_none()
-                    .px(zpx(16.))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(10.))
-                    .border_b(line())
-                    .border_color(color(theme::BORDER))
-                    .child(glyph(icon::TERMINAL, size::ICON, color(theme::MUTED)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(zpx(420.))
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(zpx(size::SMALL))
-                            .text_color(color(theme::MUTED))
-                            .child(self.cwd().map(|cwd| tilde(&cwd)).unwrap_or_default()),
-                    )
-                    .when_some(self.status.grid, |header, grid| {
-                        header.child(chip(None, format!("{} × {}", grid.cols, grid.rows)))
-                    })
-                    .child(chip(Some(tint), state)),
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color(theme::SUBTLE))
+                    .children(notice),
             )
-            .child(div().flex_1().min_h_0().child(self.terminal.clone()))
+            .when(self.settings.zoom_chosen(), |bar| {
+                bar.child(
+                    item(theme::MUTED)
+                        .child(format!("zoom {:.0}%", self.settings.ui_zoom() * 100.)),
+                )
+            })
+            .when_some(self.status.grid, |bar, grid| {
+                bar.child(item(theme::MUTED).child(format!("{} × {}", grid.cols, grid.rows)))
+            })
     }
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
@@ -569,28 +564,33 @@ impl Shell {
         });
         let row = div()
             .id(SharedString::from(format!("file-{index}")))
-            .h(zpx(30.))
+            .h(zpx(size::ROW))
             .mx(zpx(6.))
-            .pl(zpx(10. + entry.depth as f32 * 16.))
+            .pl(zpx(10. + entry.depth as f32 * size::INDENT))
             .pr(zpx(10.))
             .flex()
             .items_center()
-            .gap(zpx(8.))
-            .rounded(zpx(7.))
+            .gap(zpx(6.))
+            .rounded(zpx(size::CONTROL_RADIUS))
             .text_size(zpx(size::SMALL))
             .text_color(tint)
             .hover(|row| row.bg(color(theme::RAISED)))
-            .child(div().w(zpx(12.)).flex_none().when(entry.directory, |slot| {
-                slot.child(glyph(
-                    if entry.expanded {
-                        icon::CHEVRON_DOWN
-                    } else {
-                        icon::CHEVRON_RIGHT
-                    },
-                    12.,
-                    color(theme::FAINT),
-                ))
-            }))
+            .child(
+                div()
+                    .w(zpx(size::ICON_SMALL))
+                    .flex_none()
+                    .when(entry.directory, |slot| {
+                        slot.child(glyph(
+                            if entry.expanded {
+                                icon::CHEVRON_DOWN
+                            } else {
+                                icon::CHEVRON_RIGHT
+                            },
+                            size::ICON_SMALL,
+                            color(theme::FAINT),
+                        ))
+                    }),
+            )
             .child(glyph(
                 if entry.directory {
                     icon::FOLDER
@@ -623,14 +623,8 @@ impl Shell {
         }
     }
 
-    fn files_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn files_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
-        let git = &self.snapshot.git;
-        let detail = match (&git.branch, git.changed) {
-            (Some(branch), 0) => branch.clone(),
-            (Some(branch), changed) => format!("{branch} · {changed} changed"),
-            (None, _) => "not a git repository".into(),
-        };
         let rows: Vec<_> = self
             .snapshot
             .files
@@ -642,97 +636,45 @@ impl Shell {
             .w(zpx(size::FILES))
             .flex_none()
             .child(
+                card_header()
+                    .pl(zpx(16.))
+                    .pr(zpx(8.))
+                    .gap(zpx(2.))
+                    .child(div().flex_1().child(label("FILES")))
+                    .child(
+                        self.icon_button("refresh-files", icon::REFRESH, cx, |this, _, cx| {
+                            this.refresh(cx)
+                        }),
+                    )
+                    .child(
+                        self.icon_button("hide-files", icon::SIDEBAR, cx, |this, _, cx| {
+                            this.files = false;
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
                 div()
                     .px(zpx(16.))
-                    .pt(zpx(10.))
-                    .pb(zpx(12.))
-                    .border_b(line())
-                    .border_color(color(theme::BORDER))
-                    .flex()
-                    .flex_col()
-                    .gap(zpx(3.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(label("FILES"))
-                            .child(self.icon_button(
-                                "refresh-files",
-                                icon::REFRESH,
-                                cx,
-                                |this, _, cx| this.refresh(cx),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(zpx(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(meta(detail)),
+                    .pt(zpx(12.))
+                    .pb(zpx(4.))
+                    .text_size(zpx(20.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(title),
             )
             .child(
                 div()
                     .id("file-tree")
                     .flex_1()
                     .min_h_0()
-                    .py(zpx(8.))
+                    .py(zpx(6.))
                     .overflow_y_scroll()
                     .children(rows)
                     .when(self.snapshot.files.is_empty(), |tree| {
                         tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
                     }),
             )
-    }
-
-    fn status_bar(&self) -> impl IntoElement {
-        let cwd = self.cwd();
-        let git = &self.snapshot.git;
-        let notice = self.error.clone().or_else(|| self.status.notice.clone());
-        let item = |icon: &'static str, tint: u32, text: String| {
-            div()
-                .flex()
-                .items_center()
-                .gap(zpx(7.))
-                .text_color(color(tint))
-                .child(glyph(icon, 14., color(tint)))
-                .child(text)
-        };
-        div()
-            .h(zpx(36.))
-            .flex_none()
-            .px(zpx(16.))
-            .flex()
-            .items_center()
-            .gap(zpx(18.))
-            .border_t(line())
-            .border_color(color(theme::BORDER))
-            .text_size(zpx(size::META + 0.5))
-            .text_color(color(theme::MUTED))
-            .when_some(cwd, |bar, cwd| {
-                bar.child(item(icon::FOLDER, theme::MUTED, folder_name(&cwd)))
-            })
-            .when_some(git.branch.clone(), |bar, branch| {
-                bar.child(item(icon::BRANCH, theme::MUTED, branch))
-            })
-            .when(git.changed > 0, |bar| {
-                bar.child(item(icon::PENCIL, theme::WARM, git.changed.to_string()))
-            })
-            .child(div().flex_1())
-            .when(self.settings.ui_zoom != 1., |bar| {
-                bar.child(meta(format!("zoom {:.0}%", self.settings.ui_zoom * 100.)))
-            })
-            .when_some(notice, |bar, notice| {
-                bar.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(color(theme::SUBTLE))
-                        .child(notice),
-                )
-            })
     }
 }
 
@@ -742,33 +684,32 @@ impl Render for Shell {
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
             .size_full()
+            .p(zpx(size::GAP))
             .flex()
+            .gap(zpx(size::GAP))
             .bg(color(theme::APP))
             .font_family(theme::SANS)
             .font_weight(theme::UI_WEIGHT)
             .text_size(zpx(size::BODY))
+            .line_height(zpx(size::BODY_LINE))
             .text_color(color(theme::TEXT))
             .when(self.sidebar, |root| root.child(self.sidebar(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.tab_bar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .px(zpx(12.))
-                            .pb(zpx(12.))
-                            .flex()
-                            .gap(zpx(12.))
-                            .child(self.pane(window, cx))
-                            .when(self.files, |body| body.child(self.files_panel(cx))),
-                    )
-                    .child(self.status_bar()),
-            )
+            .child(self.terminal_card(window, cx))
+            .when(self.files, |root| root.child(self.files_card(cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_age_picks_the_largest_whole_unit() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(short_age(Duration::from_secs(59)), "now");
+        assert_eq!(short_age(minutes(12)), "12m");
+        assert_eq!(short_age(minutes(60)), "1h");
+        assert_eq!(short_age(minutes(60 * 24 - 1)), "23h");
+        assert_eq!(short_age(minutes(60 * 24 * 3)), "3d");
     }
 }

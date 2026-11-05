@@ -2,12 +2,16 @@
 mod chrome;
 
 use super::{
-    PaneCommand, Status, TerminalView, names,
+    PaneCommand, Status, TerminalView,
+    monitors::Probe,
+    names,
     settings::{self, Settings},
     theme::zoom,
     workspace::{self, Query, Snapshot, Space, State},
 };
-use gpui::{AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window, px};
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window, px,
+};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -15,6 +19,11 @@ use std::{
 };
 
 const REFRESH: Duration = Duration::from_secs(3);
+/// Wait for a move or resize to settle before asking the display server which
+/// monitor the window is on.
+const SETTLE: Duration = Duration::from_millis(150);
+/// How often to look for a monitor change that came with no bounds change.
+const DISPLAY_POLL: Duration = Duration::from_secs(1);
 
 pub(super) struct Shell {
     root: PathBuf,
@@ -39,6 +48,45 @@ pub(super) struct Shell {
     settings: Settings,
     /// Focus outside the terminal, where zoom keys apply.
     chrome_focus: FocusHandle,
+    /// Re-sizes unset defaults when the window lands on another monitor.
+    _screen: Subscription,
+    monitors: Probe,
+    /// The pending settled check after a bounds change; replacing it cancels it.
+    screen_check: Task<()>,
+    /// GPUI's display id at the last check.
+    display_seen: Option<gpui::DisplayId>,
+}
+
+/// The monitor the window is on: its default size factor and a stable id for
+/// remembering zoom there. Physical density decides when the monitor reports a
+/// believable size; otherwise Wayland falls back to logical height, and X11
+/// (where GPUI joins all monitors into one screen) to 100%.
+fn screen(monitors: &mut Probe, window: &Window, cx: &App) -> (f32, Option<String>) {
+    let scale = window.scale_factor();
+    if let Some(monitor) = monitors.monitor(window, cx) {
+        let internal = ["eDP", "LVDS", "DSI"]
+            .iter()
+            .any(|prefix| monitor.name.starts_with(prefix));
+        if let Some(factor) =
+            settings::density_factor(monitor.pixels, monitor.millimetres, scale, internal)
+        {
+            return (factor, Some(monitor.name));
+        }
+    }
+    let Some(display) = window.display(cx) else {
+        return (1., None);
+    };
+    let id = display.uuid().ok().map(|uuid| uuid.to_string());
+    // `guess_compositor` exists only on Linux and FreeBSD.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    let wayland = gpui::guess_compositor() == "Wayland";
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let wayland = false;
+    if !wayland {
+        return (1., id);
+    }
+    let height = display.bounds().size.height.into();
+    (settings::screen_factor(height, scale), id)
 }
 
 impl Shell {
@@ -48,9 +96,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = settings::load();
-        window.set_rem_size(px(zoom::rem(settings.ui_zoom)));
-        let (terminal, subscriptions) = Self::attach(&root, &focus, settings, window, cx);
+        let mut monitors = Probe::new();
+        let (factor, display) = screen(&mut monitors, window, cx);
+        let settings = settings::load().on_screen(factor, display);
+        window.set_rem_size(px(zoom::rem(settings.ui_zoom())));
+        let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let rename_focus = cx.focus_handle();
         let rename_blur = cx.on_blur(&rename_focus, window, |this, window, cx| {
@@ -66,6 +116,24 @@ impl Shell {
             }
         })
         .detach();
+        // Wayland moves a window between same-scale monitors without a bounds
+        // event, so also watch GPUI's display id (an in-process lookup).
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DISPLAY_POLL).await;
+                let changed = this.update_in(cx, |this, window, cx| {
+                    let display = window.display(cx).map(|display| display.id());
+                    if display != this.display_seen {
+                        this.follow_screen(window, cx);
+                    }
+                });
+                if changed.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let display_seen = window.display(cx).map(|display| display.id());
         Self {
             root,
             focus,
@@ -85,13 +153,50 @@ impl Shell {
             _rename_blur: rename_blur,
             settings,
             chrome_focus: cx.focus_handle(),
+            _screen: cx
+                .observe_window_bounds(window, |this, window, cx| this.settle_screen(window, cx)),
+            monitors,
+            screen_check: Task::ready(()),
+            display_seen,
         }
+    }
+
+    /// Bounds events stream in during a drag or resize; check once they stop.
+    /// A new GPUI display (such as Wayland's first one after showing) applies
+    /// at once so the window does not open at the wrong size.
+    fn settle_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.display(cx).map(|display| display.id()) != self.display_seen {
+            self.screen_check = Task::ready(());
+            self.follow_screen(window, cx);
+            return;
+        }
+        self.screen_check = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            // Fails only when the window has closed.
+            let _ = this.update_in(cx, |this, window, cx| this.follow_screen(window, cx));
+        });
+    }
+
+    /// Wayland names the window's monitor only after it is shown, and the window
+    /// can move between monitors; unset sizes follow.
+    fn follow_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.display_seen = window.display(cx).map(|display| display.id());
+        let (factor, display) = screen(&mut self.monitors, window, cx);
+        let settings = self.settings.clone().on_screen(factor, display);
+        if settings == self.settings {
+            return;
+        }
+        window.set_rem_size(px(zoom::rem(settings.ui_zoom())));
+        self.terminal
+            .update(cx, |terminal, cx| terminal.set_font(&settings, window, cx));
+        self.settings = settings;
+        cx.notify();
     }
 
     fn attach(
         root: &Path,
         selector: &str,
-        settings: Settings,
+        settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<TerminalView>, [Subscription; 2]) {
@@ -178,7 +283,7 @@ impl Shell {
             return;
         }
         let (terminal, subscriptions) =
-            Self::attach(&self.root, &selector, self.settings, window, cx);
+            Self::attach(&self.root, &selector, &self.settings, window, cx);
         self.focus = selector;
         self.status = terminal.read(cx).status();
         self.terminal = terminal;
@@ -326,22 +431,23 @@ impl Shell {
             return;
         }
         let zoom = match keystroke.key.as_str() {
-            "=" | "+" => self.settings.ui_zoom + zoom::STEP,
-            "-" => self.settings.ui_zoom - zoom::STEP,
-            "0" => 1.,
+            "=" | "+" => Some(self.settings.ui_zoom() + zoom::STEP),
+            "-" => Some(self.settings.ui_zoom() - zoom::STEP),
+            // Back to the screen's default.
+            "0" => None,
             _ => return,
         };
         self.set_zoom(zoom, window, cx);
         cx.stop_propagation();
     }
 
-    fn set_zoom(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let value = zoom::clamp(value);
-        if value == self.settings.ui_zoom {
+    fn set_zoom(&mut self, value: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.settings.clone();
+        self.settings.set_ui_zoom(value);
+        if self.settings == before {
             return;
         }
-        self.settings.ui_zoom = value;
-        window.set_rem_size(px(zoom::rem(self.settings.ui_zoom)));
+        window.set_rem_size(px(zoom::rem(self.settings.ui_zoom())));
         if let Err(error) = settings::save(&self.settings) {
             self.error = Some(format!("Zoom not saved: {error:#}"));
         }

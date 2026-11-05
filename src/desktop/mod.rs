@@ -1,5 +1,7 @@
 //! Optional native GPUI desktop, attached to the independent core.
+mod glyphs;
 mod input;
+mod monitors;
 mod names;
 mod paint;
 mod settings;
@@ -60,21 +62,37 @@ struct TerminalView {
     error: Option<String>,
 }
 
+fn cell_width(window: &Window, font_size: f32) -> f32 {
+    let font_id = window.text_system().resolve_font(&font(FONT));
+    window
+        .text_system()
+        .advance(font_id, px(font_size), 'm')
+        .map(|size| f32::from(size.width))
+        .unwrap_or(9.)
+}
+
 impl TerminalView {
+    /// Apply a new terminal font size; the grid follows on the next layout.
+    fn set_font(&mut self, settings: &settings::Settings, window: &Window, cx: &mut Context<Self>) {
+        let font_size = settings.terminal_font_size();
+        if font_size == self.font_size {
+            return;
+        }
+        self.font_size = font_size;
+        self.line_height = settings.line_height();
+        self.cell_width = cell_width(window, font_size);
+        cx.notify();
+    }
+
     fn new(
         root: &Path,
         selector: &str,
-        settings: settings::Settings,
+        settings: &settings::Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let font_size = settings.terminal_font_size;
-        let font_id = window.text_system().resolve_font(&font(FONT));
-        let cell_width = window
-            .text_system()
-            .advance(font_id, px(font_size), 'm')
-            .map(|size| f32::from(size.width))
-            .unwrap_or(9.);
+        let font_size = settings.terminal_font_size();
+        let cell_width = cell_width(window, font_size);
         let focus = cx.focus_handle();
         focus.focus(window);
         let (wake, woken) = async_channel::bounded::<()>(1);

@@ -103,11 +103,14 @@ cargo run --features desktop -- gui /tmp/limora-demo SESSION_ID # reattach
 Without a session, `gui` starts `$SHELL` (or `/bin/sh`) in the current directory,
 prints the session receipt, and attaches to it.
 
-The window's layout:
+The window is three cards: the sidebar, the terminal, and Files.
 
 - **Spaces** in the sidebar group the coordinator's sessions by the git project
   (or directory) they started in, with a count of live sessions. Clicking a space
-  opens its newest live session.
+  opens its newest live session. The focused space lists all its sessions,
+  ended ones included, with their age; clicking one opens it. The `+` beside
+  SPACES starts a new shell in the focused space. The Agents row stays at 0
+  until agents report status.
 - **Tabs** list the focused space's live and recovered sessions, named by a custom
   name, else the title the program set (paths are skipped), else the program.
   Double-click a tab to rename it; Enter saves, Escape cancels, and an empty name
@@ -115,19 +118,29 @@ The window's layout:
   Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
   Ctrl+Shift+Tab cycle tabs. Switching detaches the previous session, which keeps
   running.
-- **The pane** shows the program, its current directory, and whether it is live,
-  reconnecting, ended, or recovered. Saved screens have no cursor.
+- **The terminal card** holds the tabs and the current directory on top, and a
+  footer with the session state (live, reconnecting, ended, recovered), git
+  branch, changed-file count, any notice, zoom, and grid size. Saved screens
+  have no cursor.
 - **Files** (Ctrl+Shift+E) lists the session's current directory with git badges
   (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand in place.
   Ctrl+Shift+B hides the sidebar.
-- **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+- /
-  Ctrl+0 when focus is outside the terminal (click the sidebar or a panel first;
-  inside the terminal those keys go to the program). Zoom and the terminal font
-  size are saved in `$XDG_CONFIG_HOME/limora/settings.json` (default
-  `~/.config/limora/settings.json`) as `ui_zoom` (0.5–2.5) and
-  `terminal_font_size` (8–40, default 16).
-- **The status bar** shows the folder, git branch, changed-file count, and any
-  notice. The Agents section stays empty until agents report status.
+- **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+-
+  when focus is outside the terminal (click the sidebar or a panel first;
+  inside the terminal those keys go to the program). Zoom is remembered per
+  monitor; Ctrl+0 returns that monitor to its default.
+- **Default size** follows the monitor's physical density on Wayland and X11,
+  so text keeps the same apparent size: 100% at about 110 logical pixels per
+  inch on a desktop monitor (135 on a laptop panel, 30.5 on a TV), between 80%
+  and 160%. The terminal font starts at 16px times that factor. When a monitor
+  reports no believable physical size, Wayland falls back to logical height
+  (100% at 1440 pixels tall) and X11 to 100%.
+- **Settings** live in `$XDG_CONFIG_HOME/limora/settings.json` (default
+  `~/.config/limora/settings.json`): `display_zoom` (per-monitor zoom),
+  `ui_zoom` (0.5–2.5, used where no monitor zoom is saved), and
+  `terminal_font_size` (8–40). Unset values follow the monitor. Terminal rows
+  are 1.3× the font size; box-drawing, block, and Powerline characters are
+  drawn to fill the whole cell, so TUI borders join without gaps.
 
 The terminal renders the engine's cells with colors, text styles, wide and
 combined Unicode, and the cursor; the grid follows the pane size. Keyboard input
