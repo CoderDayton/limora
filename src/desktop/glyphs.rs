@@ -37,6 +37,44 @@ const HALVES: [[u8; 4]; 12] = [
     [0, 2, 0, 1], [1, 0, 2, 0], [0, 1, 0, 2], [2, 0, 1, 0],
 ];
 
+/// Double and mixed lines U+2550–U+256C on a 5×5 grid: columns are left space,
+/// outer rail, gap, inner rail, right space (rows likewise, top to bottom).
+/// Each row is a bit mask, leftmost column highest. A single line runs in the
+/// gap, which is exactly where ─ and │ sit, so mixed glyphs meet them.
+/// Order: ═ ║ ╒ ╓ ╔ ╕ ╖ ╗ ╘ ╙ ╚ ╛ ╜ ╝ ╞ ╟ ╠ ╡ ╢ ╣ ╤ ╥ ╦ ╧ ╨ ╩ ╪ ╫ ╬
+#[rustfmt::skip]
+const DOUBLES: [[u8; 5]; 29] = [
+    [0b00000, 0b11111, 0b00000, 0b11111, 0b00000],
+    [0b01010, 0b01010, 0b01010, 0b01010, 0b01010],
+    [0b00000, 0b00111, 0b00100, 0b00111, 0b00100],
+    [0b00000, 0b00000, 0b01111, 0b01010, 0b01010],
+    [0b00000, 0b01111, 0b01000, 0b01011, 0b01010],
+    [0b00000, 0b11100, 0b00100, 0b11100, 0b00100],
+    [0b00000, 0b00000, 0b11110, 0b01010, 0b01010],
+    [0b00000, 0b11110, 0b00010, 0b11010, 0b01010],
+    [0b00100, 0b00111, 0b00100, 0b00111, 0b00000],
+    [0b01010, 0b01010, 0b01111, 0b00000, 0b00000],
+    [0b01010, 0b01011, 0b01000, 0b01111, 0b00000],
+    [0b00100, 0b11100, 0b00100, 0b11100, 0b00000],
+    [0b01010, 0b01010, 0b11110, 0b00000, 0b00000],
+    [0b01010, 0b11010, 0b00010, 0b11110, 0b00000],
+    [0b00100, 0b00111, 0b00100, 0b00111, 0b00100],
+    [0b01010, 0b01010, 0b01011, 0b01010, 0b01010],
+    [0b01010, 0b01011, 0b01000, 0b01011, 0b01010],
+    [0b00100, 0b11100, 0b00100, 0b11100, 0b00100],
+    [0b01010, 0b01010, 0b11010, 0b01010, 0b01010],
+    [0b01010, 0b11010, 0b00010, 0b11010, 0b01010],
+    [0b00000, 0b11111, 0b00000, 0b11111, 0b00100],
+    [0b00000, 0b00000, 0b11111, 0b01010, 0b01010],
+    [0b00000, 0b11111, 0b00000, 0b11011, 0b01010],
+    [0b00100, 0b11111, 0b00000, 0b11111, 0b00000],
+    [0b01010, 0b01010, 0b11111, 0b00000, 0b00000],
+    [0b01010, 0b11011, 0b00000, 0b11111, 0b00000],
+    [0b00100, 0b11111, 0b00100, 0b11111, 0b00100],
+    [0b01010, 0b01010, 0b11111, 0b01010, 0b01010],
+    [0b01010, 0b11011, 0b00000, 0b11011, 0b01010],
+];
+
 /// Quadrants U+2596–U+259F as upper-left, upper-right, lower-left, lower-right.
 #[rustfmt::skip]
 const QUADRANTS: [[bool; 4]; 10] = [
@@ -101,7 +139,11 @@ fn arms(ch: char) -> Option<[u8; 4]> {
 
 /// Whether `ch` is drawn here rather than by the font.
 pub(super) fn handles(ch: char) -> bool {
-    arms(ch).is_some() || matches!(ch as u32, 0x256d..=0x2570 | 0x2580..=0x259f | 0xe0b0..=0xe0b3)
+    arms(ch).is_some()
+        || matches!(
+            ch as u32,
+            0x2550..=0x256c | 0x256d..=0x2570 | 0x2580..=0x259f | 0xe0b0..=0xe0b3
+        )
 }
 
 /// Light stroke width for a font size; heavy is twice this.
@@ -137,6 +179,35 @@ fn lines(c: Cell, [up, right, down, left]: [u8; 4], light: f32) -> Vec<Shape> {
         out.push(Cell::rect(start, c.hy(s), c.x + c.w, c.hy(s) + s));
     }
     out.into_iter().map(|rect| Shape::Rect(rect, 1.)).collect()
+}
+
+/// A double-line glyph: each run of set grid cells in a row becomes one rect.
+fn doubles(c: Cell, code: u32, light: f32) -> Vec<Shape> {
+    // Cell edge, three rail-width bands, cell edge.
+    let edges = |start: f32, at: f32, end: f32| {
+        let s = light;
+        [start, at, at + s, at + 2. * s, at + 3. * s, end]
+    };
+    let xs = edges(c.x, c.vx(3. * light), c.x + c.w);
+    let ys = edges(c.y, c.hy(3. * light), c.y + c.h);
+    let mut out = Vec::new();
+    for (row, mask) in DOUBLES[(code - 0x2550) as usize].into_iter().enumerate() {
+        let on = |col: usize| mask & (0b10000 >> col) != 0;
+        let mut col = 0;
+        while col < 5 {
+            if !on(col) {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            while col < 5 && on(col) {
+                col += 1;
+            }
+            let rect = Cell::rect(xs[start], ys[row], xs[col], ys[row + 1]);
+            out.push(Shape::Rect(rect, 1.));
+        }
+    }
+    out
 }
 
 /// ╭╮╯╰, stroked through the light line centers.
@@ -226,6 +297,7 @@ pub(super) fn shapes(ch: char, cell: Bounds<Pixels>, light: f32) -> Option<Vec<S
     }
     let code = ch as u32;
     match code {
+        0x2550..=0x256c => Some(doubles(c, code, light)),
         0x256d..=0x2570 => Some(vec![rounded(c, code, light)]),
         0x2580..=0x259f => Some(block(c, code)),
         0xe0b0..=0xe0b3 => Some(vec![powerline(c, code)]),
@@ -326,8 +398,56 @@ mod tests {
         assert!(handles('\u{e0b0}'));
         assert!(handles('╭'));
         assert!(!handles('a'));
-        assert!(!handles('═'));
         assert_eq!(stroke(16.), 1.);
         assert_eq!(stroke(24.), 2.);
+    }
+
+    fn covers(parts: &[Bounds<Pixels>], x: f32, y: f32) -> bool {
+        parts.iter().any(|b| b.contains(&point(px(x), px(y))))
+    }
+
+    #[test]
+    fn every_double_line_is_drawn() {
+        for code in 0x2550..=0x256c {
+            let ch = char::from_u32(code).unwrap();
+            assert!(handles(ch), "{ch}");
+            assert!(!rects(ch).is_empty(), "{ch}");
+        }
+    }
+
+    #[test]
+    fn double_rails_reach_the_edges_one_stroke_apart() {
+        // 10×21 cell at stroke 1: rails at x 3 and 5, y 9 and 11; single lines at 4 and 10.
+        let across = rects('═');
+        assert_eq!(extent(&across, Bounds::left, Bounds::right), (0., 10.));
+        assert!(covers(&across, 0.5, 9.5) && covers(&across, 9.5, 11.5));
+        assert!(!covers(&across, 5., 10.5));
+        let down = rects('║');
+        assert_eq!(extent(&down, Bounds::top, Bounds::bottom), (0., 21.));
+        assert!(covers(&down, 3.5, 0.5) && covers(&down, 5.5, 20.5));
+        assert!(!covers(&down, 4.5, 10.));
+    }
+
+    #[test]
+    fn double_junctions_leave_the_gaps_open() {
+        let cross = rects('╬');
+        assert!(!covers(&cross, 4.5, 10.5), "center");
+        assert!(!covers(&cross, 4.5, 2.), "between the upper rails");
+        assert!(!covers(&cross, 1., 10.5), "between the left rails");
+        let corner = rects('╔');
+        assert!(covers(&corner, 3.5, 9.5) && covers(&corner, 9.5, 9.5));
+        assert!(covers(&corner, 5.5, 11.5) && covers(&corner, 5.5, 20.5));
+        assert!(!covers(&corner, 4.5, 10.5));
+    }
+
+    #[test]
+    fn mixed_junctions_line_up_with_single_lines() {
+        // ╞'s single stroke sits where │ does; ╟'s single stroke where ─ does.
+        let x = f32::from(rects('│')[0].left()) + 0.5;
+        assert!(covers(&rects('╞'), x, 0.5) && covers(&rects('╞'), x, 20.5));
+        let y = f32::from(rects('─')[0].top()) + 0.5;
+        assert!(covers(&rects('╟'), 9.5, y));
+        assert!(!covers(&rects('╟'), 4.5, y), "stays out of the rail gap");
+        assert!(covers(&rects('╫'), 4.5, y), "crosses the rails");
     }
 }
