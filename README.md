@@ -160,8 +160,9 @@ controller, so a second window on the same session is refused. Recorded clipboar
 and other terminal effects never reach the host clipboard, live or on replay.
 
 The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`;
-native Wayland startup is untested. Restart `limora core` after rebuilding the
-binary; a coordinator started from a replaced binary cannot launch new workers.
+native Wayland startup is untested. A running coordinator keeps launching
+workers from the build it started with, even after a rebuild replaces the binary
+(on Linux); restart `limora core` to pick up a new build.
 
 ## Direct worker controls
 

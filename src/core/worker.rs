@@ -78,7 +78,7 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
         .create_new(true)
         .mode(0o600)
         .open(directory.join("worker.log"))?;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut child = Command::new(own_executable()?)
         .arg("_worker")
         .arg(&directory)
         .arg("--cwd")
@@ -116,6 +116,17 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
         directory.display()
     );
     Ok(serde_json::from_str(&receipt)?)
+}
+
+/// The running program, even after a rebuild replaced or deleted its file.
+/// Linux resolves `/proc/self/exe` to the original inode; other systems fall
+/// back to the path, which then runs whatever binary is there now.
+fn own_executable() -> Result<PathBuf> {
+    let proc = Path::new("/proc/self/exe");
+    if cfg!(target_os = "linux") && proc.exists() {
+        return Ok(proc.into());
+    }
+    std::env::current_exe().context("locate the limora executable")
 }
 
 pub fn status(directory: &Path) -> Result<Value> {
