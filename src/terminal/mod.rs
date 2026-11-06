@@ -7,7 +7,8 @@ pub mod surface;
 
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
-use ghostty_vt::terminal::{ClipboardWritePolicy, Mode};
+use ghostty_vt::screen::RowSemanticPrompt;
+use ghostty_vt::terminal::{ClipboardWritePolicy, Mode, Point, PointCoordinate};
 use ghostty_vt::{Terminal, TerminalOptions, snapshot};
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +136,9 @@ impl Engine {
                 }
             }
             Event::Resize(size) => {
+                if size.cols != self.terminal.cols()? {
+                    self.clear_prompt()?;
+                }
                 self.terminal.resize(size.cols, size.rows, 0, 0)?;
                 self.reported_size = *size;
             }
@@ -157,6 +161,39 @@ impl Engine {
         // cannot report success for a terminal that inspection would reject.
         self.size()?;
         Ok(replies)
+    }
+
+    /// Blank the shell prompt under the cursor before a width change, as kitty
+    /// does. Reflow would wrap its padding onto extra rows, and the shell's
+    /// redraw, which moves up by the prompt's old height, leaves them behind.
+    /// Ghostty clears only after reflowing, and its C API disables even that.
+    fn clear_prompt(&mut self) -> Result<()> {
+        let terminal = &mut self.terminal;
+        if !terminal.is_cursor_at_prompt()?
+            || terminal.is_cursor_pending_wrap()?
+            || terminal.mode(Mode::ORIGIN)?
+        {
+            return Ok(());
+        }
+        let (x, y) = (terminal.cursor_x()?, terminal.cursor_y()?);
+        let mut top = y;
+        loop {
+            let row = terminal
+                .grid_ref(Point::Active(PointCoordinate {
+                    x: 0,
+                    y: top.into(),
+                }))?
+                .row()?;
+            match row.semantic_prompt()? {
+                RowSemanticPrompt::Prompt => break,
+                RowSemanticPrompt::Continuation if top > 0 => top -= 1,
+                RowSemanticPrompt::Continuation => break,
+                RowSemanticPrompt::None => return Ok(()),
+            }
+        }
+        let clear = format!("\x1b[{};1H\x1b[J\x1b[{};{}H", top + 1, y + 1, x + 1);
+        terminal.vt_write(clear.as_bytes());
+        Ok(())
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>> {
@@ -307,6 +344,56 @@ mod tests {
                 "cut {cut}"
             );
         }
+        Ok(())
+    }
+
+    /// zsh's redraw after SIGWINCH for a two-line prompt whose first line is
+    /// padded to the full width, as captured from a live session.
+    fn zsh_prompt(cols: usize, redraw: bool) -> Vec<u8> {
+        let start: &[u8] = if redraw {
+            b"\r\r\x1b[A\x1b[A"
+        } else {
+            b"\x1b]133;A\x07\r"
+        };
+        [
+            start,
+            b"\x1b[0m\x1b[J\r\n\x1b[1;34m~\x1b[0m \x1b[1;30m",
+            " ".repeat(cols - 2).as_bytes(),
+            b"\x1b[0m\r\n\x1b[32m\xe2\x9d\xaf\x1b[0m ",
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn resizing_at_a_full_width_prompt_adds_no_lines() -> Result<()> {
+        let mut engine = Engine::new(Size::new(80, 24)?)?;
+        engine.apply(&Event::Output(b"output\r\n".to_vec()))?;
+        engine.apply(&Event::Output(zsh_prompt(80, false)))?;
+        let before = engine.view()?;
+        for cols in [70, 50, 60, 80] {
+            engine.apply(&Event::Resize(Size::new(cols, 24)?))?;
+            engine.apply(&Event::Output(zsh_prompt(usize::from(cols), true)))?;
+        }
+        let after = engine.view()?;
+        assert_eq!(after.text, before.text);
+        assert_eq!(after.cursor_row, before.cursor_row);
+        Ok(())
+    }
+
+    #[test]
+    fn resizing_keeps_command_output_and_earlier_prompts() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 10)?)?;
+        engine.apply(&Event::Output(
+            b"\x1b]133;A\x07$ ls\r\n\x1b]133;C\x07wide output line here\r\n".to_vec(),
+        ))?;
+        engine.apply(&Event::Output(b"\x1b]133;A\x07$ ".to_vec()))?;
+        let running = b"\r$ top\r\n\x1b]133;C\x07still running";
+        for (cols, output) in [(12, &b"\r$ "[..]), (30, running), (15, b"!")] {
+            engine.apply(&Event::Resize(Size::new(cols, 10)?))?;
+            engine.apply(&Event::Output(output.to_vec()))?;
+        }
+        let text = engine.view()?.text.replace('\n', "");
+        assert_eq!(text, "$ lswide output line here$ topstill running!");
         Ok(())
     }
 
