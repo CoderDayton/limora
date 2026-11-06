@@ -120,23 +120,40 @@ fn state_tint(state: State) -> Hsla {
     }
 }
 
-/// The shared surface for the sidebar, the terminal, and Files.
+/// The shared surface for the sidebar, the terminal, and Files. Goes inside
+/// [`frame`]; its hairline turns accent when focused.
 fn card(focused: bool) -> gpui::Div {
     div()
-        .h_full()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
         .rounded(zpx(size::RADIUS))
         .border(line())
-        .border_color(color(theme::BORDER))
-        // A 2px focus ring; the negative margin keeps the content from moving.
-        .when(focused, |card| {
-            card.border(px(size::FOCUS))
-                .m(px(size::BORDER - size::FOCUS))
-                .border_color(color(theme::ACCENT))
-        })
+        .border_color(color(if focused {
+            theme::ACCENT
+        } else {
+            theme::BORDER
+        }))
         .bg(color(theme::PANE))
         .overflow_hidden()
+}
+
+/// An always-present ring around a card, invisible until focused, so focus
+/// changes color only and never moves the layout. Takes the card's sizing.
+fn frame(focused: bool, card: gpui::Div) -> gpui::Div {
+    div()
+        .h_full()
+        .flex()
+        .flex_col()
+        .rounded(zpx(size::RADIUS + size::FOCUS - size::BORDER))
+        .border(px(size::FOCUS - size::BORDER))
+        .border_color(if focused {
+            color(theme::ACCENT)
+        } else {
+            gpui::transparent_black()
+        })
+        .child(card)
 }
 
 /// Stays at 0 until agents report status.
@@ -300,9 +317,7 @@ impl Shell {
                 rows.extend(space.sessions.iter().map(|s| self.session_row(s, cx)));
             }
         }
-        card(false)
-            .w(zpx(size::SIDEBAR))
-            .flex_none()
+        let body = card(false)
             .child(self.brand(cx))
             .child(agents_row())
             .child(
@@ -336,7 +351,8 @@ impl Shell {
                     .when(self.snapshot.spaces.is_empty(), |list| {
                         list.child(div().px(zpx(10.)).child(meta("no sessions yet")))
                     }),
-            )
+            );
+        frame(false, body).w(zpx(size::SIDEBAR)).flex_none()
     }
 
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -433,9 +449,7 @@ impl Shell {
             .into_iter()
             .map(|session| self.tab(session, cx))
             .collect();
-        card(focused)
-            .flex_1()
-            .min_w_0()
+        let body = card(focused)
             .child(
                 card_header()
                     .px(zpx(10.))
@@ -477,7 +491,8 @@ impl Shell {
                     }),
             )
             .child(div().flex_1().min_h_0().child(self.terminal.clone()))
-            .child(self.footer())
+            .child(self.footer());
+        frame(focused, body).flex_1().min_w_0()
     }
 
     fn footer(&self) -> impl IntoElement {
@@ -632,9 +647,7 @@ impl Shell {
             .enumerate()
             .map(|(index, entry)| self.file_row(index, entry, cx))
             .collect();
-        card(false)
-            .w(zpx(size::FILES))
-            .flex_none()
+        let body = card(false)
             .child(
                 card_header()
                     .pl(zpx(16.))
@@ -674,7 +687,8 @@ impl Shell {
                     .when(self.snapshot.files.is_empty(), |tree| {
                         tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
                     }),
-            )
+            );
+        frame(false, body).w(zpx(size::FILES)).flex_none()
     }
 }
 
