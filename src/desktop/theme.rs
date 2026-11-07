@@ -76,7 +76,8 @@ pub mod size {
     pub const SPACE_ROW: f32 = 48.;
     /// Card headers: a 32px control with 8px above and below.
     pub const HEADER: f32 = 48.;
-    pub const FOOTER: f32 = 32.;
+    /// The window-wide status bar along the bottom edge.
+    pub const FOOTER: f32 = 40.;
     pub const INDENT: f32 = 16.;
     pub const SIDEBAR: f32 = 272.;
     pub const FILES: f32 = 312.;

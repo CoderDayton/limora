@@ -1,9 +1,11 @@
 //! Optional native GPUI desktop, attached to the independent core.
+mod components;
 mod glyphs;
 mod input;
 mod monitors;
 mod names;
 mod paint;
+mod paths;
 mod settings;
 mod shell;
 mod theme;
@@ -531,7 +533,6 @@ pub(super) struct Status {
     phase: Phase,
     /// Only set when something needs saying (errors, reconnects, ends).
     notice: Option<String>,
-    grid: Option<Size>,
     reported: Option<PathBuf>,
     /// Title set by the program (OSC 0/2).
     title: Option<String>,
@@ -547,7 +548,6 @@ impl TerminalView {
                 .error
                 .clone()
                 .or_else(|| (phase != Phase::Live).then(|| self.client.notice().to_owned())),
-            grid: engine.and_then(|engine| engine.size().ok()),
             reported: engine.and_then(|engine| engine.reported_directory()),
             title: engine.and_then(|engine| engine.title()),
         }

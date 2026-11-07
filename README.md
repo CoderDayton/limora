@@ -103,7 +103,8 @@ cargo run --features desktop -- gui /tmp/limora-demo SESSION_ID # reattach
 Without a session, `gui` starts `$SHELL` (or `/bin/sh`) in the current directory,
 prints the session receipt, and attaches to it.
 
-The window is three cards: the sidebar, the terminal, and Files.
+The window is three cards (the sidebar, the terminal, and Files) above a status
+bar fixed along the bottom edge.
 
 - **Spaces** in the sidebar group the coordinator's sessions by the git project
   (or directory) they started in, with a count of live sessions. Clicking a space
@@ -118,10 +119,10 @@ The window is three cards: the sidebar, the terminal, and Files.
   Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
   Ctrl+Shift+Tab cycle tabs. Switching detaches the previous session, which keeps
   running.
-- **The terminal card** holds the tabs and the current directory on top, and a
-  footer with the session state (live, reconnecting, ended, recovered), git
-  branch, changed-file count, any notice, zoom, and grid size. Saved screens
-  have no cursor.
+- **The terminal card** holds the tabs on top. Saved screens have no cursor.
+- **The status bar** shows the current directory (shortened to 32 characters;
+  hover for the full path, click to copy it), git branch, changed-file count,
+  any notice (such as reconnecting or ended), and zoom.
 - **Files** (Ctrl+Shift+E) lists the session's current directory with git badges
   (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand in place.
   Ctrl+Shift+B hides the sidebar.
