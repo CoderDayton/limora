@@ -37,6 +37,10 @@ const FONT: &str = theme::TERMINAL;
 const HEARTBEAT: Duration = Duration::from_millis(500);
 /// Motion reports are coalesced to the latest position within this window.
 const MOTION_DELAY: Duration = Duration::from_millis(8);
+/// A grid size must hold this long before the shell sees it. Shells redraw
+/// their prompt for the size they were told, so a redraw that lands after a
+/// newer resize leaves stray lines behind.
+const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 
 struct TerminalView {
     client: Client,
@@ -49,6 +53,7 @@ struct TerminalView {
     font_size: f32,
     line_height: f32,
     last_size: Option<Size>,
+    pending_size: Option<Size>,
     was_connected: bool,
     anchors: Option<(Anchor, Anchor)>,
     selection: Option<Selection>,
@@ -133,6 +138,7 @@ impl TerminalView {
             font_size,
             line_height: settings.line_height(),
             last_size: None,
+            pending_size: None,
             was_connected: false,
             anchors: None,
             selection: None,
@@ -210,7 +216,7 @@ impl TerminalView {
         self.frame.as_ref()?.anchor(self.position(point))
     }
 
-    fn fit(&mut self, bounds: Bounds<Pixels>) {
+    fn fit(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.bounds = bounds;
         if !self.client.connected() {
             return;
@@ -221,13 +227,41 @@ impl TerminalView {
         let rows = (f32::from(bounds.size.height) / self.line_height)
             .floor()
             .clamp(1., u16::MAX as f32) as u16;
-        match Size::new(cols, rows) {
-            Ok(size) if self.last_size != Some(size) => match self.client.resize(size) {
-                Ok(()) => self.last_size = Some(size),
-                Err(error) => self.error = Some(error.to_string()),
-            },
+        let size = match Size::new(cols, rows) {
+            Ok(size) => size,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return;
+            }
+        };
+        if self.last_size.is_none() {
+            self.resize(size);
+            return;
+        }
+        if self.last_size == Some(size) {
+            self.pending_size = None;
+        } else if self.pending_size != Some(size) {
+            self.pending_size = Some(size);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RESIZE_SETTLE).await;
+                this.update(cx, |this, _| {
+                    if this.pending_size == Some(size) {
+                        this.resize(size);
+                    }
+                })
+            })
+            .detach();
+        }
+    }
+
+    fn resize(&mut self, size: Size) {
+        self.pending_size = None;
+        if !self.client.connected() || self.last_size == Some(size) {
+            return;
+        }
+        match self.client.resize(size) {
+            Ok(()) => self.last_size = Some(size),
             Err(error) => self.error = Some(error.to_string()),
-            _ => {}
         }
     }
 
@@ -564,7 +598,7 @@ impl Render for TerminalView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        prepaint.update(cx, |view, _| view.fit(bounds));
+                        prepaint.update(cx, |view, cx| view.fit(bounds, cx));
                         paint::prepare(prepaint.read(cx), window)
                     },
                     move |bounds, prepared, window, cx| {
