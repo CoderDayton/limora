@@ -1,5 +1,8 @@
 //! Opening, creating, and cycling sessions, and refreshing the workspace.
-use super::{Pane, Shell};
+use super::{
+    Pane, Shell,
+    tabs::{Axis, Tab},
+};
 use crate::{
     core::{
         client::Phase,
@@ -21,19 +24,79 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match command {
-            PaneCommand::NewTab => self.new_tab(window, cx),
+            PaneCommand::NewTab => self.new_session(None, window, cx),
+            PaneCommand::Split { stacked } => {
+                let axis = if stacked { Axis::Column } else { Axis::Row };
+                self.new_session(Some(axis), window, cx);
+            }
             PaneCommand::ToggleSidebar => self.sidebar = !self.sidebar,
             PaneCommand::ToggleFiles => self.files = !self.files,
             PaneCommand::CycleTab(step) => {
-                let tabs = self.tab_sessions();
-                if let Some(index) = tabs.iter().position(|s| s.selector == self.focus) {
+                let tabs = self.space_tabs();
+                let active = self.active_tab();
+                if let Some(index) = tabs.iter().position(|&tab| Some(tab) == active) {
                     let next = (index as isize + step).rem_euclid(tabs.len() as isize) as usize;
-                    let selector = tabs[next].selector.clone();
+                    let selector = self.tabs[tabs[next]].focus.clone();
                     self.open(selector, window, cx);
                 }
             }
+            PaneCommand::CyclePane(step) => {
+                if let Some(index) = self.active_tab() {
+                    let next = self.tabs[index].neighbour(step).to_owned();
+                    self.open(next, window, cx);
+                }
+            }
+            PaneCommand::ToggleLayout => {
+                if let Some(index) = self.active_tab() {
+                    self.tabs[index].toggle_mode();
+                    self.reveal_pane();
+                }
+            }
+            // The shell handles clicks where it knows which pane was hit.
+            PaneCommand::Activate => {}
         }
         cx.notify();
+    }
+
+    /// The tab holding the focused pane.
+    pub(super) fn active_tab(&self) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.contains(&self.focus))
+    }
+
+    /// The focused space's tabs, by index into `tabs`, in strip order.
+    pub(super) fn space_tabs(&self) -> Vec<usize> {
+        let space = self.space_now();
+        (0..self.tabs.len())
+            .filter(|&index| {
+                let tab = &self.tabs[index];
+                // A tab whose space is not known yet shows where it was made.
+                tab.space.is_none() || tab.space == space
+            })
+            .collect()
+    }
+
+    /// The focused space's folder, before the snapshot knows its session too.
+    pub(super) fn space_now(&self) -> Option<PathBuf> {
+        self.current_space()
+            .map(|space| space.path.clone())
+            .or_else(|| self.space_path.clone())
+    }
+
+    /// The panes on screen: the active tab's, or only its maximized one.
+    pub(super) fn shown_panes(&self) -> Vec<String> {
+        let Some(tab) = self.active_tab().map(|index| &self.tabs[index]) else {
+            return Vec::new();
+        };
+        match self.maximized.as_deref().filter(|pane| tab.contains(pane)) {
+            Some(pane) => vec![pane.to_owned()],
+            None => tab.panes().into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    /// Bring the focused pane into view on a scrolling tab's strip, once the
+    /// strip is next laid out.
+    pub(super) fn reveal_pane(&self) {
+        self.pane_reveal.set(true);
     }
 
     /// Scroll the focused tab into view once each time focus moves, so the
@@ -44,8 +107,12 @@ impl Shell {
         if self.scrolled_to.as_ref() == Some(&self.focus) {
             return;
         }
-        let tabs = self.tab_sessions();
-        let Some(index) = tabs.iter().position(|s| s.selector == self.focus) else {
+        let active = self.active_tab();
+        let Some(index) = self
+            .space_tabs()
+            .iter()
+            .position(|&tab| Some(tab) == active)
+        else {
             return;
         };
         // Before the tab is laid out GPUI cannot place it; retry then.
@@ -61,26 +128,6 @@ impl Shell {
             self.tab_scroll.scroll_to_item(index);
         }
         self.scrolled_to = Some(self.focus.clone());
-    }
-
-    /// Live and recovered sessions of the focused space, plus the focused one
-    /// and ended non-shell sessions already shown this run. An ended shell
-    /// closes its tab (see [`Self::close_ended_shell`]).
-    pub(super) fn tab_sessions(&self) -> Vec<workspace::Session> {
-        self.current_space()
-            .map(|space| {
-                space
-                    .sessions
-                    .iter()
-                    .filter(|s| {
-                        s.state != State::Ended
-                            || s.selector == self.focus
-                            || (!s.is_shell() && self.kept.contains(&s.selector))
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -120,48 +167,133 @@ impl Shell {
             if let Some(pane) = self.panes.remove(&self.focus) {
                 self.panes.insert(selector.clone(), pane);
             }
-            if self.kept.remove(&self.focus) {
-                self.kept.insert(selector.clone());
+            for tab in &mut self.tabs {
+                tab.rename(&self.focus, &selector);
             }
             self.focus = selector;
         }
+        // A session the snapshot never lists keeps the space it was made in,
+        // instead of showing in every space.
+        let here = self.space_now();
+        for tab in &mut self.tabs {
+            if tab.space.is_none() {
+                tab.space = self
+                    .snapshot
+                    .session(&tab.focus)
+                    .map(|(space, _)| space.path.clone())
+                    .or_else(|| here.clone());
+            }
+        }
+        self.drop_ended_shells();
+        self.tab_new_sessions();
         self.drop_ended_panes();
         self.reveal_tab();
     }
 
-    /// Show another session. Its pane is attached on first open and stays
-    /// attached while hidden, at the visible pane's size.
+    /// A running session in no tab, such as one started outside the window,
+    /// gets a tab of its own unless its pane was closed.
+    fn tab_new_sessions(&mut self) {
+        let loose: Vec<Tab> = self
+            .snapshot
+            .spaces
+            .iter()
+            .flat_map(|space| space.sessions.iter().map(move |s| (space, s)))
+            .filter(|(_, s)| s.state != State::Ended && !self.closed.contains(&s.selector))
+            .filter(|(_, s)| !self.tabs.iter().any(|tab| tab.contains(&s.selector)))
+            .map(|(space, s)| Tab::new(s.selector.clone(), Some(space.path.clone())))
+            .collect();
+        self.tabs.extend(loose);
+    }
+
+    /// Ended shells leave their tabs; the focused one leaves through
+    /// [`Self::close_ended_shell`], which can move focus.
+    fn drop_ended_shells(&mut self) {
+        let ended: Vec<String> = self
+            .tabs
+            .iter()
+            .flat_map(Tab::panes)
+            .filter(|pane| *pane != self.focus)
+            .filter(|pane| {
+                self.snapshot
+                    .session(pane)
+                    .is_some_and(|(_, s)| s.is_shell() && s.state == State::Ended)
+            })
+            .map(str::to_owned)
+            .collect();
+        for selector in ended {
+            self.forget(&selector);
+        }
+    }
+
+    /// Focus a session: its pane in the tab that holds it, or a new tab for a
+    /// session in none. Its pane is attached on first open and stays attached
+    /// while hidden, at the focused pane's size.
     pub(super) fn open(&mut self, selector: String, window: &mut Window, cx: &mut Context<Self>) {
         if selector == self.focus {
             return;
         }
-        let terminal = match self.panes.get(&selector) {
-            Some(pane) => pane.view.clone(),
+        let index = match self.tabs.iter().position(|tab| tab.contains(&selector)) {
+            Some(index) => {
+                self.tabs[index].focus = selector.clone();
+                index
+            }
             None => {
-                let (view, subscriptions) =
-                    Self::attach(&self.root, &selector, &self.settings, window, cx);
-                let pane = Pane {
-                    view: view.clone(),
-                    _subscriptions: subscriptions,
-                };
-                self.panes.insert(selector.clone(), pane);
-                view
+                let space = self
+                    .snapshot
+                    .session(&selector)
+                    .map(|(space, _)| space.path.clone())
+                    .or_else(|| self.space_now());
+                self.tabs.push(Tab::new(selector.clone(), space));
+                self.tabs.len() - 1
             }
         };
+        // Focus moving off a maximized pane in its tab restores the tab, so
+        // the focused pane is never hidden behind it.
+        if self
+            .maximized
+            .as_ref()
+            .is_some_and(|pane| *pane != selector && self.tabs[index].contains(pane))
+        {
+            self.maximized = None;
+        }
+        self.closed.remove(&selector);
+        let terminal = self.attached(&selector, window, cx);
         terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
-        self.kept.insert(selector.clone());
         self.focus = selector;
         self.status = terminal.read(cx).status();
         self.terminal = Some(terminal);
         self.launcher = false;
         self.error = None;
+        self.reveal_pane();
         self.refresh(cx);
         // A kept pane may already show its shell's exit.
         self.close_ended_shell(window, cx);
         cx.notify();
     }
 
-    /// An ended shell has nothing to come back to, so its tab closes itself,
+    /// A session's pane view, attaching it on first use.
+    pub(super) fn attached(
+        &mut self,
+        selector: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<crate::desktop::TerminalView> {
+        match self.panes.get(selector) {
+            Some(pane) => pane.view.clone(),
+            None => {
+                let (view, subscriptions) =
+                    Self::attach(&self.root, selector, &self.settings, window, cx);
+                let pane = Pane {
+                    view: view.clone(),
+                    _subscriptions: subscriptions,
+                };
+                self.panes.insert(selector.to_owned(), pane);
+                view
+            }
+        }
+    }
+
+    /// An ended shell has nothing to come back to, so its pane closes itself,
     /// moving to a neighbour or the empty pane. Runs after the current update,
     /// since opening a neighbour needs the window.
     pub(super) fn close_ended_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,9 +304,9 @@ impl Shell {
         cx.defer_in(window, |this, window, cx| {
             this.closing_ended = false;
             if this.focus_is_ended_shell() {
-                // The session is already over; only its tab goes.
+                // The session is already over; only its pane goes.
                 let selector = this.focus.clone();
-                this.remove_tab(&selector, window, cx);
+                this.close_pane(&selector, window, cx);
                 cx.notify();
             }
         });
@@ -199,12 +331,13 @@ impl Shell {
         window.focus(&self.chrome_focus, cx);
     }
 
-    /// Detach panes whose session has ended or gone, except the visible one.
+    /// Detach panes whose session has ended or gone, unless a tab shows them.
     fn drop_ended_panes(&mut self) {
         let snapshot = &self.snapshot;
-        let focus = &self.focus;
+        let (focus, tabs) = (&self.focus, &self.tabs);
         self.panes.retain(|selector, _| {
             selector == focus
+                || tabs.iter().any(|tab| tab.contains(selector))
                 || snapshot
                     .session(selector)
                     .is_some_and(|(_, session)| session.state != State::Ended)
@@ -219,12 +352,20 @@ impl Shell {
     }
 
     pub(super) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_session(None, window, cx);
+    }
+
+    /// Start a session in the focused space: in a new tab, or beside the
+    /// focused pane along `split`.
+    fn new_session(&mut self, split: Option<Axis>, window: &mut Window, cx: &mut Context<Self>) {
         let cwd = self
             .current_space()
             .map(|space| space.path.clone())
             .or_else(|| self.snapshot.cwd.clone());
         let root = self.root.clone();
         let size = self.pane_size;
+        // The tab to split, fixed now: focus may move while the session starts.
+        let split = split.and_then(|axis| Some((self.tabs[self.active_tab()?].id, axis)));
         cx.spawn_in(window, async move |this, cx| {
             let started = cx
                 .background_executor()
@@ -244,11 +385,11 @@ impl Shell {
                         .and_then(|directory| Path::new(directory).file_name())
                         .map(|name| name.to_string_lossy().into_owned());
                     if let Some(selector) = selector {
-                        this.open(selector, window, cx);
+                        this.place_new(selector, split, window, cx);
                     }
                 }
                 Err(error) => {
-                    this.error = Some(format!("New tab failed: {error:#}"));
+                    this.error = Some(format!("New session failed: {error:#}"));
                     cx.notify();
                 }
             });
@@ -256,14 +397,36 @@ impl Shell {
         .detach();
     }
 
-    /// Close a tab and end its session if it is still live.
-    pub(super) fn close_tab(
+    /// Open a just-started session in a new tab, or beside the focused pane.
+    fn place_new(
+        &mut self,
+        selector: String,
+        split: Option<(u64, Axis)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((id, axis)) = split
+            && self.tabs.iter().any(|tab| tab.id == id)
+        {
+            // A refresh may have given it a tab of its own already.
+            if self.tabs.iter().any(|tab| tab.contains(&selector)) {
+                self.forget(&selector);
+            }
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                tab.split(selector.clone(), axis);
+            }
+        }
+        self.open(selector, window, cx);
+    }
+
+    /// End a session and close its pane.
+    pub(super) fn end_session(
         &mut self,
         selector: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remove_tab(&selector, window, cx);
+        self.close_pane(&selector, window, cx);
         let live = self
             .snapshot
             .session(&selector)
@@ -280,7 +443,7 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = ended {
-                    this.error = Some(format!("Close tab failed: {error:#}"));
+                    this.error = Some(format!("End session failed: {error:#}"));
                 }
                 this.refresh(cx);
             });
@@ -288,20 +451,55 @@ impl Shell {
         .detach();
     }
 
-    /// Drop a tab without touching its session. Removing the focused tab moves
-    /// to its neighbour, or leaves the pane empty when it was the last one.
-    fn remove_tab(&mut self, selector: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Close a session's pane; the session runs on in the sidebar. Focus
+    /// moves to the pane that takes its place, or to a neighbouring tab when
+    /// it was the tab's last.
+    pub(super) fn close_pane(
+        &mut self,
+        selector: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.closed.insert(selector.to_owned());
+        let Some(index) = self.tabs.iter().position(|tab| tab.contains(selector)) else {
+            self.panes.remove(selector);
+            return;
+        };
+        if !self.tabs[index].remove(selector) {
+            self.close_tab(index, window, cx);
+            return;
+        }
         if selector == self.focus {
-            let tabs = self.tab_sessions();
-            let index = tabs.iter().position(|s| s.selector == selector);
-            // A tab not yet in the snapshot falls back to the last one.
-            let neighbour = match index {
-                Some(index) => tabs
-                    .get(index + 1)
-                    .or(index.checked_sub(1).and_then(|i| tabs.get(i))),
-                None => tabs.last(),
-            }
-            .map(|s| s.selector.clone());
+            let next = self.tabs[index].focus.clone();
+            self.open(next, window, cx);
+        }
+        self.panes.remove(selector);
+    }
+
+    /// Close a tab; its sessions run on in the sidebar. Closing the active
+    /// tab moves to its neighbour, or leaves the pane empty.
+    pub(super) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let strip = self.space_tabs();
+        let place = strip.iter().position(|&tab| tab == index);
+        let tab = self.tabs.remove(index);
+        self.closed
+            .extend(tab.panes().into_iter().map(str::to_owned));
+        if tab.contains(&self.focus) {
+            let neighbour = place
+                .map_or_else(
+                    // A tab missing from the strip falls back to its last.
+                    || strip.last(),
+                    |place| {
+                        strip
+                            .get(place + 1)
+                            .or(place.checked_sub(1).and_then(|before| strip.get(before)))
+                    },
+                )
+                .map(|&other| {
+                    self.tabs[if other > index { other - 1 } else { other }]
+                        .focus
+                        .clone()
+                });
             match neighbour {
                 Some(next) => self.open(next, window, cx),
                 None => {
@@ -311,10 +509,23 @@ impl Shell {
                 }
             }
         }
-        self.kept.remove(selector);
-        if selector != self.focus {
-            self.panes.remove(selector);
+        for pane in tab.panes() {
+            if pane != self.focus {
+                self.panes.remove(pane);
+            }
         }
+        cx.notify();
+    }
+
+    /// Take a session out of its tab without moving focus, dropping a tab it
+    /// leaves empty. For sessions that are not focused.
+    pub(super) fn forget(&mut self, selector: &str) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.contains(selector))
+            && !self.tabs[index].remove(selector)
+        {
+            self.tabs.remove(index);
+        }
+        self.panes.remove(selector);
     }
 
     /// Expand or collapse a folder in Files.

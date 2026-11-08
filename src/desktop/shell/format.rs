@@ -1,9 +1,11 @@
 //! Display text and tints derived from workspace state.
 use crate::desktop::{
+    components::zpx,
+    programs,
     theme::{self, color},
-    workspace::State,
+    workspace::{Session, State},
 };
-use gpui::Hsla;
+use gpui::{Div, Hsla, ParentElement, Styled, div, img};
 use std::{path::Path, time::Duration};
 
 pub(super) fn folder_name(path: &Path) -> String {
@@ -29,6 +31,21 @@ pub(super) fn state_tint(state: State) -> Hsla {
         State::Ended => color(theme::FAINT),
         State::Recovered => color(theme::WARN),
     }
+}
+
+/// The program in front on a session's terminal, such as `claude` in a shell.
+pub(super) fn front_program(session: &Session) -> &str {
+    session.foreground.as_deref().unwrap_or(&session.program)
+}
+
+/// A session's program icon: its agent's or shell's mark, or a terminal for
+/// anything else.
+pub(super) fn program_badge(session: &Session, tile: f32) -> Div {
+    div()
+        .relative()
+        .size(zpx(tile))
+        .flex_none()
+        .child(img(programs::icon(front_program(session))).size_full())
 }
 
 #[cfg(test)]

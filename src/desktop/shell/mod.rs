@@ -10,17 +10,19 @@ mod empty_pane;
 mod files;
 mod format;
 mod layout;
+mod panes;
 mod rename;
 mod sessions;
 mod sidebar;
 mod space_drag;
 mod space_menu;
 mod status_bar;
+mod tabs;
 mod terminal_card;
 mod zoom;
 
 use super::{
-    Status, TerminalView,
+    PaneCommand, Status, TerminalView,
     monitors::Probe,
     names,
     settings::{self, Settings},
@@ -72,10 +74,21 @@ pub(super) struct Shell {
     terminal: Option<Entity<TerminalView>>,
     status: Status,
     panes: HashMap<String, Pane>,
-    /// Tabs shown this run. An ended one keeps its place until closed, so
-    /// the strip never shifts when focus leaves it.
-    kept: HashSet<String>,
-    /// The visible pane's grid; hidden panes and new tabs follow it.
+    /// Every space's tabs, each a layout of sessions. A session in no tab
+    /// runs on in the sidebar; an ended agent keeps its pane until closed.
+    tabs: Vec<tabs::Tab>,
+    /// A scrolling tab's strip of panes.
+    pane_scroll: ScrollHandle,
+    /// The strip should bring the focused pane into view when next laid out.
+    pane_reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Sessions whose pane was closed; they run on in the sidebar only.
+    /// Every other running session gets a tab of its own.
+    closed: HashSet<String>,
+    /// The pane whose place a dragged pane would take.
+    pane_drop: Option<String>,
+    /// A pane filling its tab, hiding the tab's other panes.
+    maximized: Option<String>,
+    /// The focused pane's grid; hidden panes and new sessions follow it.
     pane_size: Option<Size>,
     snapshot: Snapshot,
     expanded: HashSet<PathBuf>,
@@ -145,7 +158,7 @@ impl Shell {
         let names = names::load(&root);
         Self::watch(window, cx);
         let display_seen = window.display(cx).map(|display| display.id());
-        let kept = HashSet::from([focus.clone()]);
+        let tabs = vec![tabs::Tab::new(focus.clone(), None)];
         let panes = HashMap::from([(
             focus.clone(),
             Pane {
@@ -159,7 +172,12 @@ impl Shell {
             terminal: Some(terminal),
             status,
             panes,
-            kept,
+            tabs,
+            pane_scroll: ScrollHandle::new(),
+            pane_reveal: Default::default(),
+            pane_drop: None,
+            maximized: None,
+            closed: HashSet::new(),
             pane_size: None,
             snapshot: Snapshot::default(),
             expanded: HashSet::new(),
@@ -241,10 +259,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> (Entity<TerminalView>, [Subscription; 2]) {
         let terminal = cx.new(|cx| TerminalView::new(root, selector, settings, window, cx));
-        // Output re-renders only the pane; the chrome follows the visible
+        // Output re-renders only the pane; the chrome follows the focused
         // pane's status, and hidden panes follow its size.
-        let observe = cx.observe_in(&terminal, window, |this, terminal, window, cx| {
+        let key = selector.to_owned();
+        let observe = cx.observe_in(&terminal, window, move |this, terminal, window, cx| {
             if this.terminal.as_ref() != Some(&terminal) {
+                // A split's other panes still name their headers.
+                this.note_title(&key, &terminal, cx);
                 return;
             }
             this.share_size(terminal.read(cx).size(), cx);
@@ -262,8 +283,19 @@ impl Shell {
                 cx.notify();
             }
         });
-        let commands = cx.subscribe_in(&terminal, window, |this, _, command, window, cx| {
-            this.command(*command, window, cx)
+        let commands = cx.subscribe_in(&terminal, window, |this, terminal, command, window, cx| {
+            match command {
+                // A click in a split's other pane focuses it.
+                PaneCommand::Activate => {
+                    if let Some(selector) = this.selector_of(terminal) {
+                        this.open(selector, window, cx);
+                        // Scrolling the strip mid-press would move the cells
+                        // under the pointer and break a selection started there.
+                        this.pane_reveal.set(false);
+                    }
+                }
+                command => this.command(*command, window, cx),
+            }
         });
         (terminal, [observe, commands])
     }
@@ -272,11 +304,44 @@ impl Shell {
         let Some(size) = size.filter(|size| self.pane_size != Some(*size)) else {
             return;
         };
+        // Visible panes size themselves; only hidden ones follow, and only a
+        // whole-tab pane, so focus moving within a split resizes nothing.
+        let shown: Vec<String> = self.shown_panes();
+        if shown.len() > 1 {
+            return;
+        }
         self.pane_size = Some(size);
-        for pane in self.panes.values() {
-            if self.terminal.as_ref() != Some(&pane.view) {
+        for (selector, pane) in &self.panes {
+            if !shown.contains(selector) {
                 pane.view.update(cx, |view, _| view.match_size(size));
             }
+        }
+    }
+
+    /// The session a pane's view shows.
+    fn selector_of(&self, view: &Entity<TerminalView>) -> Option<String> {
+        self.panes
+            .iter()
+            .find(|(_, pane)| &pane.view == view)
+            .map(|(selector, _)| selector.clone())
+    }
+
+    /// Keep an unfocused pane's program title for its header.
+    /// `key` is the selector the pane was attached under; only a session id
+    /// renamed to its selector since then needs the search.
+    fn note_title(&mut self, key: &str, view: &Entity<TerminalView>, cx: &mut Context<Self>) {
+        let Some(title) = view.read(cx).title() else {
+            return;
+        };
+        let selector = match self.panes.get(key) {
+            Some(pane) if &pane.view == view => Some(key.to_owned()),
+            _ => self.selector_of(view),
+        };
+        if let Some(selector) = selector
+            && self.titles.get(&selector) != Some(&title)
+        {
+            self.titles.insert(selector, title);
+            cx.notify();
         }
     }
 

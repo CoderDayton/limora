@@ -35,6 +35,8 @@ pub struct Session {
     shell: bool,
     /// The live program's local process id.
     pub pid: Option<u32>,
+    /// The program in front on its terminal, such as `claude` inside `zsh`.
+    pub foreground: Option<String>,
     created: SystemTime,
 }
 
@@ -307,6 +309,7 @@ fn session(entry: &Value) -> Option<Session> {
         .filter(|_| state == State::Live)
         .and_then(|pid| u32::try_from(pid).ok());
     let cwd = pid.and_then(process_cwd).unwrap_or(start);
+    let foreground = pid.and_then(foreground);
     let program = process["command"][0]
         .as_str()
         .map(|command| {
@@ -336,8 +339,54 @@ fn session(entry: &Value) -> Option<Session> {
         state,
         shell,
         pid,
+        foreground,
         created,
     })
+}
+
+/// The program in front on `pid`'s terminal: its foreground process group's
+/// leader, by name.
+pub fn foreground(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let group = foreground_group(&stat)?;
+    let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
+    program_name(&cmdline)
+}
+
+/// `tpgid` from `/proc/PID/stat`, the sixth field after the bracketed name
+/// (which may itself hold spaces and brackets).
+fn foreground_group(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let group: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
+    u32::try_from(group).ok().filter(|group| *group > 0)
+}
+
+/// A process's program name from its NUL-separated arguments. A script run
+/// by an interpreter (`node /usr/bin/claude`) is named by the script.
+fn program_name(cmdline: &[u8]) -> Option<String> {
+    let mut args = cmdline
+        .split(|&byte| byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned());
+    let base = |arg: &str| {
+        let name = arg.rsplit('/').next().unwrap_or(arg);
+        let name = name.strip_prefix('-').unwrap_or(name); // login shells: `-zsh`
+        [".js", ".mjs", ".cjs", ".py"]
+            .iter()
+            .find_map(|ext| name.strip_suffix(ext))
+            .unwrap_or(name)
+            .to_owned()
+    };
+    let first = base(&args.next()?);
+    // Versioned names too: `python3.12`, `node22`, `ruby3.3`.
+    let stem = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if !matches!(stem, "node" | "nodejs" | "bun" | "deno" | "python" | "ruby") {
+        return Some(first);
+    }
+    Some(
+        args.find(|arg| !arg.starts_with('-'))
+            .map_or(first, |script| base(&script)),
+    )
 }
 
 /// A folder's own name, the default name of a space.
@@ -586,6 +635,34 @@ mod tests {
         }
         std::fs::write(path, text)?;
         Ok(())
+    }
+
+    #[test]
+    fn foreground_group_reads_past_a_name_with_brackets() {
+        let stat = "1234 (my (odd) prog) S 1 1234 1234 34816 5678 4194560 0 0";
+        assert_eq!(foreground_group(stat), Some(5678));
+        assert_eq!(foreground_group("1 (init) S 0 1 1 0 -1 4194560"), None);
+    }
+
+    #[test]
+    fn program_names_skip_interpreters_and_login_dashes() {
+        let name = |args: &[&str]| program_name(args.join("\0").as_bytes());
+        assert_eq!(
+            name(&["/usr/bin/claude", "--resume"]).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            name(&["node", "--no-warnings", "/opt/bin/codex.js"]).as_deref(),
+            Some("codex")
+        );
+        assert_eq!(name(&["-zsh"]).as_deref(), Some("zsh"));
+        assert_eq!(name(&["python3"]).as_deref(), Some("python3"));
+        assert_eq!(
+            name(&["/usr/bin/python3.12", "/usr/bin/aider"]).as_deref(),
+            Some("aider")
+        );
+        assert_eq!(name(&["nodejs", "claude.js"]).as_deref(), Some("claude"));
+        assert_eq!(name(&[]), None);
     }
 
     #[test]

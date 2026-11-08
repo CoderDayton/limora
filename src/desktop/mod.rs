@@ -6,6 +6,7 @@ mod monitors;
 mod names;
 mod paint;
 mod paths;
+mod programs;
 mod settings;
 mod shell;
 mod spaces;
@@ -504,6 +505,7 @@ impl TerminalView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        cx.emit(PaneCommand::Activate);
         // Map the press against what is on screen now, not the last paint.
         self.capture(cx);
         if self.tracking() && !event.modifiers.shift {
@@ -623,6 +625,16 @@ pub(super) enum PaneCommand {
     CycleTab(isize),
     ToggleSidebar,
     ToggleFiles,
+    /// A new session beside this pane; `stacked` puts it below.
+    Split {
+        stacked: bool,
+    },
+    /// Focus the tab's next or previous pane.
+    CyclePane(isize),
+    /// Switch the tab between tiled and scrolling.
+    ToggleLayout,
+    /// The pane was clicked.
+    Activate,
 }
 
 impl gpui::EventEmitter<PaneCommand> for TerminalView {}
@@ -651,6 +663,11 @@ impl TerminalView {
             reported: engine.and_then(|engine| engine.reported_directory()),
             title: engine.and_then(|engine| engine.title()),
         }
+    }
+
+    /// The title the program set, without building a whole [`Status`].
+    fn title(&self) -> Option<String> {
+        self.client.engine().and_then(|engine| engine.title())
     }
 
     fn focused(&self, window: &Window) -> bool {

@@ -177,19 +177,26 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pick = self
-            .snapshot
-            .spaces
+        // The space's last tab, else its newest running session not closed.
+        let tab = self
+            .tabs
             .iter()
-            .find(|space| space.path == path)
-            .and_then(|space| {
-                space
-                    .sessions
-                    .iter()
-                    .rev()
-                    .find(|s| s.state != crate::desktop::workspace::State::Ended)
-            })
-            .map(|s| s.selector.clone());
+            .rev()
+            .find(|tab| tab.space.as_ref() == Some(&path))
+            .map(|tab| tab.focus.clone());
+        let pick = tab.or_else(|| {
+            self.snapshot
+                .spaces
+                .iter()
+                .find(|space| space.path == path)
+                .and_then(|space| {
+                    space.sessions.iter().rev().find(|s| {
+                        s.state != crate::desktop::workspace::State::Ended
+                            && !self.closed.contains(&s.selector)
+                    })
+                })
+                .map(|s| s.selector.clone())
+        });
         self.space_path = Some(path);
         match pick {
             Some(selector) => self.open(selector, window, cx),

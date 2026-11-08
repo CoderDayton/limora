@@ -161,11 +161,14 @@ pub mod icon {
     pub const REFRESH: &str = "\u{f021}";
     pub const PLUS: &str = "\u{f44d}";
     pub const CLOSE: &str = "\u{f467}";
+    pub const SPLIT_RIGHT: &str = "\u{eb56}";
+    pub const SPLIT_DOWN: &str = "\u{eb57}";
+    pub const MAXIMIZE: &str = "\u{f0616}";
+    pub const RESTORE: &str = "\u{f0615}";
     pub const MORE: &str = "\u{f4eb}";
     pub const PENCIL: &str = "\u{f448}";
     pub const TRASH: &str = "\u{f48e}";
     pub const COPY: &str = "\u{f4bb}";
     pub const ARROW_UP: &str = "\u{f431}";
     pub const ARROW_DOWN: &str = "\u{f433}";
-    pub const CHECK: &str = "\u{f42e}";
 }

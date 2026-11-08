@@ -1,7 +1,11 @@
 //! The sidebar card: brand, agents, and spaces with their sessions. The open
 //! space is a card with its branch, sessions, and a new-session row; the rest
 //! are one-line rows.
-use super::{Rename, Shell, format::short_age, space_drag::DraggedSpace};
+use super::{
+    Rename, Shell,
+    format::{program_badge, short_age, state_tint},
+    space_drag::DraggedSpace,
+};
 use crate::desktop::{
     components::{
         card, card_header, dot, frame, glyph, hover_button, keep_focus, key_hint, label, line,
@@ -69,15 +73,6 @@ fn space_status(space: &Space) -> Option<Div> {
     )
 }
 
-/// A session's state mark: a light while it runs, a check once it ended.
-fn state_mark(state: State) -> AnyElement {
-    match state {
-        State::Live => dot(color(theme::OK)).into_any_element(),
-        State::Recovered => dot(color(theme::WARN)).into_any_element(),
-        State::Ended => glyph(icon::CHECK, 14., color(theme::MUTED)).into_any_element(),
-    }
-}
-
 /// Where a session is: from its space's folder when inside it
 /// (`limora/src`), else from home.
 fn place(space: &Space, cwd: &Path) -> String {
@@ -86,6 +81,22 @@ fn place(space: &Space, cwd: &Path) -> String {
         Ok(rest) => format!("{}/{}", workspace::folder_name(&space.path), rest.display()),
         Err(_) => paths::tilde(cwd),
     }
+}
+
+/// A session's program tile with its state light on the corner; faded for
+/// a session in no tab.
+fn session_badge(session: &Session, detached: bool) -> Div {
+    program_badge(session, 24.)
+        .when(detached, |badge| badge.opacity(0.6))
+        .child(
+            dot(state_tint(session.state))
+                .absolute()
+                .right(zpx(-3.))
+                .bottom(zpx(-3.))
+                .size(zpx(9.))
+                .border(zpx(2.))
+                .border_color(color(theme::RAISED)),
+        )
 }
 
 /// Stays at 0 until agents report status.
@@ -289,8 +300,8 @@ impl Shell {
             .child(self.space_more(index, space, group, cx));
         let header = self.space_actions(header, index, space, true, size::SPACE_HEADER, cx);
         let header = self.drag_source(header, space, cx);
-        // The same sessions as the tab strip, in the same order.
-        let sessions = self.tab_sessions();
+        let sessions = self.space_sessions(space);
+        let shown = self.shown_panes();
         let card = div()
             .id(SharedString::from(format!("space-card-{index}")))
             .relative()
@@ -304,7 +315,10 @@ impl Shell {
             .border(line())
             .border_color(color(theme::BORDER).opacity(0.6))
             .child(header)
-            .children(sessions.iter().map(|s| self.session_row(space, s, cx)))
+            .children(sessions.iter().map(|(session, tab)| {
+                let on_screen = tab.is_some() && shown.contains(&session.selector);
+                self.session_row(space, session, *tab, on_screen, cx)
+            }))
             .when(sessions.is_empty(), |card| {
                 card.child(
                     div()
@@ -426,45 +440,76 @@ impl Shell {
         }))
     }
 
-    /// A session in the open space: state mark, name over where it is, and
-    /// its age. Ended ones stay reachable here.
-    fn session_row(&self, space: &Space, session: &Session, cx: &mut Context<Self>) -> AnyElement {
-        let active = session.selector == self.focus;
+    /// The open space's sessions with their tab's number: those in tabs in
+    /// strip and pane order, then running ones in no tab. Ended sessions show
+    /// only while a tab holds them.
+    fn space_sessions<'a>(&self, space: &'a Space) -> Vec<(&'a Session, Option<usize>)> {
+        let find = |selector: &str| {
+            space
+                .sessions
+                .iter()
+                .find(|s| s.selector == selector || s.id == selector)
+        };
+        let mut list: Vec<(&Session, Option<usize>)> = Vec::new();
+        for (number, &index) in self.space_tabs().iter().enumerate() {
+            for pane in self.tabs[index].panes() {
+                list.extend(find(pane).map(|session| (session, Some(number + 1))));
+            }
+        }
+        for session in &space.sessions {
+            let listed = list.iter().any(|(s, _)| s.selector == session.selector);
+            if !listed && session.state != State::Ended {
+                list.push((session, None));
+            }
+        }
+        list
+    }
+
+    /// A session in the open space: its program, name over where it is, and
+    /// its tab's number. One in no tab is dimmed; clicking opens it in a tab.
+    fn session_row(
+        &self,
+        space: &Space,
+        session: &Session,
+        tab: Option<usize>,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = session.selector == self.focus || session.id == self.focus;
         let selector = session.selector.clone();
+        let group = SharedString::from(format!("session-{selector}"));
         let place = place(space, &session.cwd);
+        let age = short_age(session.age());
         let under = match session.state {
-            State::Live => place,
+            State::Live => format!("{place} · {age}"),
             State::Recovered => format!("recovered · {place}"),
             State::Ended => format!("ended · {place}"),
         };
         let tint = if active {
             theme::TEXT
-        } else if session.state == State::Ended {
+        } else if session.state == State::Ended || tab.is_none() {
             theme::MUTED
         } else {
             theme::SUBTLE
         };
+        let end = selector.clone();
         div()
-            .id(SharedString::from(format!("session-{selector}")))
+            .id(group.clone())
+            .group(group.clone())
             .py(zpx(4.))
-            .pl(zpx(14.))
-            .pr(zpx(10.))
+            .pl(zpx(10.))
+            .pr(zpx(8.))
             .flex()
             .items_center()
             .gap(zpx(10.))
             .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
-            .when(active, |row| row.bg(color(theme::TEXT).opacity(0.07)))
-            .hover(|row| row.bg(color(theme::TEXT).opacity(0.04)))
-            .child(
-                div()
-                    .size(zpx(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(state_mark(session.state)),
-            )
+            .when(active, |row| row.bg(color(theme::TEXT).opacity(0.08)))
+            .when(shown && !active, |row| {
+                row.bg(color(theme::TEXT).opacity(0.04))
+            })
+            .hover(|row| row.bg(color(theme::TEXT).opacity(0.06)))
+            .child(session_badge(session, tab.is_none()))
             .child(
                 div()
                     .flex_1()
@@ -481,7 +526,21 @@ impl Shell {
                     )
                     .child(fine(under)),
             )
-            .child(fine(short_age(session.age())).flex_none())
+            .children(tab.map(|number| fine(number.to_string()).flex_none()))
+            .when(session.state != State::Ended, |row| {
+                row.child(
+                    hover_button(
+                        SharedString::from(format!("end-{selector}")),
+                        group,
+                        icon::CLOSE,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.end_session(end.clone(), window, cx);
+                    })),
+                )
+            })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
             )

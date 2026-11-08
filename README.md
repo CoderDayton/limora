@@ -113,9 +113,13 @@ bar fixed along the bottom edge.
   running session, or its empty pane when nothing runs there; Files then shows
   the space's folder. The focused space opens as a card: its branch and the
   lines changed since the last commit, new unignored files included
-  (`+443 −124`, or its folder outside git), the same
-  sessions as its tabs with where each one is and its age, and a New session
-  row. Other spaces are one-line rows with their running count. The `+`
+  (`+443 −124`, or its folder outside git), its sessions, and a New session
+  row. Each session shows its program (a tinted mark for coding agents such
+  as `claude` or `codex`, a terminal for anything else, read from the program
+  in front, so `claude` inside a shell counts), a state light, where it is,
+  its age, and the number of the tab that holds it. A session in no tab is
+  dimmed and has no number; clicking it opens it in a new tab. Hovering a
+  session shows `×`, which ends it. Other spaces are one-line rows with their running count. The `+`
   beside SPACES opens the "Add a space" dialog, whose Browse folder (Enter) opens the system folder picker
   and focuses the new space; cloning and new projects are not built yet.
   Drag a space to reorder it: an expanded space collapses while dragged, a
@@ -128,19 +132,36 @@ bar fixed along the bottom edge.
   removal never bring the space back. Fields in `spaces.json` this build does
   not know are kept, so newer per-space settings survive an older build. The
   Agents row stays at 0 until agents report status.
-- **Tabs** list the focused space's live and recovered sessions, named by a custom
-  name, else the title the program set (paths are skipped), else the program.
-  Double-click a tab to rename it; Enter saves, Escape cancels, and an empty name
-  restores the automatic one. Names are saved in `ROOT/tab-names.json`. `+` or
-  Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
-  Ctrl+Shift+Tab cycle tabs. A tab stays attached while hidden, at the pane's
-  size, so switching back is instant. A shell that exits closes its tab; other
-  programs' ended sessions keep their tab until closed. Hovering a tab shows
-  `×`, which ends its session; closing the focused tab moves to its
-  neighbour. Closing the last tab leaves an empty pane with a button that
-  starts your login shell (Ctrl+Shift+T also works); its menu is where other
-  session kinds will go. The pointer stays an arrow over
-  the terminal.
+- **Tabs** each hold one or more panes, one session per pane. Every running
+  session gets a tab of its own unless its pane was closed. A tab shows a
+  small glyph of its layout with the focused pane filled, the focused pane's
+  name (a custom name, else the title the program set, paths skipped, else
+  the program), and how many panes it holds when more than one; past four
+  panes the glyph shows only its frame. Double-click a tab to rename its
+  focused session; Enter saves, Escape cancels, and an empty name restores
+  the automatic one. Names are saved in `ROOT/tab-names.json`. `+` or
+  Ctrl+Shift+T starts a new `$SHELL` in the space's folder in a new tab;
+  Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. Panes stay attached while hidden,
+  so switching back is instant. Hovering a tab shows `×`, which closes the
+  tab but leaves its sessions running in the sidebar; closing the focused
+  tab moves to its neighbour. Closing the last tab leaves an empty pane with
+  a button that starts your login shell (Ctrl+Shift+T also works); its menu
+  is where other session kinds will go. The pointer stays an arrow over the
+  terminal.
+- **Panes**: Ctrl+Shift+D starts a shell beside the focused pane,
+  Ctrl+Shift+S below it; Ctrl+Shift+[ and ] move focus between a tab's
+  panes, and clicking a pane focuses it. Each pane has a thin header with its
+  program's icon, name, and folder (and a state light once it is no longer
+  live), then buttons to split right, split down, maximize, and close.
+  Maximize fills the tab with that pane until restored; close takes the pane
+  out and the session runs on in the sidebar. A shell that exits closes its pane; other programs' ended
+  sessions keep theirs until closed. Ctrl+Shift+L switches a tab between two
+  layouts of the same panes: **tiled**, splitting the area in rows and
+  columns, and **scrolling**, full-height columns at half the width in
+  reading order on a strip that scrolls sideways and follows focus. Drag a
+  pane by its header onto another to move it into that place; the panes in
+  between shift along and the layout keeps its shape. Layouts last until the
+  window closes.
 - **The terminal card** holds the tabs on top. Saved screens have no cursor.
 - **The status bar** shows the current directory (shortened to 32 characters;
   hover for the full path, click to copy it), git branch, changed-file count,
@@ -148,7 +169,7 @@ bar fixed along the bottom edge.
 - **Files** (Ctrl+Shift+E) lists the focused session's current directory with
   git badges (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand
   in place. It follows `cd` within about a quarter second and switches with the
-  focused tab.
+  focused pane.
   Ctrl+Shift+B hides the sidebar.
 - **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+-
   when focus is outside the terminal (click the sidebar or a panel first;

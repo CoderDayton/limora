@@ -229,9 +229,10 @@ impl Shell {
             }
         }
         for selector in &gone {
-            self.kept.remove(selector);
-            self.panes.remove(selector);
+            self.forget(selector);
         }
+        // A refresh before the removal lands must not tab them again.
+        self.closed.extend(gone.iter().cloned());
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
             let failed = cx

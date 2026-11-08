@@ -1,7 +1,11 @@
 //! Keys outside the terminal: UI zoom, and the pane shortcuts while no tab
 //! is open.
 use super::Shell;
-use crate::desktop::{PaneCommand, settings, theme::zoom};
+use crate::desktop::{
+    input::{cycle_pane, pane_command},
+    settings,
+    theme::zoom,
+};
 use gpui::{Context, KeyDownEvent, Window, px};
 
 impl Shell {
@@ -20,16 +24,17 @@ impl Shell {
         {
             return;
         }
-        let command = match keystroke.key.to_lowercase().as_str() {
-            "t" => Some(PaneCommand::NewTab),
-            "b" => Some(PaneCommand::ToggleSidebar),
-            "e" => Some(PaneCommand::ToggleFiles),
-            _ => None,
+        let shifted = || {
+            keystroke
+                .modifiers
+                .shift
+                .then(|| pane_command(&keystroke.key))
+                .flatten()
         };
+        let command = cycle_pane(keystroke).or_else(shifted);
         // Ctrl+Shift+= (Ctrl++) still zooms below.
         // Not under a dialog, which would stay open behind a new tab.
-        if keystroke.modifiers.shift
-            && self.dialog.is_none()
+        if self.dialog.is_none()
             && let Some(command) = command
         {
             self.command(command, window, cx);

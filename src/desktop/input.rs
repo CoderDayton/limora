@@ -28,20 +28,18 @@ impl TerminalView {
                     return;
                 }
                 key => {
-                    let command = match key {
-                        "t" | "T" => Some(PaneCommand::NewTab),
-                        "b" | "B" => Some(PaneCommand::ToggleSidebar),
-                        "e" | "E" => Some(PaneCommand::ToggleFiles),
-                        "tab" => Some(PaneCommand::CycleTab(-1)),
-                        _ => None,
-                    };
-                    if let Some(command) = command {
+                    if let Some(command) = pane_command(key) {
                         cx.emit(command);
                         cx.stop_propagation();
                         return;
                     }
                 }
             }
+        }
+        if let Some(command) = cycle_pane(key) {
+            cx.emit(command);
+            cx.stop_propagation();
+            return;
         }
         // Legacy terminal encodings cannot carry Ctrl+Tab, so the app can own it.
         if key.modifiers.control && !key.modifiers.shift && key.key == "tab" {
@@ -125,6 +123,31 @@ impl TerminalView {
         }
         cx.stop_propagation();
     }
+}
+
+/// The workspace shortcut on Ctrl+Shift+`key`.
+/// Ctrl+Shift+[ and ]. GPUI folds Shift into bracket keys, so they arrive
+/// as Ctrl+{ and Ctrl+}.
+pub(super) fn cycle_pane(key: &gpui::Keystroke) -> Option<PaneCommand> {
+    let step = match key.key.as_str() {
+        "{" => -1,
+        "}" => 1,
+        _ => return None,
+    };
+    (key.modifiers.control && !key.modifiers.alt).then_some(PaneCommand::CyclePane(step))
+}
+
+pub(super) fn pane_command(key: &str) -> Option<PaneCommand> {
+    Some(match key.to_lowercase().as_str() {
+        "t" => PaneCommand::NewTab,
+        "b" => PaneCommand::ToggleSidebar,
+        "e" => PaneCommand::ToggleFiles,
+        "tab" => PaneCommand::CycleTab(-1),
+        "d" => PaneCommand::Split { stacked: false },
+        "s" => PaneCommand::Split { stacked: true },
+        "l" => PaneCommand::ToggleLayout,
+        _ => return None,
+    })
 }
 
 impl EntityInputHandler for TerminalView {

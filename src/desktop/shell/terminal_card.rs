@@ -7,16 +7,21 @@
 //! fill and the pane fade in. Tabs shrink to
 //! `TAB_MIN` before the strip scrolls; the wheel scrolls it sideways and `+`
 //! stays in reach.
-use super::{Rename, Shell, format::state_tint};
+//!
+//! A tab shows its layout as a small glyph with the focused pane filled, the
+//! focused pane's name, and how many panes it holds.
+use super::{
+    Rename, Shell,
+    tabs::{Rect, Tab},
+};
 use crate::desktop::{
-    components::{card, frame, glyph, hover_button, keep_focus, line, zpx},
+    components::{card, frame, hover_button, keep_focus, line, zpx},
     theme::{self, color, icon, size},
-    workspace::Session,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, InteractiveElement, IntoElement,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, ease_in_out,
-    prelude::FluentBuilder,
+    prelude::FluentBuilder, relative,
 };
 use std::time::Duration;
 
@@ -34,11 +39,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.terminal_focused(window, cx);
-        let pane = match &self.terminal {
-            Some(terminal) => div()
-                .flex_1()
-                .min_h_0()
-                .child(terminal.clone())
+        let split = self
+            .active_tab()
+            .map(|index| &self.tabs[index])
+            .filter(|tab| tab.panes().len() > 1);
+        let pane = match (&self.terminal, split) {
+            (Some(_), Some(tab)) => self.pane_area(tab, cx),
+            (Some(terminal), None) => self
+                .lone_pane(terminal.clone(), focused)
                 .with_animation(
                     // A pane held back for its first redraw fades in once shown.
                     SharedString::from(format!(
@@ -50,17 +58,18 @@ impl Shell {
                     |pane, delta| pane.opacity(0.4 + 0.6 * delta),
                 )
                 .into_any_element(),
-            None => self.empty_pane(cx).into_any_element(),
+            (None, _) => self.empty_pane(cx).into_any_element(),
         };
-        let body = card(focused).child(self.tab_bar(cx)).child(pane);
-        frame(focused, body).flex_1().min_w_0()
+        // Framed like the sidebar and Files; focus shows on the pane itself.
+        let body = card(false).child(self.tab_bar(cx)).child(pane);
+        frame(false, body).flex_1().min_w_0()
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs: Vec<_> = self
-            .tab_sessions()
+            .space_tabs()
             .into_iter()
-            .map(|session| self.tab(session, cx))
+            .map(|index| self.tab(index, cx))
             .collect();
         // The strip asks for every tab at full width; tabs shrink only when
         // the bar runs out of room.
@@ -130,11 +139,13 @@ impl Shell {
     }
 
     /// One tab. Its outline is always drawn; only colours follow the focus.
-    fn tab(&self, session: Session, cx: &mut Context<Self>) -> AnyElement {
-        let active = self.is_focus(&session);
-        let id = SharedString::from(format!("tab-{}", session.selector));
-        let selector = session.selector.clone();
-        let tint = state_tint(session.state);
+    fn tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let tab = &self.tabs[index];
+        let active = tab.contains(&self.focus);
+        let key = tab.id;
+        let id = SharedString::from(format!("tab-{key}"));
+        let selector = tab.focus.clone();
+        let count = tab.panes().len();
         div()
             .id(id.clone())
             .group(id.clone())
@@ -151,70 +162,128 @@ impl Shell {
             .rounded_t(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
             .text_size(zpx(size::SMALL))
-            .when(active, |tab| tab.child(fill(&session.selector)))
+            .when(active, |tab| tab.child(fill(key)))
             .when(!active, |tab| {
                 tab.hover(|tab| tab.bg(color(theme::TEXT).opacity(0.04)))
             })
             .child(outline(active))
-            .child(glyph(
-                icon::TERMINAL,
-                size::ICON_SMALL,
-                if active { tint } else { tint.opacity(0.7) },
-            ))
-            .child(self.tab_name(&session, active, cx))
+            .child(layout_glyph(tab, active))
+            .child(self.tab_name(&selector, active, cx))
+            .when(count > 1, |tab| tab.child(count_chip(count)))
             .child(
                 hover_button(
-                    SharedString::from(format!("close-{selector}")),
+                    SharedString::from(format!("close-tab-{key}")),
                     id,
                     icon::CLOSE,
                     active,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.close_tab(selector.clone(), window, cx);
+                    if let Some(index) = this.tabs.iter().position(|tab| tab.id == key) {
+                        this.close_tab(index, window, cx);
+                    }
                 })),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if event.click_count() >= 2 {
-                    this.start_rename(&session, window, cx);
-                } else {
-                    this.open(session.selector.clone(), window, cx);
+                let session = this.snapshot.session(&selector).map(|(_, s)| s.clone());
+                match (event.click_count() >= 2, session) {
+                    (true, Some(session)) => this.start_rename(&session, window, cx),
+                    (true, None) => {}
+                    (false, _) => this.open(selector.clone(), window, cx),
                 }
             }))
             .into_any_element()
     }
 
-    /// Whether `session` is the focused one; focus may still be the session id
-    /// given on the command line until the first refresh.
-    fn is_focus(&self, session: &Session) -> bool {
-        session.selector == self.focus || session.id == self.focus
-    }
-
-    /// Tab label, or the rename field while this tab is being renamed.
-    fn tab_name(&self, session: &Session, active: bool, cx: &mut Context<Self>) -> AnyElement {
-        match self.rename_field(&Rename::Tab(session.selector.clone()), cx) {
-            Some(field) => field.flex_1().into_any_element(),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
-                .child(self.tab_label(session))
-                .into_any_element(),
+    /// The focused pane's name, or the rename field while it is renamed.
+    fn tab_name(&self, selector: &str, active: bool, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(field) = self.rename_field(&Rename::Tab(selector.to_owned()), cx) {
+            return field.flex_1().into_any_element();
         }
+        let name = self.pane_title(selector);
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
+            .child(name)
+            .into_any_element()
     }
+}
+
+/// Glyph size in design pixels, and the most panes it draws one by one.
+const GLYPH: (f32, f32) = (22., 16.);
+const GLYPH_CELLS: usize = 4;
+
+/// The tab's layout in miniature, its focused pane filled in the accent.
+/// Past four panes only the frame shows; the count says how many.
+fn layout_glyph(tab: &Tab, active: bool) -> Div {
+    let (width, height) = GLYPH;
+    let frame_tint = color(if active { theme::MUTED } else { theme::FAINT });
+    let outline = tab.outline();
+    let cells = (outline.len() <= GLYPH_CELLS)
+        .then_some(outline)
+        .into_iter()
+        .flatten();
+    div()
+        .relative()
+        .w(zpx(width))
+        .h(zpx(height))
+        .flex_none()
+        .rounded(zpx(3.))
+        .border(zpx(1.5))
+        .border_color(frame_tint)
+        .p(zpx(0.5))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .children(cells.map(|(pane, rect)| glyph_cell(rect, pane == tab.focus, active))),
+        )
+}
+
+/// One pane of a layout glyph, as shares of the glyph's inner box so it
+/// scales with the frame.
+fn glyph_cell(rect: Rect, focus: bool, active: bool) -> Div {
+    let fill = match (focus, active) {
+        (true, true) => color(theme::ACCENT),
+        (true, false) => color(theme::ACCENT).opacity(0.6),
+        (false, _) => color(theme::FAINT).opacity(0.7),
+    };
+    div()
+        .absolute()
+        .left(relative(rect.x))
+        .top(relative(rect.y))
+        .w(relative(rect.w))
+        .h(relative(rect.h))
+        .p(zpx(0.5))
+        .child(div().size_full().rounded(zpx(1.)).bg(fill))
+}
+
+/// How many panes a tab holds.
+fn count_chip(count: usize) -> Div {
+    div()
+        .flex_none()
+        .px(zpx(6.))
+        .rounded(zpx(9.))
+        .bg(color(theme::TEXT).opacity(0.08))
+        .font_family(theme::MONO)
+        .text_size(zpx(size::LABEL))
+        .line_height(zpx(18.))
+        .text_color(color(theme::SUBTLE))
+        .child(count.to_string())
 }
 
 /// The active tab's pane-coloured fill, behind its content. A layer rather
 /// than the tab's own background, so it fades in without touching the outline.
-fn fill(selector: &str) -> impl IntoElement {
+fn fill(id: u64) -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
         .rounded_t(zpx(size::CONTROL_RADIUS))
         .bg(color(theme::PANE))
         .with_animation(
-            SharedString::from(format!("fill-{selector}")),
+            SharedString::from(format!("fill-{id}")),
             Animation::new(SWITCH).with_easing(ease_in_out),
             |fill, delta| fill.opacity(delta),
         )
