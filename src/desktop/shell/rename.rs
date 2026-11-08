@@ -51,7 +51,7 @@ impl Shell {
     ) {
         self.space_menu = None;
         self.renaming = Some((target, draft));
-        window.focus(&self.rename_focus);
+        window.focus(&self.rename_focus, cx);
         cx.notify();
     }
 
@@ -105,8 +105,8 @@ impl Shell {
         }
         if refocus {
             match &self.terminal {
-                Some(terminal) => terminal.read(cx).focus(window),
-                None => window.focus(&self.chrome_focus),
+                Some(terminal) => terminal.update(cx, |terminal, cx| terminal.focus(window, cx)),
+                None => window.focus(&self.chrome_focus, cx),
             }
         }
         cx.notify();
@@ -177,6 +177,7 @@ impl Shell {
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(3.),
+                    inset: false,
                 }])
                 .text_color(color(theme::TEXT))
                 .on_key_down(

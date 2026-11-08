@@ -8,10 +8,11 @@ rust-version = "1.96"
 default = []
 desktop = [
     "dep:gpui",
-    "dep:libc",
+    "dep:gpui_platform",
     "dep:async-channel",
     "dep:wayland-client",
     "dep:x11rb",
+    "dep:raw-window-handle",
     "dep:git2",
 ]
 
@@ -28,11 +29,11 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(unix)'.dependencies]
-gpui = { version = "=0.2.2", optional = true }
+# GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.
+gpui = { package = "gpui-fast", version = "=0.1.13", optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.13", features = ["wayland", "x11"], optional = true }
 # Wakes the native view on output instead of polling; already locked via GPUI.
 async-channel = { version = "2.5", optional = true }
-# GPUI's zed-async-tar uses xattr 0.2, which needs the old Linux ENOATTR alias.
-libc = { version = "=0.2.186", optional = true }
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
 nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
 portable-pty = "0.9"
@@ -44,6 +45,8 @@ git2 = { version = "0.21", default-features = false, optional = true }
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 wayland-client = { version = "0.31", optional = true }
 x11rb = { version = "0.13", features = ["randr"], optional = true }
+# GPUI's X11 window id, to find the monitor it is on.
+raw-window-handle = { version = "0.6", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

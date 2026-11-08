@@ -30,7 +30,7 @@ impl Shell {
         self.dialog = Some(dialog);
         self.launcher = false;
         self.space_menu = None;
-        window.focus(&self.dialog_focus);
+        window.focus(&self.dialog_focus, cx);
         cx.notify();
     }
 
@@ -38,8 +38,8 @@ impl Shell {
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
         match &self.terminal {
-            Some(terminal) => terminal.read(cx).focus(window),
-            None => window.focus(&self.chrome_focus),
+            Some(terminal) => terminal.update(cx, |terminal, cx| terminal.focus(window, cx)),
+            None => window.focus(&self.chrome_focus, cx),
         }
         cx.notify();
     }
@@ -194,7 +194,7 @@ impl Shell {
         match pick {
             Some(selector) => self.open(selector, window, cx),
             None => {
-                self.show_empty(window);
+                self.show_empty(window, cx);
                 self.refresh(cx);
                 cx.notify();
             }

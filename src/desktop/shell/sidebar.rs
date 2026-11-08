@@ -342,7 +342,7 @@ impl Shell {
             .child(
                 fine(git.branch.clone().unwrap_or_else(|| "HEAD".into()))
                     .min_w_0()
-                    .flex_shrink(),
+                    .flex_shrink_1(),
             )
             .when(git.added > 0, |row| {
                 row.child(

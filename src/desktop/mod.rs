@@ -22,12 +22,12 @@ use crate::{
 use anyhow::Result;
 use ghostty_vt::mouse;
 use gpui::{
-    App, Application, Bounds, ClipboardItem, ContentMask, Context, CursorStyle,
-    ElementInputHandler, EntityInputHandler, FocusHandle, FontStyle, FontWeight, Hsla,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ScrollWheelEvent, ShapedLine, StrikethroughStyle, TextRun, TitlebarOptions,
-    UTF16Selection, UnderlineStyle, Window, WindowBounds, WindowOptions, canvas, div, fill, font,
-    point, prelude::*, px, quad, rgb, size, transparent_black,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
+    EntityInputHandler, FocusHandle, FontStyle, FontWeight, Hsla, KeyDownEvent, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ScrollEvent, ShapedLine, StrikethroughStyle, TextRun, TitlebarOptions, UTF16Selection,
+    UnderlineStyle, Window, WindowBounds, WindowOptions, canvas, div, fill, font, point,
+    prelude::*, px, quad, rgb, size, transparent_black,
 };
 use std::{
     path::{Path, PathBuf},
@@ -119,7 +119,7 @@ impl TerminalView {
         let font_size = settings.terminal_font_size();
         let cell_width = cell_width(window, font_size);
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
         let (wake, woken) = async_channel::bounded::<()>(1);
         let heartbeat = wake.clone();
         let executor = cx.background_executor().clone();
@@ -503,7 +503,7 @@ impl TerminalView {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         // Map the press against what is on screen now, not the last paint.
         self.capture(cx);
         if self.tracking() && !event.modifiers.shift {
@@ -576,7 +576,7 @@ impl TerminalView {
         }
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.wheel_remainder -=
             f32::from(event.delta.pixel_delta(px(self.line_height)).y) / self.line_height;
         let rows = self.wheel_remainder.trunc() as isize;
@@ -657,8 +657,8 @@ impl TerminalView {
         self.focus.is_focused(window)
     }
 
-    fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus);
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
     }
 }
 
@@ -694,7 +694,7 @@ impl Render for TerminalView {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -732,7 +732,7 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
-    Application::new().run(move |cx| {
+    gpui_platform::application().run(move |cx| {
         let bounds = Bounds::centered(None, size(px(1440.), px(880.)), cx);
         if let Err(error) = cx.open_window(
             WindowOptions {
@@ -748,12 +748,12 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
             *failed.borrow_mut() = Some(error);
             cx.quit();
         }
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 // X11 runs close callbacks while its client state is borrowed;
                 // quitting inline re-borrows it and panics. Quit on the next turn.
                 cx.spawn(async |cx| {
-                    let _ = cx.update(|cx| cx.quit());
+                    cx.update(|cx| cx.quit());
                 })
                 .detach();
             }

@@ -148,7 +148,7 @@ impl Shell {
                 view
             }
         };
-        terminal.read(cx).focus(window);
+        terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         self.kept.insert(selector.clone());
         self.focus = selector;
         self.status = terminal.read(cx).status();
@@ -190,13 +190,13 @@ impl Shell {
 
     /// No tab open: the pane shows the empty state, Files shows the space's
     /// folder, and keys go to the chrome.
-    pub(super) fn show_empty(&mut self, window: &mut Window) {
+    pub(super) fn show_empty(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.terminal = None;
         self.focus.clear();
         self.status.notice = None;
         self.status.title = None;
         self.status.reported = None;
-        window.focus(&self.chrome_focus);
+        window.focus(&self.chrome_focus, cx);
     }
 
     /// Detach panes whose session has ended or gone, except the visible one.
@@ -305,7 +305,7 @@ impl Shell {
             match neighbour {
                 Some(next) => self.open(next, window, cx),
                 None => {
-                    self.show_empty(window);
+                    self.show_empty(window, cx);
                     // Files and git follow the space's folder now.
                     self.refresh(cx);
                 }

@@ -224,7 +224,7 @@ impl Shell {
                 Some(next) => self.enter_space(next, window, cx),
                 None => {
                     self.space_path = None;
-                    self.show_empty(window);
+                    self.show_empty(window, cx);
                 }
             }
         }

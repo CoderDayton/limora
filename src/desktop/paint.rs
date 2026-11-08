@@ -295,7 +295,14 @@ pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
             glyphs::paint(ch, cell, color, prepared.stroke, window);
         }
         for (origin, line) in prepared.lines {
-            let _ = line.paint(bounds.origin + origin, px(prepared.line_height), window, cx);
+            let _ = line.paint(
+                bounds.origin + origin,
+                px(prepared.line_height),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
     });
 }

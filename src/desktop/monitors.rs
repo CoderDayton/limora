@@ -1,5 +1,5 @@
-//! Physical monitor sizes, which GPUI 0.2.2 does not expose: on Wayland it drops
-//! `wl_output`'s millimetres, and on X11 it reports all monitors as one screen.
+//! Physical monitor sizes, which GPUI does not expose: its displays carry no
+//! millimetres.
 //! Each is read over a second connection: `wl_output` on Wayland, RandR on X11.
 use gpui::{App, Window};
 
@@ -62,7 +62,7 @@ impl Probe {
                 })
             }
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            Self::X11(session) => session.monitor().ok().flatten(),
+            Self::X11(session) => session.monitor(x11::window_id(window)?).ok().flatten(),
             Self::Unavailable => {
                 let _ = (window, cx);
                 None
@@ -194,11 +194,12 @@ mod wayland {
 mod x11 {
     use super::Monitor;
     use anyhow::{Context, Result};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::{
         connection::Connection,
         protocol::{
             randr::ConnectionExt as _,
-            xproto::{AtomEnum, ConnectionExt as _, Window},
+            xproto::{ConnectionExt as _, Window},
         },
         rust_connection::RustConnection,
     };
@@ -206,68 +207,30 @@ mod x11 {
     pub struct Session {
         connection: RustConnection,
         root: Window,
-        /// This process's top-level window, once found.
-        window: Option<Window>,
+    }
+
+    /// GPUI's X11 window id; none before the window exists.
+    pub fn window_id(window: &gpui::Window) -> Option<Window> {
+        // GPUI's inherent `window_handle` is its own id, not the raw one.
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+            RawWindowHandle::Xlib(handle) => Window::try_from(handle.window).ok(),
+            _ => None,
+        }
     }
 
     impl Session {
         pub fn connect() -> Result<Self> {
             let (connection, screen) = x11rb::connect(None)?;
             let root = connection.setup().roots[screen].root;
-            Ok(Self {
-                connection,
-                root,
-                window: None,
-            })
-        }
-
-        /// GPUI 0.2.2's X11 window has no raw handle (it panics), so find the
-        /// window by the `_NET_WM_PID` GPUI sets on it. Limora opens one window
-        /// per process.
-        fn find_window(&self) -> Result<Option<Window>> {
-            let connection = &self.connection;
-            let atom = |name: &[u8]| -> Result<u32> {
-                Ok(connection.intern_atom(false, name)?.reply()?.atom)
-            };
-            let (clients, pid) = (atom(b"_NET_CLIENT_LIST")?, atom(b"_NET_WM_PID")?);
-            let listed = connection
-                .get_property(false, self.root, clients, AtomEnum::WINDOW, 0, u32::MAX)?
-                .reply()?;
-            let mut windows: Vec<Window> = listed.value32().into_iter().flatten().collect();
-            if windows.is_empty() {
-                windows = connection.query_tree(self.root)?.reply()?.children;
-            }
-            for window in windows {
-                let owner = connection
-                    .get_property(false, window, pid, AtomEnum::CARDINAL, 0, 1)?
-                    .reply()?;
-                if owner.value32().and_then(|mut values| values.next()) == Some(std::process::id())
-                {
-                    return Ok(Some(window));
-                }
-            }
-            Ok(None)
+            Ok(Self { connection, root })
         }
 
         /// The RandR monitor holding the window's center, read fresh each time
         /// so hotplug and layout changes are seen.
-        pub fn monitor(&mut self) -> Result<Option<Monitor>> {
+        pub fn monitor(&self, id: Window) -> Result<Option<Monitor>> {
             let connection = &self.connection;
-            let geometry = match self.window.map(|id| connection.get_geometry(id)) {
-                Some(Ok(cookie)) => cookie.reply().ok(),
-                _ => None,
-            };
-            let (id, geometry) = match (self.window, geometry) {
-                (Some(id), Some(geometry)) => (id, geometry),
-                _ => {
-                    let Some(id) = self.find_window()? else {
-                        return Ok(None);
-                    };
-                    self.window = Some(id);
-                    (id, self.connection.get_geometry(id)?.reply()?)
-                }
-            };
-            let connection = &self.connection;
+            let geometry = connection.get_geometry(id)?.reply()?;
             let origin = connection
                 .translate_coordinates(id, self.root, 0, 0)?
                 .reply()?;
