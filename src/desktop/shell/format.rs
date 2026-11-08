@@ -1,7 +1,7 @@
 //! Display text and tints derived from workspace state.
 use crate::desktop::{
     theme::{self, color},
-    workspace::{Space, State},
+    workspace::State,
 };
 use gpui::Hsla;
 use std::{path::Path, time::Duration};
@@ -11,21 +11,6 @@ pub(super) fn folder_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into(),
     )
-}
-
-/// `2 live · 1 recovered`, or `no open sessions`, for a space row.
-pub(super) fn summary(space: &Space) -> String {
-    let parts: Vec<String> = [(State::Live, "live"), (State::Recovered, "recovered")]
-        .into_iter()
-        .filter_map(|(state, word)| {
-            let count = space.count(state);
-            (count > 0).then(|| format!("{count} {word}"))
-        })
-        .collect();
-    if parts.is_empty() {
-        return "no open sessions".into();
-    }
-    parts.join(" · ")
 }
 
 /// `now`, `12m`, `3h`, `2d`.

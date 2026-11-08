@@ -1,42 +1,91 @@
-//! The sidebar card: brand, agents, and spaces with their sessions.
-use super::{
-    Rename, Shell,
-    format::{short_age, state_tint, summary},
-    space_drag::DraggedSpace,
-};
+//! The sidebar card: brand, agents, and spaces with their sessions. The open
+//! space is a card with its branch, sessions, and a new-session row; the rest
+//! are one-line rows.
+use super::{Rename, Shell, format::short_age, space_drag::DraggedSpace};
 use crate::desktop::{
     components::{
-        card, card_header, dot, frame, glyph, hover_button, keep_focus, label, meta, zpx,
+        card, card_header, dot, frame, glyph, hover_button, keep_focus, key_hint, label, line,
+        meta, zpx,
     },
+    paths,
     theme::{self, color, icon, size},
-    workspace::{Session, Space, State},
+    workspace::{self, Session, Space, State},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, deferred, div,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
     prelude::FluentBuilder,
 };
+use std::path::Path;
 
-/// A space's coloured tile with its first letter.
-pub(super) fn space_badge(name: &str) -> impl IntoElement {
+/// A closed space's tile; the open card's is larger.
+pub(super) const TILE: f32 = 24.;
+const CARD_TILE: f32 = 28.;
+
+/// A space's tile: its colour faintly behind its first letter in full.
+pub(super) fn space_badge(name: &str, tile: f32) -> impl IntoElement {
     let initial = name
         .chars()
         .next()
         .unwrap_or('?')
         .to_uppercase()
         .to_string();
+    let tint = theme::badge(name);
     div()
-        .size(zpx(28.))
+        .size(zpx(tile))
         .flex_none()
-        .rounded(zpx(8.))
-        .bg(theme::badge(name))
+        .rounded(zpx(tile / 3.5))
+        .bg(tint.opacity(0.16))
         .flex()
         .items_center()
         .justify_center()
-        .text_size(zpx(size::SMALL))
-        .font_weight(FontWeight::BOLD)
-        .text_color(color(0xffffff))
+        .text_size(zpx(tile * 0.54))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tint)
         .child(initial)
+}
+
+/// Fine mono text under a session's name.
+fn fine(text: impl Into<SharedString>) -> Div {
+    meta(text).text_size(zpx(size::LABEL)).line_height(zpx(17.))
+}
+
+/// A closed space's running count: green for live sessions, amber when only
+/// recovered ones remain, nothing when none run.
+fn space_status(space: &Space) -> Option<Div> {
+    let (count, tint) = match (space.count(State::Live), space.count(State::Recovered)) {
+        (0, 0) => return None,
+        (0, recovered) => (recovered, theme::WARN),
+        (live, _) => (live, theme::OK),
+    };
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(zpx(5.))
+            .child(dot(color(tint)).size(zpx(6.)))
+            .child(fine(count.to_string())),
+    )
+}
+
+/// A session's state mark: a light while it runs, a check once it ended.
+fn state_mark(state: State) -> AnyElement {
+    match state {
+        State::Live => dot(color(theme::OK)).into_any_element(),
+        State::Recovered => dot(color(theme::WARN)).into_any_element(),
+        State::Ended => glyph(icon::CHECK, 14., color(theme::MUTED)).into_any_element(),
+    }
+}
+
+/// Where a session is: from its space's folder when inside it
+/// (`limora/src`), else from home.
+fn place(space: &Space, cwd: &Path) -> String {
+    match cwd.strip_prefix(&space.path) {
+        Ok(rest) if rest.as_os_str().is_empty() => workspace::folder_name(&space.path),
+        Ok(rest) => format!("{}/{}", workspace::folder_name(&space.path), rest.display()),
+        Err(_) => paths::tilde(cwd),
+    }
 }
 
 /// Stays at 0 until agents report status.
@@ -60,16 +109,21 @@ impl Shell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.current_space().map(|space| space.path.clone());
         let dragging = self.space_drag(cx).map(|drag| drag.source.clone());
-        let mut rows = Vec::new();
-        for (index, space) in self.snapshot.spaces.iter().enumerate() {
-            let selected = Some(&space.path) == focused.as_ref();
-            rows.push(self.space_row(index, space, selected, cx));
-            // A dragged space collapses, so it moves as one row.
-            if selected && dragging.as_ref() != Some(&space.path) {
-                // The same sessions as the tab strip, in the same order.
-                rows.extend(self.tab_sessions().iter().map(|s| self.session_row(s, cx)));
-            }
-        }
+        let rows: Vec<AnyElement> = self
+            .snapshot
+            .spaces
+            .iter()
+            .enumerate()
+            .map(|(index, space)| {
+                let selected = Some(&space.path) == focused.as_ref();
+                // A dragged space collapses, so it moves as one row.
+                if selected && dragging.as_ref() != Some(&space.path) {
+                    self.space_card(index, space, cx)
+                } else {
+                    self.space_row(index, space, selected, cx)
+                }
+            })
+            .collect();
         let body = card(false)
             .child(self.brand(cx))
             .child(agents_row())
@@ -154,6 +208,7 @@ impl Shell {
             )
     }
 
+    /// A closed space: tile, name, running count, and the ⋯ button.
     fn space_row(
         &self,
         index: usize,
@@ -162,8 +217,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let group = SharedString::from(format!("space-{index}"));
-        let menu_open = self.space_menu.as_ref() == Some(&space.path);
-        let (more, right, double) = (space.path.clone(), space.path.clone(), space.path.clone());
         let name = match self.rename_field(&Rename::Space(space.path.clone()), cx) {
             Some(field) => field,
             None => div()
@@ -176,7 +229,8 @@ impl Shell {
             .group(group.clone())
             .relative()
             .h(zpx(size::SPACE_ROW))
-            .px(zpx(10.))
+            .pl(zpx(10.))
+            .pr(zpx(6.))
             .flex()
             .items_center()
             .gap(zpx(12.))
@@ -184,102 +238,282 @@ impl Shell {
             .cursor_pointer()
             .when(selected, |row| row.bg(color(theme::RAISED)))
             .hover(|row| row.bg(color(theme::RAISED)))
-            .child(space_badge(&space.name))
+            .child(space_badge(&space.name, TILE))
+            .child(div().flex_1().min_w_0().child(name))
+            .children(space_status(space))
+            .child(self.space_more(index, space, group, cx));
+        let row = self.space_actions(row, index, space, selected, size::SPACE_ROW, cx);
+        let row = self.drag_source(row, space, cx);
+        self.drop_target(row, index, space, cx).into_any_element()
+    }
+
+    /// The open space: a card holding its header, its sessions in tab
+    /// order, and a row that starts a new one.
+    fn space_card(&self, index: usize, space: &Space, cx: &mut Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("space-{index}"));
+        let field = self.rename_field(&Rename::Space(space.path.clone()), cx);
+        let (name, under) = match field {
+            Some(field) => (field, fine("Enter save · Esc cancel").into_any_element()),
+            None => (
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::TEXT))
+                    .child(space.name.clone()),
+                self.space_where(space).into_any_element(),
+            ),
+        };
+        let header = div()
+            .id(group.clone())
+            .group(group.clone())
+            .relative()
+            .h(zpx(size::SPACE_HEADER))
+            .pl(zpx(8.))
+            .pr(zpx(6.))
+            .flex()
+            .items_center()
+            .gap(zpx(12.))
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .cursor_pointer()
+            .child(space_badge(&space.name, CARD_TILE))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .gap(zpx(1.))
                     .child(name)
-                    .child(meta(summary(space))),
+                    .child(under),
             )
-            .child(
-                hover_button(
-                    SharedString::from(format!("space-more-{index}")),
-                    group,
-                    icon::MORE,
-                    menu_open,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_space_menu(more.clone(), cx);
-                })),
-            )
-            .when(menu_open, |row| {
-                row.child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top(zpx(size::SPACE_ROW - 2.))
-                            .right_0()
-                            .child(self.space_menu_popup(&space.path, cx)),
-                    )
-                    .with_priority(2),
+            .child(self.space_more(index, space, group, cx));
+        let header = self.space_actions(header, index, space, true, size::SPACE_HEADER, cx);
+        let header = self.drag_source(header, space, cx);
+        // The same sessions as the tab strip, in the same order.
+        let sessions = self.tab_sessions();
+        let card = div()
+            .id(SharedString::from(format!("space-card-{index}")))
+            .relative()
+            .my(zpx(4.))
+            .p(zpx(4.))
+            .flex()
+            .flex_col()
+            .gap(zpx(2.))
+            .rounded(zpx(size::RADIUS))
+            .bg(color(theme::RAISED))
+            .border(line())
+            .border_color(color(theme::BORDER).opacity(0.6))
+            .child(header)
+            .children(sessions.iter().map(|s| self.session_row(space, s, cx)))
+            .when(sessions.is_empty(), |card| {
+                card.child(
+                    div()
+                        .pl(zpx(14.))
+                        .py(zpx(2.))
+                        .text_size(zpx(size::SMALL))
+                        .text_color(color(theme::MUTED))
+                        .child("Nothing running here."),
                 )
             })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, _, _, cx| {
-                    this.space_menu = Some(right.clone());
-                    cx.notify();
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // Opening a space expands its tabs list and moves the rows, so
-                // a double click's second press can land on another space.
-                // Only the space already open renames; a stray second press
-                // does nothing.
-                match (event.click_count() >= 2, selected) {
-                    (true, true) => this.start_space_rename(double.clone(), window, cx),
-                    (true, false) => {}
-                    (false, _) => this.open_space(index, window, cx),
-                }
-            }));
-        self.with_drag(row, index, space, cx).into_any_element()
+            .child(self.new_session_row(index, cx));
+        self.drop_target(card, index, space, cx).into_any_element()
     }
 
-    /// A session under the focused space; ended ones stay reachable here.
-    fn session_row(&self, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+    /// Under the open space's name: its branch and the lines changed since
+    /// the last commit, or its folder outside git. Blank until first read,
+    /// rather than briefly showing the folder for a repository.
+    fn space_where(&self, space: &Space) -> Div {
+        let row = div()
+            .min_w_0()
+            .min_h(zpx(17.))
+            .flex()
+            .items_center()
+            .gap(zpx(6.));
+        let git = match self.space_git.get(&space.path) {
+            None => return row,
+            Some(None) => {
+                return row
+                    .child(glyph(icon::FOLDER, 13., color(theme::MUTED)))
+                    .child(fine(paths::tilde(&space.path)).min_w_0());
+            }
+            Some(Some(git)) => git,
+        };
+        row.child(glyph(icon::BRANCH, 13., color(theme::MUTED)))
+            .child(
+                fine(git.branch.clone().unwrap_or_else(|| "HEAD".into()))
+                    .min_w_0()
+                    .flex_shrink(),
+            )
+            .when(git.added > 0, |row| {
+                row.child(
+                    fine(format!("+{}", git.added))
+                        .flex_none()
+                        .text_color(color(theme::OK)),
+                )
+            })
+            .when(git.removed > 0, |row| {
+                row.child(
+                    fine(format!("−{}", git.removed))
+                        .flex_none()
+                        .text_color(color(theme::DANGER)),
+                )
+            })
+    }
+
+    /// The ⋯ button that opens a space's menu; it shows on hover.
+    fn space_more(
+        &self,
+        index: usize,
+        space: &Space,
+        group: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let menu_open = self.space_menu.as_ref() == Some(&space.path);
+        let path = space.path.clone();
+        hover_button(
+            SharedString::from(format!("space-more-{index}")),
+            group,
+            icon::MORE,
+            menu_open,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_space_menu(path.clone(), cx);
+        }))
+    }
+
+    /// A space row's clicks: open, rename on double click, menu on right
+    /// click, and the menu itself under a row `height` tall.
+    fn space_actions(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        space: &Space,
+        selected: bool,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let menu_open = self.space_menu.as_ref() == Some(&space.path);
+        let (right, double) = (space.path.clone(), space.path.clone());
+        row.when(menu_open, |row| {
+            row.child(
+                deferred(
+                    div()
+                        .absolute()
+                        .top(zpx(height - 2.))
+                        .right_0()
+                        .child(self.space_menu_popup(&space.path, cx)),
+                )
+                .with_priority(2),
+            )
+        })
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, _, _, cx| {
+                this.space_menu = Some(right.clone());
+                cx.notify();
+            }),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            // Opening a space expands its card and moves the rows, so a double
+            // click's second press can land on another space. Only the space
+            // already open renames; a stray second press does nothing.
+            match (event.click_count() >= 2, selected) {
+                (true, true) => this.start_space_rename(double.clone(), window, cx),
+                (true, false) => {}
+                (false, _) => this.open_space(index, window, cx),
+            }
+        }))
+    }
+
+    /// A session in the open space: state mark, name over where it is, and
+    /// its age. Ended ones stay reachable here.
+    fn session_row(&self, space: &Space, session: &Session, cx: &mut Context<Self>) -> AnyElement {
         let active = session.selector == self.focus;
         let selector = session.selector.clone();
+        let place = place(space, &session.cwd);
+        let under = match session.state {
+            State::Live => place,
+            State::Recovered => format!("recovered · {place}"),
+            State::Ended => format!("ended · {place}"),
+        };
+        let tint = if active {
+            theme::TEXT
+        } else if session.state == State::Ended {
+            theme::MUTED
+        } else {
+            theme::SUBTLE
+        };
         div()
             .id(SharedString::from(format!("session-{selector}")))
-            .h(zpx(size::ROW))
-            // Lines the dot up under the space name (badge + gap).
-            .pl(zpx(50.))
+            .py(zpx(4.))
+            .pl(zpx(14.))
             .pr(zpx(10.))
             .flex()
             .items_center()
             .gap(zpx(10.))
             .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
-            .text_size(zpx(size::SMALL))
-            .text_color(color(if active {
-                theme::TEXT
-            } else if session.state == State::Ended {
-                theme::MUTED
-            } else {
-                theme::SUBTLE
-            }))
-            .when(active, |row| row.bg(color(theme::RAISED)))
-            .hover(|row| row.bg(color(theme::RAISED)))
-            .child(dot(state_tint(session.state)))
+            .when(active, |row| row.bg(color(theme::TEXT).opacity(0.07)))
+            .hover(|row| row.bg(color(theme::TEXT).opacity(0.04)))
+            .child(
+                div()
+                    .size(zpx(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(state_mark(session.state)),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(self.tab_label(session)),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(zpx(size::SMALL))
+                            .line_height(zpx(22.))
+                            .text_color(color(tint))
+                            .child(self.tab_label(session)),
+                    )
+                    .child(fine(under)),
             )
-            .child(
-                meta(short_age(session.age()))
-                    .flex_none()
-                    .text_color(color(theme::FAINT)),
-            )
+            .child(fine(short_age(session.age())).flex_none())
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
             )
             .into_any_element()
+    }
+
+    /// The open card's last row: a new tab in this space.
+    fn new_session_row(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id(SharedString::from(format!("space-new-{index}")))
+            .h(zpx(34.))
+            .pl(zpx(14.))
+            .pr(zpx(8.))
+            .flex()
+            .items_center()
+            .gap(zpx(10.))
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .cursor_pointer()
+            .text_size(zpx(size::SMALL))
+            .text_color(color(theme::MUTED))
+            .hover(|row| row.bg(color(theme::TEXT).opacity(0.05)))
+            .child(
+                div()
+                    .size(zpx(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph(icon::PLUS, 14., color(theme::MUTED))),
+            )
+            .child(div().flex_1().child("New session"))
+            .child(key_hint("Ctrl⇧T"))
+            .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
     }
 }

@@ -54,7 +54,10 @@ impl Render for DraggedSpace {
             .font_weight(theme::UI_WEIGHT)
             .text_size(zpx(size::BODY))
             .text_color(color(theme::TEXT))
-            .child(super::sidebar::space_badge(&self.name))
+            .child(super::sidebar::space_badge(
+                &self.name,
+                super::sidebar::TILE,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -67,16 +70,31 @@ impl Render for DraggedSpace {
 }
 
 impl Shell {
-    /// Make a space row draggable and a drop target: it dims while dragged,
-    /// and a line shows where a drop lands.
-    pub(super) fn with_drag(
+    /// Let `row` start dragging `space`; not while a name is being edited.
+    pub(super) fn drag_source(
+        &self,
+        row: Stateful<Div>,
+        space: &Space,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let shell = cx.entity().downgrade();
+        row.when(self.renaming.is_none(), |row| {
+            row.on_drag(
+                Self::dragged_space(&space.path, &space.name),
+                move |dragged, _, _, cx| Self::drag_preview(shell.clone(), dragged, cx),
+            )
+        })
+    }
+
+    /// Make a space's row or card a drop target: it dims while dragged, and
+    /// a line shows where a drop lands.
+    pub(super) fn drop_target(
         &self,
         row: Stateful<Div>,
         index: usize,
         space: &Space,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let shell = cx.entity().downgrade();
         let drag = self.space_drag(cx);
         let source = drag.is_some_and(|drag| drag.source == space.path);
         let mark = drag
@@ -98,12 +116,6 @@ impl Shell {
                 } else {
                     mark.top(zpx(-2.))
                 })
-            })
-            .when(self.renaming.is_none(), |row| {
-                row.on_drag(
-                    Self::dragged_space(&space.path, &space.name),
-                    move |dragged, _, _, cx| Self::drag_preview(shell.clone(), dragged, cx),
-                )
             })
             .on_drag_move(
                 cx.listener(move |this, event, _, cx| this.drag_over_space(index, event, cx)),

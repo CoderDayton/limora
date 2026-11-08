@@ -17,7 +17,7 @@ use gpui::{
 };
 use std::path::{Path, PathBuf};
 
-const MENU_WIDTH: f32 = 220.;
+const MENU_WIDTH: f32 = 236.;
 const DIALOG_WIDTH: f32 = 460.;
 
 impl Shell {
@@ -31,6 +31,7 @@ impl Shell {
     pub(super) fn space_menu_popup(&self, path: &Path, cx: &mut Context<Self>) -> impl IntoElement {
         let rename = path.to_path_buf();
         let copy = path.to_path_buf();
+        let reveal = path.to_path_buf();
         let remove = path.to_path_buf();
         let (up, down) = (path.to_path_buf(), path.to_path_buf());
         let index = self.snapshot.spaces.iter().position(|s| s.path == path);
@@ -52,6 +53,15 @@ impl Shell {
                         cx.notify();
                     },
                 )),
+            )
+            .child(
+                menu_item("space-open", icon::FOLDER, "Open in file manager", false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.open_with_system(&reveal);
+                        this.space_menu = None;
+                        cx.notify();
+                    }),
+                ),
             )
             .when(can_up || can_down, |menu| menu.child(menu_separator()))
             .when(can_up, |menu| {

@@ -3,11 +3,11 @@
 //! Gathered off the UI thread.
 use super::spaces as store;
 use crate::core::coordinator::{self, wire::Request};
+use git2::{DiffOptions, Repository, Status, StatusOptions};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    process::Command,
     sync::OnceLock,
     time::{Duration, SystemTime},
 };
@@ -99,9 +99,20 @@ pub struct Git {
     ignored: Vec<PathBuf>,
 }
 
+/// The open space's branch and uncommitted line changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceGit {
+    pub branch: Option<String>,
+    pub added: usize,
+    pub removed: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub spaces: Vec<Space>,
+    /// The open space's folder and its git state, `None` outside a
+    /// repository. Only the open space is read, each refresh.
+    pub space_git: Option<(PathBuf, Option<SpaceGit>)>,
     pub core_error: Option<String>,
     /// The focused session's current directory.
     pub cwd: Option<PathBuf>,
@@ -179,6 +190,14 @@ pub fn gather(request: Query) -> Snapshot {
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }
+    let open = snapshot
+        .session(&request.focus)
+        .map(|(space, _)| space.path.clone())
+        .or_else(|| request.space.clone());
+    snapshot.space_git = open.map(|path| {
+        let git = space_git(&path);
+        (path, git)
+    });
     let focused = snapshot.session(&request.focus).map(|(_, s)| s.clone());
     snapshot.cwd = match &focused {
         Some(session) if session.state == State::Live => Some(session.cwd.clone()),
@@ -334,80 +353,121 @@ pub fn process_cwd(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
-fn run_git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
-        .ok()?;
-    output.status.success().then_some(output.stdout)
+/// The repository whose work tree holds `cwd`; none for a bare one.
+fn repository(cwd: &Path) -> Option<Repository> {
+    let repo = Repository::discover(cwd).ok()?;
+    repo.workdir()?;
+    Some(repo)
+}
+
+/// The work tree's top folder, without libgit2's trailing slash.
+fn workdir(repo: &Repository) -> Option<PathBuf> {
+    Some(repo.workdir()?.components().collect())
 }
 
 fn toplevel(cwd: &Path) -> Option<PathBuf> {
-    let out = run_git(cwd, &["rev-parse", "--show-toplevel"])?;
-    Some(PathBuf::from(String::from_utf8(out).ok()?.trim_end()))
+    workdir(&repository(cwd)?)
 }
 
 fn git(cwd: &Path) -> Git {
-    let Some(top) = toplevel(cwd) else {
+    let Some(repo) = repository(cwd) else {
         return Git::default();
     };
-    let branch = run_git(cwd, &["branch", "--show-current"])
-        .and_then(|out| String::from_utf8(out).ok())
-        .map(|branch| branch.trim().to_owned())
-        .filter(|branch| !branch.is_empty())
-        .or_else(|| {
-            run_git(cwd, &["rev-parse", "--short", "HEAD"])
-                .and_then(|out| String::from_utf8(out).ok())
-                .map(|sha| sha.trim().to_owned())
-        });
-    let status = run_git(
-        cwd,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--ignored=matching",
-            "--untracked-files=normal",
-        ],
-    )
-    .unwrap_or_default();
-    let mut git = parse_status(&top, &status);
-    git.repository = true;
-    git.branch = branch;
+    let Some(top) = workdir(&repo) else {
+        return Git::default();
+    };
+    let mut git = Git {
+        repository: true,
+        branch: branch(&repo),
+        ..Git::default()
+    };
+    // Like `git status --ignored=matching --untracked-files=normal`: an
+    // untracked or ignored folder is one entry, not its contents.
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(false)
+        .include_ignored(true)
+        .recurse_ignored_dirs(false)
+        .renames_head_to_index(true);
+    let Ok(statuses) = repo.statuses(Some(&mut options)) else {
+        return git;
+    };
+    for entry in statuses.iter() {
+        let path = top.join(String::from_utf8_lossy(entry.path_bytes()).trim_end_matches('/'));
+        match status_badge(entry.status()) {
+            Some(badge) => {
+                git.changed += 1;
+                git.badges.insert(path, badge);
+            }
+            None => git.ignored.push(path),
+        }
+    }
     git
 }
 
-/// Parses `git status --porcelain=v1 -z` output with paths relative to `top`.
-fn parse_status(top: &Path, output: &[u8]) -> Git {
-    let mut git = Git::default();
-    let mut fields = output
-        .split(|&byte| byte == 0)
-        .filter(|field| field.len() > 3);
-    while let Some(field) = fields.next() {
-        let (code, path) = field.split_at(3);
-        let path = top.join(String::from_utf8_lossy(path).trim_end_matches('/'));
-        let badge = match &code[..2] {
-            b"!!" => {
-                git.ignored.push(path);
-                continue;
-            }
-            b"??" => Badge::Untracked,
-            [b'U', _] | [_, b'U'] | b"AA" | b"DD" => Badge::Conflicted,
-            [b'R' | b'C', _] => {
-                fields.next(); // the original path
-                Badge::Added
-            }
-            [b'A', _] => Badge::Added,
-            [b'D', _] | [_, b'D'] => Badge::Deleted,
-            _ => Badge::Modified,
-        };
-        git.changed += 1;
-        git.badges.insert(path, badge);
+/// A changed file's badge, or `None` when git ignores it.
+fn status_badge(status: Status) -> Option<Badge> {
+    Some(if status.is_ignored() {
+        return None;
+    } else if status.is_conflicted() {
+        Badge::Conflicted
+    } else if status.intersects(Status::INDEX_NEW | Status::INDEX_RENAMED) {
+        Badge::Added
+    } else if status.is_wt_new() {
+        Badge::Untracked
+    } else if status.intersects(Status::INDEX_DELETED | Status::WT_DELETED) {
+        Badge::Deleted
+    } else {
+        Badge::Modified
+    })
+}
+
+/// The current branch, the short commit on a detached HEAD, or the branch
+/// the first commit will start.
+fn branch(repo: &Repository) -> Option<String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    match repo.head() {
+        Ok(head) if head.is_branch() => Some(text(head.shorthand_bytes())),
+        Ok(head) => {
+            let commit = head.peel_to_commit().ok()?;
+            Some(text(&commit.as_object().short_id().ok()?))
+        }
+        Err(_) => {
+            let head = repo.find_reference("HEAD").ok()?;
+            let target = head.symbolic_target_bytes()?;
+            Some(text(target.strip_prefix(b"refs/heads/")?))
+        }
     }
-    git
+}
+
+/// The branch and the lines changed since the last commit inside `path`,
+/// which may be a folder within a larger repository. New files count as
+/// added lines unless git ignores them.
+fn space_git(path: &Path) -> Option<SpaceGit> {
+    let repo = repository(path)?;
+    let top = workdir(&repo)?;
+    let mut options = DiffOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true);
+    if let Ok(inside) = path.strip_prefix(&top)
+        && !inside.as_os_str().is_empty()
+    {
+        options.pathspec(inside);
+    }
+    // Without a commit everything counts as added.
+    let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+    let (added, removed) = repo
+        .diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options))
+        .and_then(|diff| diff.stats())
+        .map_or((0, 0), |stats| (stats.insertions(), stats.deletions()));
+    Some(SpaceGit {
+        branch: branch(&repo),
+        added,
+        removed,
+    })
 }
 
 impl Git {
@@ -494,24 +554,111 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A repository on `head` in a fresh folder, with `files` committed
+    /// when there are any.
+    fn repo_with(
+        head: &str,
+        files: &[(&str, &str)],
+    ) -> anyhow::Result<(tempfile::TempDir, PathBuf)> {
+        let dir = tempfile::tempdir()?;
+        let top = dir.path().canonicalize()?;
+        let mut init = git2::RepositoryInitOptions::new();
+        init.initial_head(head);
+        let repo = git2::Repository::init_opts(&top, &init)?;
+        if files.is_empty() {
+            return Ok((dir, top));
+        }
+        let mut index = repo.index()?;
+        for (path, text) in files {
+            write(&top.join(path), text)?;
+            index.add_path(Path::new(path))?;
+        }
+        index.write()?;
+        let tree = repo.find_tree(index.write_tree()?)?;
+        let me = git2::Signature::now("test", "test@example.com")?;
+        repo.commit(Some("HEAD"), &me, &me, "first", &tree, &[])?;
+        Ok((dir, top))
+    }
+
+    fn write(path: &Path, text: &str) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+
     #[test]
-    fn porcelain_status_marks_changes_untracked_and_ignored_paths() {
-        let top = Path::new("/r");
-        let output = b" M src/a.rs\0?? new.txt\0!! target/\0R  b.rs\0old.rs\0";
-        let git = parse_status(top, output);
+    fn status_marks_changes_untracked_and_ignored_paths() -> anyhow::Result<()> {
+        let (_dir, top) = repo_with(
+            "main",
+            &[
+                (".gitignore", "target/\n"),
+                ("src/a.rs", "a\n"),
+                ("b.rs", "b\n"),
+            ],
+        )?;
+        write(&top.join("src/a.rs"), "changed\n")?;
+        write(&top.join("new.txt"), "new\n")?;
+        write(&top.join("target/debug/out"), "built\n")?;
+        write(&top.join("c.rs"), "c\n")?;
+        let repo = git2::Repository::open(&top)?;
+        let mut index = repo.index()?;
+        index.add_path(Path::new("c.rs"))?;
+        index.write()?;
+
+        let git = git(&top.join("src"));
+        assert_eq!(git.branch.as_deref(), Some("main"));
         assert_eq!(git.changed, 3);
         assert_eq!(
-            git.badge(Path::new("/r/src/a.rs"), false),
+            git.badge(&top.join("src/a.rs"), false),
             Some(Badge::Modified)
         );
-        assert_eq!(git.badge(Path::new("/r/src"), true), Some(Badge::Modified));
+        assert_eq!(git.badge(&top.join("src"), true), Some(Badge::Modified));
         assert_eq!(
-            git.badge(Path::new("/r/new.txt"), false),
+            git.badge(&top.join("new.txt"), false),
             Some(Badge::Untracked)
         );
-        assert_eq!(git.badge(Path::new("/r/b.rs"), false), Some(Badge::Added));
-        assert!(git.ignored(Path::new("/r/target/debug")));
-        assert!(!git.ignored(Path::new("/r/src")));
+        assert_eq!(git.badge(&top.join("c.rs"), false), Some(Badge::Added));
+        assert_eq!(git.badge(&top.join("b.rs"), false), None);
+        assert!(git.ignored(&top.join("target/debug")));
+        assert!(!git.ignored(&top.join("src")));
+        assert_eq!(toplevel(&top.join("src")), Some(top));
+        Ok(())
+    }
+
+    #[test]
+    fn space_counts_lines_changed_including_untracked_files() -> anyhow::Result<()> {
+        let (_dir, top) = repo_with("main", &[("a.txt", "1\n2\n3\n")])?;
+        write(&top.join("a.txt"), "1\nX\n3\n")?;
+        write(&top.join("new.txt"), "a\nb\n")?;
+        write(&top.join("sub/s.txt"), "x\ny\nz\n")?;
+
+        let whole = space_git(&top).expect("a repository");
+        assert_eq!(whole.branch.as_deref(), Some("main"));
+        assert_eq!((whole.added, whole.removed), (6, 1));
+        // A space inside the repository counts only its own folder.
+        let sub = space_git(&top.join("sub")).expect("a repository");
+        assert_eq!((sub.added, sub.removed), (3, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn space_without_commits_names_its_branch_and_counts_new_files() -> anyhow::Result<()> {
+        let (_dir, top) = repo_with("trunk", &[])?;
+        write(&top.join("notes.md"), "one\ntwo\n")?;
+        let git = space_git(&top).expect("a repository");
+        assert_eq!(git.branch.as_deref(), Some("trunk"));
+        assert_eq!((git.added, git.removed), (2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn folders_outside_git_have_no_git_state() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        assert!(space_git(dir.path()).is_none());
+        assert!(!git(dir.path()).repository);
+        Ok(())
     }
 
     #[test]

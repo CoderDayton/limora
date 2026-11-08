@@ -76,8 +76,10 @@ pub mod size {
     /// the strip scrolls.
     pub const TAB: f32 = 176.;
     pub const TAB_MIN: f32 = 112.;
-    /// Two-line space rows.
-    pub const SPACE_ROW: f32 = 48.;
+    /// A closed space's row.
+    pub const SPACE_ROW: f32 = 40.;
+    /// The open space card's header: name over branch.
+    pub const SPACE_HEADER: f32 = 52.;
     /// Card headers: a 32px control with 8px above and below.
     pub const HEADER: f32 = 48.;
     /// The window-wide status bar along the bottom edge.
@@ -165,4 +167,5 @@ pub mod icon {
     pub const COPY: &str = "\u{f4bb}";
     pub const ARROW_UP: &str = "\u{f431}";
     pub const ARROW_DOWN: &str = "\u{f433}";
+    pub const CHECK: &str = "\u{f42e}";
 }

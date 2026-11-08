@@ -111,14 +111,17 @@ bar fixed along the bottom edge.
   space it started in; a running session started outside every space saves its
   git project (or folder) as a new space. Clicking a space opens its newest
   running session, or its empty pane when nothing runs there; Files then shows
-  the space's folder. The focused space lists the same sessions as its tabs,
-  with their age; clicking one opens it. The `+` beside SPACES opens the "Add a
-  space" dialog, whose Browse folder (Enter) opens the system folder picker
+  the space's folder. The focused space opens as a card: its branch and the
+  lines changed since the last commit, new unignored files included
+  (`+443 −124`, or its folder outside git), the same
+  sessions as its tabs with where each one is and its age, and a New session
+  row. Other spaces are one-line rows with their running count. The `+`
+  beside SPACES opens the "Add a space" dialog, whose Browse folder (Enter) opens the system folder picker
   and focuses the new space; cloning and new projects are not built yet.
   Drag a space to reorder it: an expanded space collapses while dragged, a
   line marks where it lands, and the order is saved. Hovering a space shows
-  `⋯` (right-click works too) for Rename, Copy path, Move up, Move down, and
-  Remove space. Double-clicking a space also renames it (a second click that lands on
+  `⋯` (right-click works too) for Rename, Copy path, Open in file manager,
+  Move up, Move down, and Remove space. Double-clicking a space also renames it (a second click that lands on
   another row after the list moves does nothing); an empty name
   restores the folder's. Removing asks first, ends the space's running
   sessions, and leaves the folder on disk; sessions that started before the

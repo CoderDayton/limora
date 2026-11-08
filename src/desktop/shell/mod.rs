@@ -105,6 +105,10 @@ pub(super) struct Shell {
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
     space_drag: Option<space_drag::SpaceDrag>,
+    /// Each opened space's last git state (`None` outside git), so a space
+    /// shows its branch at once when reopened. A space missing here is not
+    /// read yet.
+    space_git: HashMap<PathBuf, Option<crate::desktop::workspace::SpaceGit>>,
     /// The tab or space being renamed and its draft.
     renaming: Option<(Rename, String)>,
     rename_focus: FocusHandle,
@@ -175,6 +179,7 @@ impl Shell {
             dialog_focus: cx.focus_handle(),
             space_menu: None,
             space_drag: None,
+            space_git: HashMap::new(),
             renaming: None,
             rename_focus,
             _rename_blur: rename_blur,

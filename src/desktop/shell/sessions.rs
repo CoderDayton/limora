@@ -108,7 +108,10 @@ impl Shell {
         .detach();
     }
 
-    fn apply(&mut self, snapshot: workspace::Snapshot) {
+    fn apply(&mut self, mut snapshot: workspace::Snapshot) {
+        if let Some((path, git)) = snapshot.space_git.take() {
+            self.space_git.insert(path, git);
+        }
         self.snapshot = snapshot;
         // A session id from the command line becomes its selector.
         if let Some((space, session)) = self.snapshot.session(&self.focus) {

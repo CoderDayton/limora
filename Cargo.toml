@@ -12,6 +12,7 @@ desktop = [
     "dep:async-channel",
     "dep:wayland-client",
     "dep:x11rb",
+    "dep:git2",
 ]
 
 [dependencies]
@@ -35,6 +36,8 @@ libc = { version = "=0.2.186", optional = true }
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
 nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
 portable-pty = "0.9"
+# Branch, status, and diff counts for the sidebar and Files; no network.
+git2 = { version = "0.21", default-features = false, optional = true }
 
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.

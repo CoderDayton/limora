@@ -6,7 +6,10 @@ use crate::desktop::{
     theme::{self, color},
     workspace,
 };
-use gpui::{Context, Div, InteractiveElement, KeyDownEvent, ParentElement, Styled, Window, div};
+use gpui::{
+    BoxShadow, Context, Div, InteractiveElement, KeyDownEvent, ParentElement, Styled, Window, div,
+    point, px,
+};
 use std::path::{Path, PathBuf};
 
 impl Shell {
@@ -169,6 +172,12 @@ impl Shell {
                 .bg(color(theme::APP))
                 .border(line())
                 .border_color(color(theme::ACCENT))
+                .shadow(vec![BoxShadow {
+                    color: color(theme::ACCENT).opacity(0.18),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(3.),
+                }])
                 .text_color(color(theme::TEXT))
                 .on_key_down(
                     cx.listener(|this, event, window, cx| this.rename_key(event, window, cx)),
