@@ -1,11 +1,10 @@
 //! The terminal card: tabs on top, then the pane.
 //!
-//! The tab bar is a recessed track of outlined folder tabs. Every tab keeps
-//! its outline; the active one brightens it and takes the pane's colour,
-//! opening into the pane over the track's bottom line. Switching changes only
-//! colours, never sizes, weights, or outlines, so nothing moves; the new tab's
-//! fill and the pane fade in. Tabs shrink to
-//! `TAB_MIN` before the strip scrolls; the wheel scrolls it sideways and `+`
+//! The tab bar sits flat on the card like the sidebar's and Files' headers.
+//! Tabs are bare labels; the active one is a soft pill. Switching changes
+//! only colours, so nothing moves, and the pane fades in. Tabs shrink to
+//! `TAB_MIN` before the strip scrolls; each is as wide as its name, up to
+//! `TAB`; the wheel scrolls it sideways and `+`
 //! stays in reach.
 //!
 //! A tab shows its layout as a small glyph with the focused pane filled, the
@@ -15,7 +14,7 @@ use super::{
     tabs::{Rect, Tab},
 };
 use crate::desktop::{
-    components::{card, frame, hover_button, keep_focus, line, zpx},
+    components::{card, hover_button, keep_focus, line, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{
@@ -25,8 +24,8 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// Space above the tabs, so the active one reads as a raised folder tab.
-const LIFT: f32 = 6.;
+/// A tab's height inside the bar.
+const TAB_HEIGHT: f32 = 32.;
 /// Space between tabs.
 const TAB_GAP: f32 = 4.;
 /// How long a newly active tab and its pane take to fade in.
@@ -39,12 +38,27 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.terminal_focused(window, cx);
-        let split = self
-            .active_tab()
-            .map(|index| &self.tabs[index])
-            .filter(|tab| tab.panes().len() > 1);
-        let pane = match (&self.terminal, split) {
-            (Some(_), Some(tab)) => self.pane_area(tab, cx),
+        // Every tab's panes get headers, a lone pane's too.
+        let tab = self.active_tab().map(|index| &self.tabs[index]);
+        let pane = match (&self.terminal, tab) {
+            (Some(terminal), Some(tab)) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.pane_area(tab, cx))
+                .with_animation(
+                    // A pane held back for its first redraw fades in once shown.
+                    SharedString::from(format!(
+                        "pane-{}-{}",
+                        self.focus,
+                        terminal.read(cx).revealed()
+                    )),
+                    Animation::new(SWITCH).with_easing(ease_in_out),
+                    |pane, delta| pane.opacity(0.4 + 0.6 * delta),
+                )
+                .into_any_element(),
+            // Not yet in a tab: the bare pane until the next refresh.
             (Some(terminal), None) => self
                 .lone_pane(terminal.clone(), focused)
                 .with_animation(
@@ -61,8 +75,11 @@ impl Shell {
             (None, _) => self.empty_pane(cx).into_any_element(),
         };
         // Framed like the sidebar and Files; focus shows on the pane itself.
-        let body = card(false).child(self.tab_bar(cx)).child(pane);
-        frame(false, body).flex_1().min_w_0()
+        card(false)
+            .child(self.tab_bar(cx))
+            .child(pane)
+            .flex_1()
+            .min_w_0()
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -71,29 +88,16 @@ impl Shell {
             .into_iter()
             .map(|index| self.tab(index, cx))
             .collect();
-        // The strip asks for every tab at full width; tabs shrink only when
-        // the bar runs out of room.
-        let count = tabs.len() as f32;
-        let wanted = count * size::TAB + (count - 1.).max(0.) * TAB_GAP;
         keep_focus(div())
             .relative()
             .h(zpx(size::HEADER))
             .flex_none()
             .flex()
-            .items_end()
-            .pl(zpx(LIFT))
-            .pr(zpx(10.))
+            .items_center()
+            .px(zpx(8.))
             .gap(zpx(4.))
-            .bg(color(theme::APP))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(line())
-                    .bg(color(theme::BORDER)),
-            )
+            .border_b(line())
+            .border_color(color(theme::BORDER))
             .when(!self.sidebar, |bar| {
                 bar.child(control(self.action_button(
                     "show-sidebar",
@@ -108,8 +112,8 @@ impl Shell {
             .child(
                 div()
                     .id("tabs")
-                    .h(zpx(size::HEADER - LIFT))
-                    .flex_basis(zpx(wanted))
+                    .h_full()
+                    .items_center()
                     .min_w_0()
                     .flex_shrink_1()
                     .flex()
@@ -150,8 +154,8 @@ impl Shell {
             .id(id.clone())
             .group(id.clone())
             .relative()
-            .h_full()
-            .flex_basis(zpx(size::TAB))
+            .h(zpx(TAB_HEIGHT))
+            .max_w(zpx(size::TAB))
             .flex_shrink_1()
             .min_w(zpx(size::TAB_MIN))
             .pl(zpx(12.))
@@ -159,24 +163,27 @@ impl Shell {
             .flex()
             .items_center()
             .gap(zpx(8.))
-            .rounded_t(zpx(size::CONTROL_RADIUS))
+            .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
             .text_size(zpx(size::SMALL))
-            .when(active, |tab| tab.child(fill(key)))
+            .when(active, |tab| tab.bg(color(theme::TEXT).opacity(0.08)))
             .when(!active, |tab| {
                 tab.hover(|tab| tab.bg(color(theme::TEXT).opacity(0.04)))
             })
-            .child(outline(active))
             .child(layout_glyph(tab, active))
             .child(self.tab_name(&selector, active, cx))
             .when(count > 1, |tab| tab.child(count_chip(count)))
             .child(
+                // Takes no room until the pointer is over an inactive tab.
                 hover_button(
                     SharedString::from(format!("close-tab-{key}")),
-                    id,
+                    id.clone(),
                     icon::CLOSE,
-                    active,
+                    true,
                 )
+                .when(!active, |button| {
+                    button.hidden().group_hover(id, |button| button.flex())
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if let Some(index) = this.tabs.iter().position(|tab| tab.id == key) {
@@ -202,7 +209,7 @@ impl Shell {
         }
         let name = self.pane_title(selector);
         div()
-            .flex_1()
+            .flex_shrink_1()
             .min_w_0()
             .truncate()
             .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
@@ -274,40 +281,7 @@ fn count_chip(count: usize) -> Div {
         .child(count.to_string())
 }
 
-/// The active tab's pane-coloured fill, behind its content. A layer rather
-/// than the tab's own background, so it fades in without touching the outline.
-fn fill(id: u64) -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .rounded_t(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::PANE))
-        .with_animation(
-            SharedString::from(format!("fill-{id}")),
-            Animation::new(SWITCH).with_easing(ease_in_out),
-            |fill, delta| fill.opacity(delta),
-        )
-}
-
-/// Every tab's left, top, and right edges; brighter on the active tab.
-fn outline(active: bool) -> impl IntoElement {
-    let edge = color(theme::BORDER);
-    div()
-        .absolute()
-        .inset_0()
-        .rounded_t(zpx(size::CONTROL_RADIUS))
-        .border_l(line())
-        .border_t(line())
-        .border_r(line())
-        .border_color(if active { edge } else { edge.opacity(0.5) })
-}
-
-/// Centres a header button on the tab labels; the bar aligns tabs to its
-/// bottom edge.
+/// A header button, centred in the bar.
 fn control(button: impl IntoElement) -> impl IntoElement {
-    div()
-        .h(zpx(size::HEADER - LIFT))
-        .flex()
-        .items_center()
-        .child(button)
+    div().h_full().flex().items_center().child(button)
 }

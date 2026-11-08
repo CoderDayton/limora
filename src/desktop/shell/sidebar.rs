@@ -7,10 +7,7 @@ use super::{
     space_drag::DraggedSpace,
 };
 use crate::desktop::{
-    components::{
-        card, card_header, dot, frame, glyph, hover_button, keep_focus, key_hint, label, line,
-        meta, zpx,
-    },
+    components::{card, card_header, dot, glyph, hover_button, keep_focus, label, line, meta, zpx},
     paths,
     theme::{self, color, icon, size},
     workspace::{self, Session, Space, State},
@@ -183,7 +180,7 @@ impl Shell {
                         this.drop_space(dragged, cx)
                     })),
             );
-        frame(false, body).w(zpx(size::SIDEBAR)).flex_none()
+        body.w(zpx(size::SIDEBAR)).flex_none()
     }
 
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -328,8 +325,7 @@ impl Shell {
                         .text_color(color(theme::MUTED))
                         .child("Nothing running here."),
                 )
-            })
-            .child(self.new_session_row(index, cx));
+            });
         self.drop_target(card, index, space, cx).into_any_element()
     }
 
@@ -545,34 +541,5 @@ impl Shell {
                 cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
             )
             .into_any_element()
-    }
-
-    /// The open card's last row: a new tab in this space.
-    fn new_session_row(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id(SharedString::from(format!("space-new-{index}")))
-            .h(zpx(34.))
-            .pl(zpx(14.))
-            .pr(zpx(8.))
-            .flex()
-            .items_center()
-            .gap(zpx(10.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .cursor_pointer()
-            .text_size(zpx(size::SMALL))
-            .text_color(color(theme::MUTED))
-            .hover(|row| row.bg(color(theme::TEXT).opacity(0.05)))
-            .child(
-                div()
-                    .size(zpx(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph(icon::PLUS, 14., color(theme::MUTED))),
-            )
-            .child(div().flex_1().child("New session"))
-            .child(key_hint("Ctrl⇧T"))
-            .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
     }
 }

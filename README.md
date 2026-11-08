@@ -113,10 +113,11 @@ bar fixed along the bottom edge.
   running session, or its empty pane when nothing runs there; Files then shows
   the space's folder. The focused space opens as a card: its branch and the
   lines changed since the last commit, new unignored files included
-  (`+443 −124`, or its folder outside git), its sessions, and a New session
-  row. Each session shows its program (a tinted mark for coding agents such
-  as `claude` or `codex`, a terminal for anything else, read from the program
-  in front, so `claude` inside a shell counts), a state light, where it is,
+  (`+443 −124`, or its folder outside git), and its sessions; `Ctrl+Shift+T`
+  starts a new one there. Each session shows its program's icon (coding
+  agents such as `claude` or `codex` and shells such as `zsh` or `fish`, a
+  terminal for anything else, read from the program in front, so `claude`
+  inside a shell counts), a state light, where it is,
   its age, and the number of the tab that holds it. A session in no tab is
   dimmed and has no number; clicking it opens it in a new tab. Hovering a
   session shows `×`, which ends it. Other spaces are one-line rows with their running count. The `+`
@@ -150,7 +151,8 @@ bar fixed along the bottom edge.
   terminal.
 - **Panes**: Ctrl+Shift+D starts a shell beside the focused pane,
   Ctrl+Shift+S below it; Ctrl+Shift+[ and ] move focus between a tab's
-  panes, and clicking a pane focuses it. Each pane has a thin header with its
+  panes, and clicking a pane focuses it. Each pane, a tab's only one too, has
+  a thin header with its
   program's icon, name, and folder (and a state light once it is no longer
   live), then buttons to split right, split down, maximize, and close.
   Maximize fills the tab with that pane until restored; close takes the pane

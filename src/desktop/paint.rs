@@ -285,7 +285,7 @@ fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mu
 
 pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Window, cx: &mut App) {
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        window.paint_quad(fill(bounds, prepared.background));
+        // The default background is left unpainted, so the card shows through.
         for mut quad in prepared.quads {
             quad.bounds.origin += bounds.origin;
             window.paint_quad(quad);

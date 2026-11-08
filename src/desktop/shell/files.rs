@@ -1,7 +1,7 @@
 //! The Files card: the session's directory as an expandable tree.
 use super::{Shell, format::folder_name};
 use crate::desktop::{
-    components::{card, card_header, frame, glyph, label, meta, zpx},
+    components::{card, card_header, glyph, label, meta, zpx},
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -61,7 +61,7 @@ impl Shell {
                         tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
                     }),
             );
-        frame(false, body).w(zpx(size::FILES)).flex_none()
+        body.w(zpx(size::FILES)).flex_none()
     }
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {

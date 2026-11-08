@@ -698,7 +698,6 @@ impl Render for TerminalView {
             .px(px(18.))
             .py(px(12.))
             .overflow_hidden()
-            .bg(theme::color(theme::PANE))
             .font_family(FONT)
             .cursor(CursorStyle::Arrow)
             .track_focus(&self.focus)

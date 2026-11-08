@@ -72,10 +72,10 @@ pub mod size {
     pub const ICON_SMALL: f32 = 16.;
     /// Rows, tabs, and icon buttons.
     pub const ROW: f32 = 32.;
-    /// Tab width when there is room, and the least a tab shrinks to before
-    /// the strip scrolls.
-    pub const TAB: f32 = 176.;
-    pub const TAB_MIN: f32 = 112.;
+    /// The widest a tab grows to fit its name, and the least it shrinks to
+    /// before the strip scrolls.
+    pub const TAB: f32 = 220.;
+    pub const TAB_MIN: f32 = 80.;
     /// A closed space's row.
     pub const SPACE_ROW: f32 = 40.;
     /// The open space card's header: name over branch.
@@ -83,7 +83,7 @@ pub mod size {
     /// Card headers: a 32px control with 8px above and below.
     pub const HEADER: f32 = 48.;
     /// The window-wide status bar along the bottom edge.
-    pub const FOOTER: f32 = 40.;
+    pub const FOOTER: f32 = 34.;
     pub const INDENT: f32 = 16.;
     pub const SIDEBAR: f32 = 272.;
     pub const FILES: f32 = 312.;
@@ -91,10 +91,9 @@ pub mod size {
     /// Controls inset 4px inside a card: 12 − 4.
     pub const CONTROL_RADIUS: f32 = 8.;
     /// Window padding and the gap between cards.
-    pub const GAP: f32 = 12.;
-    /// Hairline and focus ring widths in logical pixels; not zoomed.
+    pub const GAP: f32 = 8.;
+    /// Hairline width in logical pixels; not zoomed.
     pub const BORDER: f32 = 1.;
-    pub const FOCUS: f32 = 2.;
 }
 
 /// Badge colours for space initials, picked by name so they stay stable.

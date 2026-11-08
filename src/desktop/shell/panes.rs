@@ -56,9 +56,9 @@ impl Render for DraggedPane {
 }
 
 impl Shell {
-    /// The active tab's panes, when it has more than one.
+    /// The active tab's panes, each under its header.
     pub(super) fn pane_area(&self, tab: &Tab, cx: &mut Context<Self>) -> AnyElement {
-        let area = div().flex_1().min_h_0().p(zpx(INSET)).bg(color(theme::APP));
+        let area = div().flex_1().min_h_0().p(zpx(INSET));
         // A maximized pane fills the tab until restored.
         if let Some(pane) = self.maximized.as_deref().filter(|pane| tab.contains(pane)) {
             return area
@@ -149,9 +149,8 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .p(zpx(2. * INSET))
-            .bg(color(theme::APP))
             .flex()
-            .child(pane_frame(focused).bg(color(theme::PANE)).child(pane))
+            .child(pane_frame(focused).child(pane))
     }
 
     /// One pane: its header over its terminal, outlined in the accent while
@@ -166,13 +165,7 @@ impl Shell {
                 .id(SharedString::from(format!("pane-{selector}")))
                 .relative()
                 .child(self.pane_header(selector, focused, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .bg(color(theme::PANE))
-                        .children(view),
-                )
+                .child(div().flex_1().min_h_0().children(view))
                 .when(drop, |cell| cell.child(drop_mark()))
                 .on_drag_move(
                     cx.listener(move |this, event, _, cx| this.drag_over_pane(&target, event, cx)),
@@ -208,7 +201,6 @@ impl Shell {
             .flex()
             .items_center()
             .gap(zpx(8.))
-            .bg(color(theme::PANE))
             .border_b(line())
             .border_color(color(theme::BORDER).opacity(0.7))
             .cursor_grab()

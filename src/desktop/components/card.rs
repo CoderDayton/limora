@@ -2,8 +2,8 @@ use super::{line, zpx};
 use crate::desktop::theme::{self, color, size};
 use gpui::{Div, Styled, div};
 
-/// The shared surface for the sidebar, the terminal, and Files. Goes inside
-/// [`super::frame`]; its hairline turns accent when focused.
+/// The shared surface for the sidebar, the terminal, and Files; its hairline
+/// turns accent when focused.
 pub(crate) fn card(focused: bool) -> Div {
     div()
         .flex_1()
