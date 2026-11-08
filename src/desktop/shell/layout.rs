@@ -50,8 +50,26 @@ impl Render for Shell {
                     .when(self.files, |cards| cards.child(self.files_card(cx))),
             )
             .child(self.status_bar())
-            .when(self.adding, |shell| {
-                shell.child(deferred(self.add_space_dialog(cx)).with_priority(2))
+            // Under any menu, a click elsewhere closes it.
+            .when(self.space_menu.is_some(), |shell| {
+                shell.child(
+                    deferred(
+                        div()
+                            .id("menu-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.space_menu = None;
+                                cx.notify();
+                            })),
+                    )
+                    .with_priority(1),
+                )
             })
+            .children(
+                self.dialog(cx)
+                    .map(|dialog| deferred(dialog).with_priority(3)),
+            )
     }
 }

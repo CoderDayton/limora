@@ -210,11 +210,13 @@ fn spaces(root: &Path, list: &Value) -> Vec<Space> {
         })
         .collect();
     let saved = store::load(root);
+    let paths = saved.paths();
     let mut tops: HashMap<&Path, PathBuf> = HashMap::new();
     for (start, session) in &started {
         if session.state != State::Ended
             && start.is_absolute()
-            && store::owner(&saved, start).is_none()
+            && store::owner(&paths, start).is_none()
+            && !saved.dismissed(start, session.created)
         {
             tops.entry(start)
                 .or_insert_with(|| toplevel(start).unwrap_or_else(|| start.clone()));
@@ -227,10 +229,10 @@ fn spaces(root: &Path, list: &Value) -> Vec<Space> {
         // folder adopted earlier; sorted, so the saved order is stable.
         let mut adopted: Vec<&PathBuf> = tops.values().collect();
         adopted.sort_by(|a, b| (b.components().count(), a).cmp(&(a.components().count(), b)));
-        let adopt = |spaces: &mut Vec<PathBuf>| {
+        let adopt = |spaces: &mut store::Spaces| {
             for &top in &adopted {
-                if store::owner(spaces, top).is_none() {
-                    spaces.push(top.clone());
+                if store::owner(&spaces.paths(), top).is_none() {
+                    spaces.insert(top.clone());
                 }
             }
         };
@@ -241,19 +243,21 @@ fn spaces(root: &Path, list: &Value) -> Vec<Space> {
             spaces
         })
     };
+    let paths = saved.paths();
     let mut spaces: Vec<Space> = saved
+        .spaces
         .iter()
-        .map(|path| Space {
-            name: path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into(),
-            ),
-            path: path.clone(),
+        .map(|space| Space {
+            name: space
+                .name
+                .clone()
+                .unwrap_or_else(|| folder_name(&space.path)),
+            path: space.path.clone(),
             sessions: Vec::new(),
         })
         .collect();
     for (start, session) in started {
-        if let Some(owner) = store::owner(&saved, &start)
+        if let Some(owner) = store::owner(&paths, &start)
             && let Some(space) = spaces.iter_mut().find(|space| &space.path == owner)
         {
             space.sessions.push(session);
@@ -315,6 +319,14 @@ fn session(entry: &Value) -> Option<Session> {
         pid,
         created,
     })
+}
+
+/// A folder's own name, the default name of a space.
+pub fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into(),
+    )
 }
 
 /// A local process's current directory, from /proc.
@@ -532,8 +544,19 @@ mod tests {
             .collect();
         // Saved order first, empty spaces kept, the stray running folder
         // appended; the old ended recording adds nothing.
-        assert_eq!(summary, [(empty, 0), (project, 1), (other.clone(), 1)]);
-        assert_eq!(store::load(root.path()).last(), Some(&other));
+        assert_eq!(
+            summary,
+            [(empty, 0), (project.clone(), 1), (other.clone(), 1)]
+        );
+        assert_eq!(store::load(root.path()).paths().last(), Some(&other));
+        // A removed space stays removed while its old session still runs.
+        store::remove(root.path(), &other)?;
+        let found = spaces(root.path(), &list);
+        assert!(found.iter().all(|space| space.path != other));
+        // A custom name replaces the folder's.
+        store::rename(root.path(), &project, Some("api".into()))?;
+        let found = spaces(root.path(), &list);
+        assert_eq!(found[1].name, "api");
         Ok(())
     }
 

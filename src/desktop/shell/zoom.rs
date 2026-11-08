@@ -27,9 +27,9 @@ impl Shell {
             _ => None,
         };
         // Ctrl+Shift+= (Ctrl++) still zooms below.
-        // Not under the add-space dialog, which would stay open behind a new tab.
+        // Not under a dialog, which would stay open behind a new tab.
         if keystroke.modifiers.shift
-            && !self.adding
+            && self.dialog.is_none()
             && let Some(command) = command
         {
             self.command(command, window, cx);

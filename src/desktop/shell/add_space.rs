@@ -1,14 +1,16 @@
 //! The "Add a space" dialog: pick a folder and it becomes a space.
-use super::Shell;
+use super::{Dialog, Shell};
 use crate::desktop::{
-    components::{glyph, icon_button, label, line, meta, zpx},
+    components::{
+        glyph, icon_button, key_hint, label, line, meta, modal_backdrop, modal_panel, modal_title,
+        zpx,
+    },
     spaces,
     theme::{self, color, icon, size},
 };
 use gpui::{
-    Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use std::path::PathBuf;
 
@@ -16,14 +18,25 @@ const WIDTH: f32 = 520.;
 
 impl Shell {
     pub(super) fn show_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.adding = true;
+        self.show_dialog(Dialog::AddSpace, window, cx);
+    }
+
+    pub(super) fn show_dialog(
+        &mut self,
+        dialog: Dialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog = Some(dialog);
         self.launcher = false;
-        window.focus(&self.add_focus);
+        self.space_menu = None;
+        window.focus(&self.dialog_focus);
         cx.notify();
     }
 
-    fn hide_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.adding = false;
+    /// Close the dialog and give keys back to the terminal, or the chrome.
+    pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
         match &self.terminal {
             Some(terminal) => terminal.read(cx).focus(window),
             None => window.focus(&self.chrome_focus),
@@ -33,7 +46,7 @@ impl Shell {
 
     /// The system folder picker; the chosen folder becomes the focused space.
     fn browse_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.hide_add_space(window, cx);
+        self.close_dialog(window, cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -73,107 +86,87 @@ impl Shell {
 
     fn add_space_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" => self.hide_add_space(window, cx),
+            "escape" => self.close_dialog(window, cx),
             "enter" => self.browse_folder(window, cx),
             _ => return,
         }
         cx.stop_propagation();
     }
 
-    /// A dimmed backdrop over the window with the dialog centred on it.
-    pub(super) fn add_space_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A dialog's title row with its close button.
+    pub(super) fn dialog_header(
+        &self,
+        title: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
-            .id("add-space-backdrop")
-            .absolute()
-            .inset_0()
             .flex()
             .items_center()
-            .justify_center()
-            .bg(color(0x000000).opacity(0.55))
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.hide_add_space(window, cx)))
+            .gap(zpx(12.))
+            .child(modal_title(title))
+            .child(
+                icon_button("dialog-close", icon::CLOSE)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+            )
+    }
+
+    /// The open dialog over the whole window, or nothing.
+    pub(super) fn dialog(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let panel = match self.dialog.as_ref()? {
+            Dialog::AddSpace => self.add_space_dialog(cx).into_any_element(),
+            Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
+        };
+        Some(
+            modal_backdrop("dialog-backdrop")
+                .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
+                .child(panel),
+        )
+    }
+
+    fn add_space_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        modal_panel("add-space", WIDTH)
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(Self::add_space_key))
+            .child(self.dialog_header("Add a space", cx))
             .child(
                 div()
-                    .id("add-space")
-                    .track_focus(&self.add_focus)
-                    .on_key_down(cx.listener(Self::add_space_key))
-                    // Clicks inside the dialog do not reach the backdrop.
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(zpx(WIDTH))
-                    .p(zpx(24.))
+                    .text_size(zpx(size::SMALL))
+                    .text_color(color(theme::MUTED))
+                    .child("A space is a folder. New tabs in it start there."),
+            )
+            .child(
+                option(
+                    "add-browse",
+                    icon::FOLDER,
+                    "Browse folder",
+                    "A project, a git repo, or any folder",
+                    true,
+                )
+                .bg(color(theme::RAISED))
+                .border_color(color(theme::BORDER))
+                .child(key_hint("Enter"))
+                .on_click(cx.listener(|this, _, window, cx| this.browse_folder(window, cx))),
+            )
+            .child(label("OTHER WAYS TO ADD").mt(zpx(4.)))
+            .child(
+                div()
                     .flex()
                     .flex_col()
-                    .gap(zpx(14.))
-                    .rounded(zpx(size::RADIUS + 4.))
-                    .bg(color(theme::PANE))
-                    .border(line())
-                    .border_color(color(theme::BORDER))
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(zpx(22.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Add a space"),
-                            )
-                            .child(icon_button("add-space-close", icon::CLOSE).on_click(
-                                cx.listener(|this, _, window, cx| this.hide_add_space(window, cx)),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(zpx(size::SMALL))
-                            .text_color(color(theme::MUTED))
-                            .child("A space is a folder. New tabs in it start there."),
-                    )
-                    .child(
-                        option(
-                            "add-browse",
-                            icon::FOLDER,
-                            "Browse folder",
-                            "A project, a git repo, or any folder",
-                            true,
-                        )
-                        .bg(color(theme::RAISED))
-                        .border_color(color(theme::BORDER))
-                        .child(
-                            div()
-                                .px(zpx(8.))
-                                .py(zpx(2.))
-                                .rounded(zpx(6.))
-                                .border(line())
-                                .border_color(color(theme::BORDER))
-                                .child(meta("Enter")),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.browse_folder(window, cx)),
-                        ),
-                    )
-                    .child(label("OTHER WAYS TO ADD").mt(zpx(4.)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(zpx(4.))
-                            .child(option(
-                                "add-clone",
-                                icon::BRANCH,
-                                "Clone from URL",
-                                "Coming soon",
-                                false,
-                            ))
-                            .child(option(
-                                "add-new",
-                                icon::PLUS,
-                                "Create new project",
-                                "Coming soon",
-                                false,
-                            )),
-                    ),
+                    .gap(zpx(4.))
+                    .child(option(
+                        "add-clone",
+                        icon::BRANCH,
+                        "Clone from URL",
+                        "Coming soon",
+                        false,
+                    ))
+                    .child(option(
+                        "add-new",
+                        icon::PLUS,
+                        "Create new project",
+                        "Coming soon",
+                        false,
+                    )),
             )
     }
 

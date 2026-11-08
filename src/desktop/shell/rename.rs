@@ -1,7 +1,13 @@
-//! Tab labels and renaming a tab in place.
-use super::Shell;
-use crate::desktop::{names, workspace};
-use gpui::{Context, KeyDownEvent, Window};
+//! Tab labels, and renaming a tab or a space in place.
+use super::{Rename, Shell};
+use crate::desktop::{
+    components::{line, zpx},
+    names, spaces,
+    theme::{self, color},
+    workspace,
+};
+use gpui::{Context, Div, InteractiveElement, KeyDownEvent, ParentElement, Styled, Window, div};
+use std::path::{Path, PathBuf};
 
 impl Shell {
     pub(super) fn tab_label(&self, session: &workspace::Session) -> String {
@@ -19,12 +25,43 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.renaming = Some((session.selector.clone(), self.tab_label(session)));
+        let draft = self.tab_label(session);
+        self.begin_rename(Rename::Tab(session.selector.clone()), draft, window, cx);
+    }
+
+    pub(super) fn start_space_rename(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.space_name(&path);
+        self.begin_rename(Rename::Space(path), draft, window, cx);
+    }
+
+    fn begin_rename(
+        &mut self,
+        target: Rename,
+        draft: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.space_menu = None;
+        self.renaming = Some((target, draft));
         window.focus(&self.rename_focus);
         cx.notify();
     }
 
-    /// Commit or drop the draft. An empty name restores the automatic label.
+    /// A space's shown name: its custom name, else its folder's.
+    fn space_name(&self, path: &Path) -> String {
+        self.snapshot
+            .spaces
+            .iter()
+            .find(|space| space.path == path)
+            .map_or_else(|| workspace::folder_name(path), |space| space.name.clone())
+    }
+
+    /// Commit or drop the draft. An empty name restores the automatic one.
     pub(super) fn finish_rename(
         &mut self,
         commit: bool,
@@ -32,29 +69,67 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((selector, draft)) = self.renaming.take() else {
+        let Some((target, draft)) = self.renaming.take() else {
             return;
         };
-        let current = self
-            .snapshot
-            .session(&selector)
-            .map(|(_, session)| self.tab_label(session));
-        // An untouched draft must not freeze the automatic label as a custom name.
-        if commit && current.as_deref() != Some(draft.trim()) {
-            let draft = draft.trim();
-            if draft.is_empty() {
-                self.names.remove(&selector);
-            } else {
-                self.names.insert(selector, draft.to_owned());
+        let draft = draft.trim();
+        match target {
+            Rename::Tab(selector) => {
+                let current = self
+                    .snapshot
+                    .session(&selector)
+                    .map(|(_, session)| self.tab_label(session));
+                // An untouched draft must not freeze the automatic label.
+                if commit && current.as_deref() != Some(draft) {
+                    if draft.is_empty() {
+                        self.names.remove(&selector);
+                    } else {
+                        self.names.insert(selector, draft.to_owned());
+                    }
+                    if let Err(error) = names::save(&self.root, &self.names) {
+                        self.error = Some(format!("Rename not saved: {error:#}"));
+                    }
+                }
             }
-            if let Err(error) = names::save(&self.root, &self.names) {
-                self.error = Some(format!("Rename not saved: {error:#}"));
+            Rename::Space(path) => {
+                if commit && draft != self.space_name(&path) {
+                    // The folder's own name is the default, not a custom one.
+                    let name = Some(draft.to_owned())
+                        .filter(|name| !name.is_empty() && *name != workspace::folder_name(&path));
+                    self.rename_space(path, name, cx);
+                }
             }
         }
-        if refocus && let Some(terminal) = &self.terminal {
-            terminal.read(cx).focus(window);
+        if refocus {
+            match &self.terminal {
+                Some(terminal) => terminal.read(cx).focus(window),
+                None => window.focus(&self.chrome_focus),
+            }
         }
         cx.notify();
+    }
+
+    /// Save a space's name and show it at once, ahead of the next refresh.
+    fn rename_space(&mut self, path: PathBuf, name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(space) = self.snapshot.spaces.iter_mut().find(|s| s.path == path) {
+            space.name = name
+                .clone()
+                .unwrap_or_else(|| workspace::folder_name(&path));
+        }
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move { spaces::rename(&root, &path, name) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = saved {
+                    this.error = Some(format!("Rename not saved: {error:#}"));
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     pub(super) fn rename_key(
@@ -78,5 +153,27 @@ impl Shell {
             }
         }
         cx.stop_propagation();
+    }
+
+    /// The draft of `target` as an edit field, while it is being renamed.
+    pub(super) fn rename_field(&self, target: &Rename, cx: &mut Context<Self>) -> Option<Div> {
+        let (renaming, draft) = self.renaming.as_ref()?;
+        (renaming == target).then(|| {
+            div()
+                .track_focus(&self.rename_focus)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .px(zpx(6.))
+                .rounded(zpx(5.))
+                .bg(color(theme::APP))
+                .border(line())
+                .border_color(color(theme::ACCENT))
+                .text_color(color(theme::TEXT))
+                .on_key_down(
+                    cx.listener(|this, event, window, cx| this.rename_key(event, window, cx)),
+                )
+                .child(format!("{draft}▏"))
+        })
     }
 }

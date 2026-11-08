@@ -114,7 +114,16 @@ bar fixed along the bottom edge.
   the space's folder. The focused space lists the same sessions as its tabs,
   with their age; clicking one opens it. The `+` beside SPACES opens the "Add a
   space" dialog, whose Browse folder (Enter) opens the system folder picker
-  and focuses the new space; cloning and new projects are not built yet. The
+  and focuses the new space; cloning and new projects are not built yet.
+  Drag a space to reorder it: an expanded space collapses while dragged, a
+  line marks where it lands, and the order is saved. Hovering a space shows
+  `⋯` (right-click works too) for Rename, Copy path, Move up, Move down, and
+  Remove space. Double-clicking a space also renames it (a second click that lands on
+  another row after the list moves does nothing); an empty name
+  restores the folder's. Removing asks first, ends the space's running
+  sessions, and leaves the folder on disk; sessions that started before the
+  removal never bring the space back. Fields in `spaces.json` this build does
+  not know are kept, so newer per-space settings survive an older build. The
   Agents row stays at 0 until agents report status.
 - **Tabs** list the focused space's live and recovered sessions, named by a custom
   name, else the title the program set (paths are skipped), else the program.
@@ -339,9 +348,8 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 ## Current limits
 
 - The desktop shows one pane at a time: splits, saved layouts, agent status, the
-  file editor, search, and settings are pending; see `docs/plans/`. Spaces cannot
-  yet be removed, renamed, or reordered, and ended sessions are not reachable
-  from the tabs. Fonts are fixed and the cursor does not blink.
+  file editor, search, and settings are pending; see `docs/plans/`. Ended sessions
+  are not reachable from the tabs. Fonts are fixed and the cursor does not blink.
   Graphics protocols, the Kitty
   keyboard protocol, and alternate-scroll mode are not supported. A selection
   follows its rows as output scrolls and is dropped once either end leaves the

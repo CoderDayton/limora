@@ -13,6 +13,8 @@ mod layout;
 mod rename;
 mod sessions;
 mod sidebar;
+mod space_drag;
+mod space_menu;
 mod status_bar;
 mod terminal_card;
 mod zoom;
@@ -41,6 +43,21 @@ const REFRESH: Duration = Duration::from_secs(3);
 const CWD_POLL: Duration = Duration::from_millis(250);
 /// How often to look for a monitor change that came with no bounds change.
 const DISPLAY_POLL: Duration = Duration::from_secs(1);
+
+/// The open dialog; one at a time.
+#[derive(Clone, Debug, PartialEq)]
+enum Dialog {
+    AddSpace,
+    /// Confirm removing the space at this folder.
+    RemoveSpace(PathBuf),
+}
+
+/// What an inline rename edits.
+#[derive(Clone, Debug, PartialEq)]
+enum Rename {
+    Tab(String),
+    Space(PathBuf),
+}
 
 /// A tab's terminal, kept attached while hidden so switching back is instant.
 struct Pane {
@@ -83,11 +100,13 @@ pub(super) struct Shell {
     /// The focused program's directory that last triggered a refresh; stops
     /// [`Self::follow_cwd`] repeating it while that refresh runs.
     cwd_seen: Option<PathBuf>,
-    /// The "Add a space" dialog is open.
-    adding: bool,
-    add_focus: FocusHandle,
-    /// The tab being renamed and its draft.
-    renaming: Option<(String, String)>,
+    dialog: Option<Dialog>,
+    dialog_focus: FocusHandle,
+    /// The space whose menu is open.
+    space_menu: Option<PathBuf>,
+    space_drag: Option<space_drag::SpaceDrag>,
+    /// The tab or space being renamed and its draft.
+    renaming: Option<(Rename, String)>,
     rename_focus: FocusHandle,
     _rename_blur: Subscription,
     settings: Settings,
@@ -152,8 +171,10 @@ impl Shell {
             launcher: false,
             closing_ended: false,
             cwd_seen: None,
-            adding: false,
-            add_focus: cx.focus_handle(),
+            dialog: None,
+            dialog_focus: cx.focus_handle(),
+            space_menu: None,
+            space_drag: None,
             renaming: None,
             rename_focus,
             _rename_blur: rename_blur,

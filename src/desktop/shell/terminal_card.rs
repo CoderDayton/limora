@@ -7,7 +7,7 @@
 //! fill and the pane fade in. Tabs shrink to
 //! `TAB_MIN` before the strip scrolls; the wheel scrolls it sideways and `+`
 //! stays in reach.
-use super::{Shell, format::state_tint};
+use super::{Rename, Shell, format::state_tint};
 use crate::desktop::{
     components::{card, frame, glyph, hover_button, keep_focus, line, zpx},
     theme::{self, color, icon, size},
@@ -192,21 +192,12 @@ impl Shell {
 
     /// Tab label, or the rename field while this tab is being renamed.
     fn tab_name(&self, session: &Session, active: bool, cx: &mut Context<Self>) -> AnyElement {
-        let name = div().flex_1().min_w_0().truncate();
-        match &self.renaming {
-            Some((selector, draft)) if *selector == session.selector => name
-                .track_focus(&self.rename_focus)
-                .px(zpx(6.))
-                .rounded(zpx(5.))
-                .bg(color(theme::APP))
-                .border(line())
-                .border_color(color(theme::ACCENT))
-                .on_key_down(
-                    cx.listener(|this, event, window, cx| this.rename_key(event, window, cx)),
-                )
-                .child(format!("{draft}▏"))
-                .into_any_element(),
-            _ => name
+        match self.rename_field(&Rename::Tab(session.selector.clone()), cx) {
+            Some(field) => field.flex_1().into_any_element(),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
                 .child(self.tab_label(session))
                 .into_any_element(),

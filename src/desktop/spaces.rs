@@ -1,34 +1,125 @@
 //! Spaces are folders saved in `<root>/spaces.json`, in sidebar order. A space
 //! stays listed with nothing running in it, and new tabs open in its folder.
 //! The coordinator ignores this file.
+//!
+//! The file is `{"spaces": [{"path", "name"?}], "removed": [{"path", "at"}]}`.
+//! Fields this build does not know are kept on save, so a newer build's
+//! per-space settings survive an older one; the first format, a bare list of
+//! paths, still loads.
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const FILE: &str = "spaces.json";
+/// Removal records kept; older ones only matter for sessions long gone.
+const REMOVED_KEPT: usize = 64;
 
-/// Serializes read-modify-write: the refresh thread and the add dialog both
+/// Serializes read-modify-write: the refresh thread and the dialogs both
 /// update the list.
 static LOCK: Mutex<()> = Mutex::new(());
 
-pub(super) fn load(root: &Path) -> Vec<PathBuf> {
-    fs::read(root.join(FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Saved {
+    pub path: PathBuf,
+    /// A custom name; the folder's name otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
-fn save(root: &Path, spaces: &[PathBuf]) -> Result<()> {
+impl Saved {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            name: None,
+            rest: Map::new(),
+        }
+    }
+}
+
+/// A space the user removed. Sessions created before `at` (unix seconds) do
+/// not bring it back, even if they could not be ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Removed {
+    pub path: PathBuf,
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Spaces {
+    #[serde(default)]
+    pub spaces: Vec<Saved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Current(Spaces),
+    Paths(Vec<PathBuf>),
+}
+
+impl Spaces {
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.spaces.iter().map(|space| space.path.clone()).collect()
+    }
+
+    pub fn get(&self, path: &Path) -> Option<&Saved> {
+        self.spaces.iter().find(|space| space.path == path)
+    }
+
+    /// Append `path` unless it is already a space; returns whether it was new.
+    pub fn insert(&mut self, path: PathBuf) -> bool {
+        if self.get(&path).is_some() {
+            return false;
+        }
+        self.removed.retain(|removed| removed.path != path);
+        self.spaces.push(Saved::new(path));
+        true
+    }
+
+    /// Whether a session created at `created` in `path` belongs to a space the
+    /// user removed after it started.
+    pub fn dismissed(&self, path: &Path, created: SystemTime) -> bool {
+        let created = unix(created);
+        self.removed
+            .iter()
+            .any(|removed| path.starts_with(&removed.path) && created <= removed.at)
+    }
+}
+
+pub(super) fn load(root: &Path) -> Spaces {
+    let stored = fs::read(root.join(FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    match stored {
+        Some(Stored::Current(spaces)) => spaces,
+        Some(Stored::Paths(paths)) => Spaces {
+            spaces: paths.into_iter().map(Saved::new).collect(),
+            ..Spaces::default()
+        },
+        None => Spaces::default(),
+    }
+}
+
+fn save(root: &Path, spaces: &Spaces) -> Result<()> {
     let temporary = root.join(format!("{FILE}.tmp"));
     fs::write(&temporary, serde_json::to_vec_pretty(spaces)?).context("write spaces")?;
     fs::rename(&temporary, root.join(FILE)).context("replace spaces")
 }
 
-/// Apply `change` to the saved list and store it if it changed.
-pub(super) fn update(root: &Path, change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<Vec<PathBuf>> {
+/// Apply `change` to the saved spaces and store them if they changed.
+pub(super) fn update(root: &Path, change: impl FnOnce(&mut Spaces)) -> Result<Spaces> {
     let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let before = load(root);
     let mut spaces = before.clone();
@@ -47,11 +138,67 @@ pub(super) fn add(root: &Path, folder: &Path) -> Result<PathBuf> {
         .with_context(|| format!("open {}", folder.display()))?;
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
     update(root, |spaces| {
-        if !spaces.contains(&folder) {
-            spaces.push(folder.clone());
-        }
+        spaces.insert(folder.clone());
     })?;
     Ok(folder)
+}
+
+/// Give a space a custom name, or restore its folder's name with `None`.
+pub(super) fn rename(root: &Path, path: &Path, name: Option<String>) -> Result<()> {
+    update(root, |spaces| {
+        if let Some(space) = spaces.spaces.iter_mut().find(|space| space.path == path) {
+            space.name = name;
+        }
+    })?;
+    Ok(())
+}
+
+/// Move a space so it sits before `before`, or last with `None`.
+pub(super) fn reorder(root: &Path, path: &Path, before: Option<&Path>) -> Result<()> {
+    update(root, |spaces| spaces.reorder(path, before))?;
+    Ok(())
+}
+
+impl Spaces {
+    pub fn reorder(&mut self, path: &Path, before: Option<&Path>) {
+        move_before(&mut self.spaces, |space| &space.path, path, before);
+    }
+}
+
+/// Move the item keyed `path` so it sits before the one keyed `before`, or
+/// last with `None`. Shared by the saved list and the shown one.
+pub(super) fn move_before<T>(
+    items: &mut Vec<T>,
+    key: impl Fn(&T) -> &Path,
+    path: &Path,
+    before: Option<&Path>,
+) {
+    if before == Some(path) {
+        return;
+    }
+    let Some(from) = items.iter().position(|item| key(item) == path) else {
+        return;
+    };
+    let moved = items.remove(from);
+    let to = before
+        .and_then(|before| items.iter().position(|item| key(item) == before))
+        .unwrap_or(items.len());
+    items.insert(to, moved);
+}
+
+/// Forget a space. Its folder is untouched.
+pub(super) fn remove(root: &Path, path: &Path) -> Result<()> {
+    update(root, |spaces| {
+        spaces.spaces.retain(|space| space.path != path);
+        spaces.removed.retain(|removed| removed.path != path);
+        spaces.removed.push(Removed {
+            path: path.to_path_buf(),
+            at: unix(SystemTime::now()),
+        });
+        let excess = spaces.removed.len().saturating_sub(REMOVED_KEPT);
+        spaces.removed.drain(..excess);
+    })?;
+    Ok(())
 }
 
 /// The saved space that holds `path`: the deepest one containing it.
@@ -62,9 +209,15 @@ pub(super) fn owner<'a>(spaces: &'a [PathBuf], path: &Path) -> Option<&'a PathBu
         .max_by_key(|space| space.components().count())
 }
 
+fn unix(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn adds_once_in_order_and_survives_reload() -> Result<()> {
@@ -75,8 +228,84 @@ mod tests {
         add(root.path(), &b)?;
         add(root.path(), &a)?;
         add(root.path(), &b)?;
-        assert_eq!(load(root.path()), [b.canonicalize()?, a.canonicalize()?]);
+        assert_eq!(
+            load(root.path()).paths(),
+            [b.canonicalize()?, a.canonicalize()?]
+        );
         assert!(add(root.path(), &root.path().join("missing")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn renames_and_removes_keep_the_rest() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (a, b) = (root.path().join("a"), root.path().join("b"));
+        fs::create_dir(&a)?;
+        fs::create_dir(&b)?;
+        let (a, b) = (add(root.path(), &a)?, add(root.path(), &b)?);
+        rename(root.path(), &a, Some("api".into()))?;
+        assert_eq!(
+            load(root.path()).get(&a).and_then(|s| s.name.clone()),
+            Some("api".into())
+        );
+        rename(root.path(), &a, None)?;
+        assert_eq!(load(root.path()).get(&a).and_then(|s| s.name.clone()), None);
+        remove(root.path(), &a)?;
+        let spaces = load(root.path());
+        assert_eq!(spaces.paths(), [b]);
+        // Sessions from before the removal stay out; later ones may return.
+        let before = SystemTime::now() - Duration::from_secs(60);
+        let after = SystemTime::now() + Duration::from_secs(60);
+        assert!(spaces.dismissed(&a.join("src"), before));
+        assert!(!spaces.dismissed(&a, after));
+        // Adding it again clears the removal.
+        add(root.path(), &a)?;
+        assert!(!load(root.path()).dismissed(&a, before));
+        Ok(())
+    }
+
+    #[test]
+    fn reorder_moves_before_a_space_or_to_the_end() {
+        let paths = |spaces: &Spaces| spaces.paths();
+        let p = |name: &str| PathBuf::from(format!("/{name}"));
+        let mut spaces = Spaces::default();
+        for name in ["a", "b", "c"] {
+            spaces.insert(p(name));
+        }
+        spaces.reorder(&p("c"), Some(&p("a")));
+        assert_eq!(paths(&spaces), [p("c"), p("a"), p("b")]);
+        spaces.reorder(&p("c"), None);
+        assert_eq!(paths(&spaces), [p("a"), p("b"), p("c")]);
+        // Moving a space before itself changes nothing.
+        spaces.reorder(&p("b"), Some(&p("b")));
+        assert_eq!(paths(&spaces), [p("a"), p("b"), p("c")]);
+        spaces.reorder(&p("a"), Some(&p("c")));
+        assert_eq!(paths(&spaces), [p("b"), p("a"), p("c")]);
+    }
+
+    #[test]
+    fn the_first_format_still_loads() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join(FILE), r#"["/p", "/q"]"#)?;
+        assert_eq!(
+            load(root.path()).paths(),
+            [PathBuf::from("/p"), PathBuf::from("/q")]
+        );
+        // Fields from a newer build load and survive a save.
+        fs::write(
+            root.path().join(FILE),
+            r#"{"spaces": [{"path": "/p", "name": "P", "color": "red"}], "layout": {}}"#,
+        )?;
+        let spaces = load(root.path());
+        assert_eq!(
+            spaces.get(Path::new("/p")).and_then(|s| s.name.as_deref()),
+            Some("P")
+        );
+        rename(root.path(), Path::new("/p"), Some("Q".into()))?;
+        let saved: Value = serde_json::from_slice(&fs::read(root.path().join(FILE))?)?;
+        assert_eq!(saved["spaces"][0]["color"], "red");
+        assert_eq!(saved["spaces"][0]["name"], "Q");
+        assert!(saved["layout"].is_object());
         Ok(())
     }
 
