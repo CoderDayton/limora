@@ -1,11 +1,14 @@
-//! What the workspace chrome shows: spaces built from the coordinator's sessions,
-//! and git and file state for the focused directory. Gathered off the UI thread.
+//! What the workspace chrome shows: the saved spaces with the coordinator's
+//! sessions inside them, and git and file state for the focused directory.
+//! Gathered off the UI thread.
+use super::spaces as store;
 use crate::core::coordinator::{self, wire::Request};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
@@ -28,6 +31,10 @@ pub struct Session {
     pub program: String,
     pub cwd: PathBuf,
     pub state: State,
+    /// An interactive shell rather than a program or script run through one.
+    shell: bool,
+    /// The live program's local process id.
+    pub pid: Option<u32>,
     created: SystemTime,
 }
 
@@ -102,8 +109,46 @@ pub struct Snapshot {
     pub files: Vec<Entry>,
 }
 
+impl Session {
+    /// Whether the session is an interactive shell. An ended shell has
+    /// nothing worth reviewing, unlike an agent's finished run.
+    pub fn is_shell(&self) -> bool {
+        self.shell
+    }
+}
+
+/// A shell with only options, none of them `-c`: `zsh`, `bash -l`, `fish
+/// --login`. `sh -c 'agent …'` or `bash script.sh` runs something else.
+fn interactive_shell(program: &str, args: &[&str]) -> bool {
+    const SHELLS: [&str; 12] = [
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
+    ];
+    let known = SHELLS.contains(&program) || login_shell() == Some(program);
+    known
+        && args.iter().all(|arg| {
+            arg.starts_with("--")
+                || arg
+                    .strip_prefix('-')
+                    .is_some_and(|flags| !flags.contains('c'))
+        })
+}
+
+/// The login shell's name (`$SHELL`'s file name), read once.
+pub fn login_shell() -> Option<&'static str> {
+    static LOGIN: OnceLock<Option<String>> = OnceLock::new();
+    LOGIN
+        .get_or_init(|| {
+            let shell = std::env::var("SHELL").ok()?;
+            Some(Path::new(&shell).file_name()?.to_str()?.to_owned())
+        })
+        .as_deref()
+}
+
 impl Snapshot {
     pub fn session(&self, selector: &str) -> Option<(&Space, &Session)> {
+        if selector.is_empty() {
+            return None;
+        }
         self.spaces.iter().find_map(|space| {
             space
                 .sessions
@@ -119,19 +164,26 @@ pub struct Query {
     pub focus: String,
     /// OSC 7 directory from the focused terminal, used when /proc is unavailable.
     pub reported: Option<PathBuf>,
+    /// The focused space's folder, shown when no tab is open.
+    pub space: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
 }
 
 pub fn gather(request: Query) -> Snapshot {
     let mut snapshot = Snapshot::default();
     match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2)) {
-        Ok(value) => snapshot.spaces = spaces(&value),
-        Err(error) => snapshot.core_error = Some(format!("{error:#}")),
+        Ok(value) => snapshot.spaces = spaces(&request.root, &value),
+        Err(error) => {
+            // Saved spaces still show while the core is down.
+            snapshot.spaces = spaces(&request.root, &Value::Null);
+            snapshot.core_error = Some(format!("{error:#}"));
+        }
     }
     let focused = snapshot.session(&request.focus).map(|(_, s)| s.clone());
     snapshot.cwd = match &focused {
         Some(session) if session.state == State::Live => Some(session.cwd.clone()),
-        _ => request.reported.or(focused.map(|s| s.cwd)),
+        Some(session) => request.reported.or(Some(session.cwd.clone())),
+        None => request.reported.or(request.space),
     };
     if let Some(cwd) = snapshot.cwd.clone().filter(|cwd| cwd.is_dir()) {
         snapshot.git = git(&cwd);
@@ -140,35 +192,78 @@ pub fn gather(request: Query) -> Snapshot {
     snapshot
 }
 
-fn spaces(list: &Value) -> Vec<Space> {
-    let mut tops: HashMap<PathBuf, PathBuf> = HashMap::new();
-    let mut grouped: BTreeMap<PathBuf, Vec<Session>> = BTreeMap::new();
-    for entry in list.as_array().into_iter().flatten() {
-        let Some(session) = session(entry) else {
-            continue;
-        };
-        let start = PathBuf::from(entry["last_process"]["cwd"].as_str().unwrap_or("/"));
-        let top = tops
-            .entry(start.clone())
-            .or_insert_with(|| toplevel(&start).unwrap_or(start))
-            .clone();
-        grouped.entry(top).or_default().push(session);
-    }
-    let mut spaces: Vec<Space> = grouped
+/// The saved spaces in order, each with the sessions started inside it. A
+/// running session started outside every space saves its git project (or
+/// folder) as a new space, so nothing running is hidden; old ended
+/// recordings never add spaces.
+fn spaces(root: &Path, list: &Value) -> Vec<Space> {
+    let started: Vec<(PathBuf, Session)> = list
+        .as_array()
         .into_iter()
-        .map(|(path, mut sessions)| {
-            sessions.sort_by(|a, b| a.created.cmp(&b.created).then(a.selector.cmp(&b.selector)));
-            Space {
-                name: path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |name| name.to_string_lossy().into(),
-                ),
-                path,
-                sessions,
-            }
+        .flatten()
+        .filter_map(|entry| {
+            // Empty when unreported: such a session joins no space and adds none.
+            let start = PathBuf::from(entry["last_process"]["cwd"].as_str().unwrap_or(""));
+            // Saved spaces are canonical; a symlinked start must match them.
+            let start = start.canonicalize().unwrap_or(start);
+            Some((start, session(entry)?))
         })
         .collect();
-    spaces.sort_by_key(|space| space.name.to_lowercase());
+    let saved = store::load(root);
+    let mut tops: HashMap<&Path, PathBuf> = HashMap::new();
+    for (start, session) in &started {
+        if session.state != State::Ended
+            && start.is_absolute()
+            && store::owner(&saved, start).is_none()
+        {
+            tops.entry(start)
+                .or_insert_with(|| toplevel(start).unwrap_or_else(|| start.clone()));
+        }
+    }
+    let saved = if tops.is_empty() {
+        saved
+    } else {
+        // Deepest first, so a nested project is not swallowed by an outer
+        // folder adopted earlier; sorted, so the saved order is stable.
+        let mut adopted: Vec<&PathBuf> = tops.values().collect();
+        adopted.sort_by(|a, b| (b.components().count(), a).cmp(&(a.components().count(), b)));
+        let adopt = |spaces: &mut Vec<PathBuf>| {
+            for &top in &adopted {
+                if store::owner(spaces, top).is_none() {
+                    spaces.push(top.clone());
+                }
+            }
+        };
+        // Unsaved, the new spaces still show for this refresh.
+        store::update(root, adopt).unwrap_or_else(|_| {
+            let mut spaces = saved;
+            adopt(&mut spaces);
+            spaces
+        })
+    };
+    let mut spaces: Vec<Space> = saved
+        .iter()
+        .map(|path| Space {
+            name: path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into(),
+            ),
+            path: path.clone(),
+            sessions: Vec::new(),
+        })
+        .collect();
+    for (start, session) in started {
+        if let Some(owner) = store::owner(&saved, &start)
+            && let Some(space) = spaces.iter_mut().find(|space| &space.path == owner)
+        {
+            space.sessions.push(session);
+        }
+    }
+    for space in &mut spaces {
+        space
+            .sessions
+            .sort_by(|a, b| a.created.cmp(&b.created).then(a.selector.cmp(&b.selector)));
+    }
     spaces
 }
 
@@ -184,11 +279,11 @@ fn session(entry: &Value) -> Option<Session> {
     };
     let start = PathBuf::from(process["cwd"].as_str().unwrap_or("/"));
     // A live local child's directory follows `cd`; the start directory does not.
-    let cwd = process["child_pid"]
+    let pid = process["child_pid"]
         .as_u64()
         .filter(|_| state == State::Live)
-        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
-        .unwrap_or(start);
+        .and_then(|pid| u32::try_from(pid).ok());
+    let cwd = pid.and_then(process_cwd).unwrap_or(start);
     let program = process["command"][0]
         .as_str()
         .map(|command| {
@@ -197,6 +292,14 @@ fn session(entry: &Value) -> Option<Session> {
                 .map_or(command.to_owned(), |name| name.to_string_lossy().into())
         })
         .unwrap_or_else(|| "terminal".into());
+    let args: Vec<&str> = process["command"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .skip(1)
+        .filter_map(Value::as_str)
+        .collect();
+    let shell = interactive_shell(&program, &args);
     let created = entry["directory"]
         .as_str()
         .and_then(|directory| std::fs::metadata(directory).ok())
@@ -208,8 +311,15 @@ fn session(entry: &Value) -> Option<Session> {
         program,
         cwd,
         state,
+        shell,
+        pid,
         created,
     })
+}
+
+/// A local process's current directory, from /proc.
+pub fn process_cwd(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -390,6 +500,51 @@ mod tests {
         assert_eq!(git.badge(Path::new("/r/b.rs"), false), Some(Badge::Added));
         assert!(git.ignored(Path::new("/r/target/debug")));
         assert!(!git.ignored(Path::new("/r/src")));
+    }
+
+    #[test]
+    fn sessions_join_saved_spaces_and_unknown_folders_become_spaces() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("project");
+        let other = root.path().join("other");
+        let empty = root.path().join("empty");
+        for folder in [&project, &other, &empty] {
+            std::fs::create_dir(folder)?;
+        }
+        let (project, other, empty) = (
+            project.canonicalize()?,
+            other.canonicalize()?,
+            empty.canonicalize()?,
+        );
+        store::add(root.path(), &empty)?;
+        store::add(root.path(), &project)?;
+        let entry = |name: &str, cwd: &Path| {
+            json!({ "name": name, "connected": true, "last_process":
+                { "phase": "running", "cwd": cwd, "command": ["/usr/bin/zsh"] } })
+        };
+        let mut old = entry("c", &root.path().join("gone"));
+        old["last_process"]["phase"] = json!("exited");
+        let list = json!([entry("a", &project.join("src")), entry("b", &other), old]);
+        let found = spaces(root.path(), &list);
+        let summary: Vec<_> = found
+            .iter()
+            .map(|space| (space.path.clone(), space.sessions.len()))
+            .collect();
+        // Saved order first, empty spaces kept, the stray running folder
+        // appended; the old ended recording adds nothing.
+        assert_eq!(summary, [(empty, 0), (project, 1), (other.clone(), 1)]);
+        assert_eq!(store::load(root.path()).last(), Some(&other));
+        Ok(())
+    }
+
+    #[test]
+    fn only_shells_without_a_command_count_as_interactive() {
+        assert!(interactive_shell("zsh", &[]));
+        assert!(interactive_shell("bash", &["-l", "--norc"]));
+        assert!(!interactive_shell("sh", &["-c", "agent run"]));
+        assert!(!interactive_shell("bash", &["-lc", "agent"]));
+        assert!(!interactive_shell("bash", &["script.sh"]));
+        assert!(!interactive_shell("claude", &[]));
     }
 
     #[test]

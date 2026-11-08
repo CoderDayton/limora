@@ -33,21 +33,25 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let focused = self.terminal.read(cx).focused(window);
-        let pane = div()
-            .flex_1()
-            .min_h_0()
-            .child(self.terminal.clone())
-            .with_animation(
-                // A pane held back for its first redraw fades in once shown.
-                SharedString::from(format!(
-                    "pane-{}-{}",
-                    self.focus,
-                    self.terminal.read(cx).revealed()
-                )),
-                Animation::new(SWITCH).with_easing(ease_in_out),
-                |pane, delta| pane.opacity(0.4 + 0.6 * delta),
-            );
+        let focused = self.terminal_focused(window, cx);
+        let pane = match &self.terminal {
+            Some(terminal) => div()
+                .flex_1()
+                .min_h_0()
+                .child(terminal.clone())
+                .with_animation(
+                    // A pane held back for its first redraw fades in once shown.
+                    SharedString::from(format!(
+                        "pane-{}-{}",
+                        self.focus,
+                        terminal.read(cx).revealed()
+                    )),
+                    Animation::new(SWITCH).with_easing(ease_in_out),
+                    |pane, delta| pane.opacity(0.4 + 0.6 * delta),
+                )
+                .into_any_element(),
+            None => self.empty_pane(cx).into_any_element(),
+        };
         let body = card(focused).child(self.tab_bar(cx)).child(pane);
         frame(focused, body).flex_1().min_w_0()
     }

@@ -6,7 +6,7 @@ use crate::desktop::{
 };
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder,
+    Styled, Window, deferred, div, prelude::FluentBuilder,
 };
 
 impl Shell {
@@ -28,6 +28,7 @@ impl Render for Shell {
         div()
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -49,5 +50,8 @@ impl Render for Shell {
                     .when(self.files, |cards| cards.child(self.files_card(cx))),
             )
             .child(self.status_bar())
+            .when(self.adding, |shell| {
+                shell.child(deferred(self.add_space_dialog(cx)).with_priority(2))
+            })
     }
 }

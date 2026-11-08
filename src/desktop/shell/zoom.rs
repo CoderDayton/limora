@@ -1,6 +1,7 @@
-//! UI zoom keys outside the terminal.
+//! Keys outside the terminal: UI zoom, and the pane shortcuts while no tab
+//! is open.
 use super::Shell;
-use crate::desktop::{settings, theme::zoom};
+use crate::desktop::{PaneCommand, settings, theme::zoom};
 use gpui::{Context, KeyDownEvent, Window, px};
 
 impl Shell {
@@ -15,8 +16,24 @@ impl Shell {
         // The terminal can let keys bubble (e.g. during IME composition).
         if !keystroke.modifiers.control
             || keystroke.modifiers.alt
-            || self.terminal.read(cx).focused(window)
+            || self.terminal_focused(window, cx)
         {
+            return;
+        }
+        let command = match keystroke.key.to_lowercase().as_str() {
+            "t" => Some(PaneCommand::NewTab),
+            "b" => Some(PaneCommand::ToggleSidebar),
+            "e" => Some(PaneCommand::ToggleFiles),
+            _ => None,
+        };
+        // Ctrl+Shift+= (Ctrl++) still zooms below.
+        // Not under the add-space dialog, which would stay open behind a new tab.
+        if keystroke.modifiers.shift
+            && !self.adding
+            && let Some(command) = command
+        {
+            self.command(command, window, cx);
+            cx.stop_propagation();
             return;
         }
         let zoom = match keystroke.key.as_str() {

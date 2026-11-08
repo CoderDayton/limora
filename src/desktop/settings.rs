@@ -13,7 +13,7 @@ use std::{
 pub(super) const TERMINAL_FONT_MIN: f32 = 8.;
 pub(super) const TERMINAL_FONT_MAX: f32 = 40.;
 /// Terminal text size at screen factor 1.
-const TERMINAL_FONT: f32 = 16.;
+const TERMINAL_FONT: f32 = 17.;
 /// Logical screen height that gets factor 1 (a 1440p desktop monitor).
 const REFERENCE_HEIGHT: f32 = 1440.;
 const SCREEN_MIN: f32 = 0.85;
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(load_from(&file), Settings::default());
         fs::write(&file, br#"{"ui_zoom": 1.31}"#).unwrap();
         assert_eq!(load_from(&file).ui_zoom(), 1.31);
-        assert_eq!(load_from(&file).terminal_font_size(), 16.);
+        assert_eq!(load_from(&file).terminal_font_size(), 17.);
         fs::write(&file, b"not json").unwrap();
         assert_eq!(load_from(&file), Settings::default());
     }
@@ -325,10 +325,10 @@ mod tests {
 
         let mut settings = Settings::default().on_screen(1.5, None);
         assert_eq!(settings.ui_zoom(), 1.5);
-        assert_eq!(settings.terminal_font_size(), 24.);
+        assert_eq!(settings.terminal_font_size(), 26.);
         settings.set_ui_zoom(Some(1.1));
         assert_eq!(settings.ui_zoom(), 1.1);
-        assert_eq!(settings.terminal_font_size(), 24.);
+        assert_eq!(settings.terminal_font_size(), 26.);
         settings.set_ui_zoom(None);
         assert_eq!(settings.ui_zoom(), 1.5);
     }

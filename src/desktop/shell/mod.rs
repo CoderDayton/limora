@@ -2,8 +2,11 @@
 //!
 //! State lives here. Behaviour is split by concern (`display`, `zoom`,
 //! `sessions`, `rename`); drawing is split by region (`layout` arranges
-//! `sidebar`, `terminal_card`, `files`, and `status_bar`).
+//! `sidebar`, `terminal_card`, `files`, and `status_bar`, with the
+//! `add_space` dialog over them).
+mod add_space;
 mod display;
+mod empty_pane;
 mod files;
 mod format;
 mod layout;
@@ -33,6 +36,9 @@ use std::{
 };
 
 const REFRESH: Duration = Duration::from_secs(3);
+/// How often to check the focused program's directory, so `cd` updates Files
+/// without waiting for the full refresh (one /proc readlink per check).
+const CWD_POLL: Duration = Duration::from_millis(250);
 /// How often to look for a monitor change that came with no bounds change.
 const DISPLAY_POLL: Duration = Duration::from_secs(1);
 
@@ -45,8 +51,8 @@ struct Pane {
 pub(super) struct Shell {
     root: PathBuf,
     focus: String,
-    /// The visible pane.
-    terminal: Entity<TerminalView>,
+    /// The visible pane; none once the last tab is closed.
+    terminal: Option<Entity<TerminalView>>,
     status: Status,
     panes: HashMap<String, Pane>,
     /// Tabs shown this run. An ended one keeps its place until closed, so
@@ -70,6 +76,16 @@ pub(super) struct Shell {
     titles: HashMap<String, String>,
     /// Custom tab names, saved under the root.
     names: HashMap<String, String>,
+    /// The empty pane's start menu is open.
+    launcher: bool,
+    /// An ended shell's tab is about to close.
+    closing_ended: bool,
+    /// The focused program's directory that last triggered a refresh; stops
+    /// [`Self::follow_cwd`] repeating it while that refresh runs.
+    cwd_seen: Option<PathBuf>,
+    /// The "Add a space" dialog is open.
+    adding: bool,
+    add_focus: FocusHandle,
     /// The tab being renamed and its draft.
     renaming: Option<(String, String)>,
     rename_focus: FocusHandle,
@@ -104,12 +120,70 @@ impl Shell {
             this.finish_rename(true, false, window, cx)
         });
         let names = names::load(&root);
+        Self::watch(window, cx);
+        let display_seen = window.display(cx).map(|display| display.id());
+        let kept = HashSet::from([focus.clone()]);
+        let panes = HashMap::from([(
+            focus.clone(),
+            Pane {
+                view: terminal.clone(),
+                _subscriptions: subscriptions,
+            },
+        )]);
+        Self {
+            root,
+            focus,
+            terminal: Some(terminal),
+            status,
+            panes,
+            kept,
+            pane_size: None,
+            snapshot: Snapshot::default(),
+            expanded: HashSet::new(),
+            sidebar: true,
+            files: true,
+            refreshes: 0,
+            space_path: None,
+            tab_scroll: ScrollHandle::new(),
+            scrolled_to: None,
+            error: None,
+            titles: HashMap::new(),
+            names,
+            launcher: false,
+            closing_ended: false,
+            cwd_seen: None,
+            adding: false,
+            add_focus: cx.focus_handle(),
+            renaming: None,
+            rename_focus,
+            _rename_blur: rename_blur,
+            settings,
+            chrome_focus: cx.focus_handle(),
+            _screen: cx
+                .observe_window_bounds(window, |this, window, cx| this.settle_screen(window, cx)),
+            monitors,
+            screen_check: Task::ready(()),
+            display_seen,
+        }
+    }
+
+    /// Refresh the workspace periodically, and follow the window's monitor.
+    fn watch(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
                     break;
                 }
                 cx.background_executor().timer(REFRESH).await;
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CWD_POLL).await;
+                if this.update(cx, |this, cx| this.follow_cwd(cx)).is_err() {
+                    break;
+                }
             }
         })
         .detach();
@@ -130,45 +204,6 @@ impl Shell {
             }
         })
         .detach();
-        let display_seen = window.display(cx).map(|display| display.id());
-        let kept = HashSet::from([focus.clone()]);
-        let panes = HashMap::from([(
-            focus.clone(),
-            Pane {
-                view: terminal.clone(),
-                _subscriptions: subscriptions,
-            },
-        )]);
-        Self {
-            root,
-            focus,
-            terminal,
-            status,
-            panes,
-            kept,
-            pane_size: None,
-            snapshot: Snapshot::default(),
-            expanded: HashSet::new(),
-            sidebar: true,
-            files: true,
-            refreshes: 0,
-            space_path: None,
-            tab_scroll: ScrollHandle::new(),
-            scrolled_to: None,
-            error: None,
-            titles: HashMap::new(),
-            names,
-            renaming: None,
-            rename_focus,
-            _rename_blur: rename_blur,
-            settings,
-            chrome_focus: cx.focus_handle(),
-            _screen: cx
-                .observe_window_bounds(window, |this, window, cx| this.settle_screen(window, cx)),
-            monitors,
-            screen_check: Task::ready(()),
-            display_seen,
-        }
     }
 
     /// A pane on `selector`, re-rendering the chrome when its status changes.
@@ -182,8 +217,8 @@ impl Shell {
         let terminal = cx.new(|cx| TerminalView::new(root, selector, settings, window, cx));
         // Output re-renders only the pane; the chrome follows the visible
         // pane's status, and hidden panes follow its size.
-        let observe = cx.observe(&terminal, |this, terminal, cx| {
-            if terminal != this.terminal {
+        let observe = cx.observe_in(&terminal, window, |this, terminal, window, cx| {
+            if this.terminal.as_ref() != Some(&terminal) {
                 return;
             }
             this.share_size(terminal.read(cx).size(), cx);
@@ -197,6 +232,7 @@ impl Shell {
                 if moved {
                     this.refresh(cx);
                 }
+                this.close_ended_shell(window, cx);
                 cx.notify();
             }
         });
@@ -212,10 +248,17 @@ impl Shell {
         };
         self.pane_size = Some(size);
         for pane in self.panes.values() {
-            if pane.view != self.terminal {
+            if self.terminal.as_ref() != Some(&pane.view) {
                 pane.view.update(cx, |view, _| view.match_size(size));
             }
         }
+    }
+
+    /// Whether the visible terminal has keyboard focus.
+    fn terminal_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.read(cx).focused(window))
     }
 
     fn current_space(&self) -> Option<&Space> {
@@ -229,6 +272,23 @@ impl Shell {
                     .iter()
                     .find(|space| &space.path == path)
             })
+    }
+
+    /// Refresh when the focused program changed directory since the last
+    /// snapshot, so Files follows `cd` even from shells that do not report it.
+    fn follow_cwd(&mut self, cx: &mut Context<Self>) {
+        let Some(pid) = self
+            .snapshot
+            .session(&self.focus)
+            .and_then(|(_, session)| session.pid)
+        else {
+            return;
+        };
+        let now = super::workspace::process_cwd(pid);
+        if now.is_some() && now != self.snapshot.cwd && now != self.cwd_seen {
+            self.cwd_seen = now;
+            self.refresh(cx);
+        }
     }
 
     fn cwd(&self) -> Option<PathBuf> {

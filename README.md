@@ -106,27 +106,37 @@ prints the session receipt, and attaches to it.
 The window is three cards (the sidebar, the terminal, and Files) above a status
 bar fixed along the bottom edge.
 
-- **Spaces** in the sidebar group the coordinator's sessions by the git project
-  (or directory) they started in, with a count of live sessions. Clicking a space
-  opens its newest live session. The focused space lists all its sessions,
-  ended ones included, with their age; clicking one opens it. The `+` beside
-  SPACES starts a new shell in the focused space. The Agents row stays at 0
-  until agents report status.
+- **Spaces** are folders saved in `ROOT/spaces.json`, listed in the order they
+  were added with a count of live sessions. A session belongs to the deepest
+  space it started in; a running session started outside every space saves its
+  git project (or folder) as a new space. Clicking a space opens its newest
+  running session, or its empty pane when nothing runs there; Files then shows
+  the space's folder. The focused space lists the same sessions as its tabs,
+  with their age; clicking one opens it. The `+` beside SPACES opens the "Add a
+  space" dialog, whose Browse folder (Enter) opens the system folder picker
+  and focuses the new space; cloning and new projects are not built yet. The
+  Agents row stays at 0 until agents report status.
 - **Tabs** list the focused space's live and recovered sessions, named by a custom
   name, else the title the program set (paths are skipped), else the program.
   Double-click a tab to rename it; Enter saves, Escape cancels, and an empty name
   restores the automatic one. Names are saved in `ROOT/tab-names.json`. `+` or
   Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
   Ctrl+Shift+Tab cycle tabs. A tab stays attached while hidden, at the pane's
-  size, so switching back is instant; a tab whose session ends keeps its place
-  until closed. Hovering a tab shows `×`, which ends its session; closing the
-  focused tab moves to its neighbour, or to a new shell if it was the last.
+  size, so switching back is instant. A shell that exits closes its tab; other
+  programs' ended sessions keep their tab until closed. Hovering a tab shows
+  `×`, which ends its session; closing the focused tab moves to its
+  neighbour. Closing the last tab leaves an empty pane with a button that
+  starts your login shell (Ctrl+Shift+T also works); its menu is where other
+  session kinds will go. The pointer stays an arrow over
+  the terminal.
 - **The terminal card** holds the tabs on top. Saved screens have no cursor.
 - **The status bar** shows the current directory (shortened to 32 characters;
   hover for the full path, click to copy it), git branch, changed-file count,
-  any notice (such as reconnecting or ended), and zoom.
-- **Files** (Ctrl+Shift+E) lists the session's current directory with git badges
-  (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand in place.
+  any error, and zoom.
+- **Files** (Ctrl+Shift+E) lists the focused session's current directory with
+  git badges (`M`, `A`, `D`, `U`); ignored entries are dimmed and folders expand
+  in place. It follows `cd` within about a quarter second and switches with the
+  focused tab.
   Ctrl+Shift+B hides the sidebar.
 - **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+-
   when focus is outside the terminal (click the sidebar or a panel first;
@@ -135,7 +145,7 @@ bar fixed along the bottom edge.
 - **Default size** follows the monitor's physical density on Wayland and X11,
   so text keeps the same apparent size: 100% at about 110 logical pixels per
   inch on a desktop monitor (135 on a laptop panel, 30.5 on a TV), between 80%
-  and 160%. The terminal font starts at 16px times that factor. When a monitor
+  and 160%. The terminal font starts at 17px times that factor. When a monitor
   reports no believable physical size, Wayland falls back to logical height
   (100% at 1440 pixels tall) and X11 to 100%.
 - **Settings** live in `$XDG_CONFIG_HOME/limora/settings.json` (default
@@ -329,9 +339,9 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 ## Current limits
 
 - The desktop shows one pane at a time: splits, saved layouts, agent status, the
-  file editor, search, and settings are pending; see `docs/plans/`. Spaces come
-  from where sessions started rather than a saved list, and ended sessions are
-  not reachable from the tabs. Fonts are fixed and the cursor does not blink.
+  file editor, search, and settings are pending; see `docs/plans/`. Spaces cannot
+  yet be removed, renamed, or reordered, and ended sessions are not reachable
+  from the tabs. Fonts are fixed and the cursor does not blink.
   Graphics protocols, the Kitty
   keyboard protocol, and alternate-scroll mode are not supported. A selection
   follows its rows as output scrolls and is dropped once either end leaves the

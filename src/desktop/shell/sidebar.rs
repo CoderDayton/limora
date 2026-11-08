@@ -38,7 +38,8 @@ impl Shell {
             let selected = Some(&space.path) == focused.as_ref();
             rows.push(self.space_row(index, space, selected, cx));
             if selected {
-                rows.extend(space.sessions.iter().map(|s| self.session_row(s, cx)));
+                // The same sessions as the tab strip, in the same order.
+                rows.extend(self.tab_sessions().iter().map(|s| self.session_row(s, cx)));
             }
         }
         let body = card(false)
@@ -53,12 +54,11 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .child(label("SPACES"))
-                    .child(self.action_button(
-                        "new-session",
-                        icon::PLUS,
-                        cx,
-                        |this, window, cx| this.new_tab(window, cx),
-                    )),
+                    .child(
+                        self.action_button("add-space", icon::PLUS, cx, |this, window, cx| {
+                            this.show_add_space(window, cx)
+                        }),
+                    ),
             )
             .child(
                 keep_focus(div())
@@ -74,7 +74,7 @@ impl Shell {
                     .overflow_y_scroll()
                     .children(rows)
                     .when(self.snapshot.spaces.is_empty(), |list| {
-                        list.child(div().px(zpx(10.)).child(meta("no sessions yet")))
+                        list.child(div().px(zpx(10.)).child(meta("no spaces yet")))
                     }),
             );
         frame(false, body).w(zpx(size::SIDEBAR)).flex_none()

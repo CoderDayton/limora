@@ -55,7 +55,7 @@ impl TerminalView {
                 engine.scroll_view(if key.key == "pageup" { -rows } else { rows });
             }
             self.selection = None;
-            self.capture();
+            self.stale = true;
             cx.notify();
             cx.stop_propagation();
             return;

@@ -13,19 +13,18 @@ pub(super) fn folder_name(path: &Path) -> String {
     )
 }
 
-/// `2 live · 1 ended`, for a space row.
+/// `2 live · 1 recovered`, or `no open sessions`, for a space row.
 pub(super) fn summary(space: &Space) -> String {
-    let parts: Vec<String> = [
-        (State::Live, "live"),
-        (State::Recovered, "recovered"),
-        (State::Ended, "ended"),
-    ]
-    .into_iter()
-    .filter_map(|(state, word)| {
-        let count = space.count(state);
-        (count > 0).then(|| format!("{count} {word}"))
-    })
-    .collect();
+    let parts: Vec<String> = [(State::Live, "live"), (State::Recovered, "recovered")]
+        .into_iter()
+        .filter_map(|(state, word)| {
+            let count = space.count(state);
+            (count > 0).then(|| format!("{count} {word}"))
+        })
+        .collect();
+    if parts.is_empty() {
+        return "no open sessions".into();
+    }
     parts.join(" · ")
 }
 

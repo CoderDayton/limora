@@ -8,6 +8,7 @@ mod paint;
 mod paths;
 mod settings;
 mod shell;
+mod spaces;
 mod theme;
 mod workspace;
 
@@ -67,10 +68,16 @@ struct TerminalView {
     revealing: bool,
     /// Counts output wakes, to tell when the shell has finished redrawing.
     outputs: u64,
+    /// The engine changed since the last capture. Capturing waits for the
+    /// next paint, so a burst costs one capture and hidden panes none.
+    stale: bool,
     was_connected: bool,
     anchors: Option<(Anchor, Anchor)>,
     selection: Option<Selection>,
     selecting: bool,
+    /// Where the left button went down; a selection starts only once the
+    /// pointer leaves that cell, so a plain click selects nothing.
+    press: Option<Anchor>,
     mouse: mouse::Encoder,
     pressed: Option<mouse::Button>,
     pending_motion: Option<Vec<u8>>,
@@ -156,10 +163,12 @@ impl TerminalView {
             revealed: false,
             revealing: false,
             outputs: 0,
+            stale: false,
             was_connected: false,
             anchors: None,
             selection: None,
             selecting: false,
+            press: None,
             mouse: mouse::Encoder::new().expect("create mouse encoder"),
             pressed: None,
             pending_motion: None,
@@ -200,16 +209,25 @@ impl TerminalView {
                     self.resize(target);
                 }
             }
-            self.capture();
+            self.stale = true;
             cx.notify();
         }
     }
 
-    fn capture(&mut self) {
+    /// Capture the screen if output changed since the last capture. A new
+    /// error re-renders, so the status bar shows it.
+    fn capture(&mut self, cx: &mut Context<Self>) {
+        if !self.stale {
+            return;
+        }
+        self.stale = false;
         if let Some(engine) = self.client.engine() {
             match self.surface.capture(engine) {
                 Ok(frame) => self.frame = Some(Arc::new(frame)),
-                Err(error) => self.error = Some(format!("Render failed: {error:#}")),
+                Err(error) => {
+                    self.error = Some(format!("Render failed: {error:#}"));
+                    cx.notify();
+                }
             }
         }
         self.relocate();
@@ -226,8 +244,7 @@ impl TerminalView {
                     head: frame.locate(head)?,
                 })
             });
-        if located.is_none() {
-            self.anchors = None;
+        if located.is_none() && self.anchors.take().is_some() {
             self.selecting = false;
         }
         self.selection = located;
@@ -364,7 +381,7 @@ impl TerminalView {
             if let Some(engine) = self.client.engine_mut() {
                 engine.follow_output();
             }
-            self.capture();
+            self.stale = true;
         }
         cx.notify();
     }
@@ -487,6 +504,8 @@ impl TerminalView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window);
+        // Map the press against what is on screen now, not the last paint.
+        self.capture(cx);
         if self.tracking() && !event.modifiers.shift {
             let button = mouse_button(event.button);
             self.pressed = button;
@@ -500,9 +519,11 @@ impl TerminalView {
         } else if event.button == MouseButton::Left
             && let Some(anchor) = self.anchor(event.position)
         {
-            self.anchors = Some((anchor, anchor));
+            // A click clears any selection; dragging starts a new one.
+            self.anchors = None;
             self.relocate();
-            self.selecting = self.anchors.is_some();
+            self.press = Some(anchor);
+            self.selecting = true;
             cx.notify();
         }
     }
@@ -510,6 +531,7 @@ impl TerminalView {
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
             self.selecting = false;
+            self.press = None;
             return;
         }
         if self.tracking() && self.pressed.is_some() {
@@ -526,8 +548,11 @@ impl TerminalView {
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
-            if let (Some((anchor, _)), Some(head)) = (self.anchors, self.anchor(event.position)) {
-                self.anchors = Some((anchor, head));
+            self.capture(cx);
+            if let (Some(from), Some(head)) = (self.press, self.anchor(event.position))
+                && (self.anchors.is_some() || head != from)
+            {
+                self.anchors = Some((from, head));
                 self.relocate();
             }
             cx.notify();
@@ -585,7 +610,7 @@ impl TerminalView {
             if let Some(engine) = self.client.engine_mut() {
                 engine.scroll_view(rows);
             }
-            self.capture();
+            self.stale = true;
             cx.notify();
         }
     }
@@ -606,7 +631,7 @@ impl gpui::EventEmitter<PaneCommand> for TerminalView {}
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Status {
     phase: Phase,
-    /// Only set when something needs saying (errors, reconnects, ends).
+    /// A terminal error worth showing; session phases are not announced.
     notice: Option<String>,
     reported: Option<PathBuf>,
     /// Title set by the program (OSC 0/2).
@@ -622,7 +647,7 @@ impl TerminalView {
             notice: self
                 .error
                 .clone()
-                .or_else(|| (phase != Phase::Live).then(|| self.client.notice().to_owned())),
+                .or_else(|| (phase == Phase::Failed).then(|| self.client.notice().to_owned())),
             reported: engine.and_then(|engine| engine.reported_directory()),
             title: engine.and_then(|engine| engine.title()),
         }
@@ -658,7 +683,7 @@ impl Render for TerminalView {
             .overflow_hidden()
             .bg(theme::color(theme::PANE))
             .font_family(FONT)
-            .cursor(CursorStyle::IBeam)
+            .cursor(CursorStyle::Arrow)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
@@ -673,12 +698,20 @@ impl Render for TerminalView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        prepaint.update(cx, |view, cx| view.fit(bounds, cx));
+                        prepaint.update(cx, |view, cx| {
+                            view.capture(cx);
+                            view.fit(bounds, cx);
+                        });
                         paint::prepare(prepaint.read(cx), window)
                     },
                     move |bounds, prepared, window, cx| {
                         let view = painter.read(cx);
-                        let revealed = view.revealed;
+                        // A saved screen never connects, so nothing holds it back.
+                        let revealed = view.revealed
+                            || matches!(
+                                view.client.phase(),
+                                Phase::Ended | Phase::Offline | Phase::Failed
+                            );
                         window.handle_input(
                             &view.focus,
                             ElementInputHandler::new(bounds, painter.clone()),

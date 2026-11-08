@@ -51,8 +51,8 @@ impl Shell {
                 self.error = Some(format!("Rename not saved: {error:#}"));
             }
         }
-        if refocus {
-            self.terminal.read(cx).focus(window);
+        if refocus && let Some(terminal) = &self.terminal {
+            terminal.read(cx).focus(window);
         }
         cx.notify();
     }

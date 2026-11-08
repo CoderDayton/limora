@@ -145,12 +145,16 @@ impl Client {
                 break;
             };
             // Deliveries are rendezvous handoffs and the wake fires just before
-            // one; a short first wait covers that gap. Once one arrives, wait
-            // within the budget so a busy stream drains instead of trickling.
+            // one; a short first wait covers that gap. After that a stream with
+            // gaps under 1 ms drains in one batch within the budget, and an
+            // idle one releases the UI thread: the next delivery fires its own
+            // wake.
             let wait = if index == 0 {
                 Duration::from_millis(1)
             } else {
-                until.saturating_duration_since(Instant::now())
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(1))
             };
             let received = receiver.recv_timeout(wait);
             let delivery = match received {

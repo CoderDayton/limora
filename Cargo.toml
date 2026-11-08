@@ -44,3 +44,8 @@ x11rb = { version = "0.13", features = ["randr"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+# Dev builds optimize dependencies (GPUI, text shaping, the terminal engine) so
+# the window stays responsive; this crate keeps fast, debuggable builds.
+[profile.dev.package."*"]
+opt-level = 2
