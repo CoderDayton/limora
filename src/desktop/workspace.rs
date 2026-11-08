@@ -23,6 +23,8 @@ pub enum State {
 pub struct Session {
     /// Recording directory name; unique even when recordings share an id.
     pub selector: String,
+    /// Session id, which `gui ROOT SESSION_ID` may name instead of the selector.
+    pub id: String,
     pub program: String,
     pub cwd: PathBuf,
     pub state: State,
@@ -106,7 +108,7 @@ impl Snapshot {
             space
                 .sessions
                 .iter()
-                .find(|session| session.selector == selector)
+                .find(|session| session.selector == selector || session.id == selector)
                 .map(|session| (space, session))
         })
     }
@@ -202,6 +204,7 @@ fn session(entry: &Value) -> Option<Session> {
         .unwrap_or(SystemTime::UNIX_EPOCH);
     Some(Session {
         selector,
+        id: entry["session_id"].as_str().unwrap_or_default().to_owned(),
         program,
         cwd,
         state,

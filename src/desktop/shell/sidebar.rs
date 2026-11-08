@@ -4,7 +4,7 @@ use super::{
     format::{short_age, state_tint, summary},
 };
 use crate::desktop::{
-    components::{card, card_header, dot, frame, glyph, label, meta, zpx},
+    components::{card, card_header, dot, frame, glyph, keep_focus, label, meta, zpx},
     theme::{self, color, icon, size},
     workspace::{Session, Space, State},
 };
@@ -61,7 +61,7 @@ impl Shell {
                     )),
             )
             .child(
-                div()
+                keep_focus(div())
                     .id("spaces")
                     .flex_1()
                     .min_h_0()

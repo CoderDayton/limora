@@ -31,7 +31,7 @@ use gpui::{
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const FONT: &str = theme::TERMINAL;
@@ -43,6 +43,11 @@ const MOTION_DELAY: Duration = Duration::from_millis(8);
 /// their prompt for the size they were told, so a redraw that lands after a
 /// newer resize leaves stray lines behind.
 const RESIZE_SETTLE: Duration = Duration::from_millis(100);
+/// A session first shown at another width stays hidden until its output has
+/// been quiet this long after the resize, or for at most `REVEAL_MAX`.
+const REVEAL_QUIET: Duration = Duration::from_millis(40);
+const REVEAL_MAX: Duration = Duration::from_millis(400);
+const REVEAL_POLL: Duration = Duration::from_millis(10);
 
 struct TerminalView {
     client: Client,
@@ -56,6 +61,12 @@ struct TerminalView {
     line_height: f32,
     last_size: Option<Size>,
     pending_size: Option<Size>,
+    /// The pane's grid, kept while hidden so a reconnect resizes to it.
+    target: Option<Size>,
+    revealed: bool,
+    revealing: bool,
+    /// Counts output wakes, to tell when the shell has finished redrawing.
+    outputs: u64,
     was_connected: bool,
     anchors: Option<(Anchor, Anchor)>,
     selection: Option<Selection>,
@@ -141,6 +152,10 @@ impl TerminalView {
             line_height: settings.line_height(),
             last_size: None,
             pending_size: None,
+            target: None,
+            revealed: false,
+            revealing: false,
+            outputs: 0,
             was_connected: false,
             anchors: None,
             selection: None,
@@ -157,6 +172,7 @@ impl TerminalView {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.client.poll() {
+            self.outputs += 1;
             if self.client.generation() != self.generation {
                 // A new attachment may carry a new engine; row ids do not carry over.
                 self.generation = self.client.generation();
@@ -180,6 +196,9 @@ impl TerminalView {
                 self.preedit_selection = 0..0;
                 self.error = None;
                 self.was_connected = self.client.connected();
+                if let Some(target) = self.target {
+                    self.resize(target);
+                }
             }
             self.capture();
             cx.notify();
@@ -236,8 +255,15 @@ impl TerminalView {
                 return;
             }
         };
+        self.target = Some(size);
         if self.last_size.is_none() {
+            let current = self.client.engine().and_then(|engine| engine.size().ok());
             self.resize(size);
+            if self.revealed || current == Some(size) {
+                self.revealed = true;
+            } else {
+                self.reveal_when_settled(size, cx);
+            }
             return;
         }
         if self.last_size == Some(size) {
@@ -254,6 +280,55 @@ impl TerminalView {
             })
             .detach();
         }
+    }
+
+    /// Show a session first opened at another width once its shell has
+    /// redrawn, so its old layout never flashes.
+    fn reveal_when_settled(&mut self, size: Size, cx: &mut Context<Self>) {
+        if self.revealing {
+            return;
+        }
+        self.revealing = true;
+        cx.spawn(async move |this, cx| {
+            let started = Instant::now();
+            let (mut seen, mut changed) = (None, started);
+            loop {
+                cx.background_executor().timer(REVEAL_POLL).await;
+                let Ok((resized, outputs)) = this.update(cx, |this, _| {
+                    let current = this.client.engine().and_then(|engine| engine.size().ok());
+                    (current == Some(size), this.outputs)
+                }) else {
+                    return;
+                };
+                if seen != Some(outputs) {
+                    (seen, changed) = (Some(outputs), Instant::now());
+                }
+                if (resized && changed.elapsed() >= REVEAL_QUIET) || started.elapsed() >= REVEAL_MAX
+                {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.revealed = true;
+                this.revealing = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Keep a hidden pane at the visible pane's grid.
+    fn match_size(&mut self, size: Size) {
+        self.target = Some(size);
+        self.resize(size);
+    }
+
+    fn size(&self) -> Option<Size> {
+        self.last_size
+    }
+
+    fn revealed(&self) -> bool {
+        self.revealed
     }
 
     fn resize(&mut self, size: Size) {
@@ -603,12 +678,15 @@ impl Render for TerminalView {
                     },
                     move |bounds, prepared, window, cx| {
                         let view = painter.read(cx);
+                        let revealed = view.revealed;
                         window.handle_input(
                             &view.focus,
                             ElementInputHandler::new(bounds, painter.clone()),
                             cx,
                         );
-                        paint::draw(bounds, prepared, window, cx);
+                        if revealed {
+                            paint::draw(bounds, prepared, window, cx);
+                        }
                     },
                 )
                 .size_full(),

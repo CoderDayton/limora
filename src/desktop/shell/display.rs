@@ -67,8 +67,10 @@ impl Shell {
             return;
         }
         window.set_rem_size(px(zoom::rem(settings.ui_zoom())));
-        self.terminal
-            .update(cx, |terminal, cx| terminal.set_font(&settings, window, cx));
+        for pane in self.panes.values() {
+            pane.view
+                .update(cx, |terminal, cx| terminal.set_font(&settings, window, cx));
+        }
         self.settings = settings;
         cx.notify();
     }

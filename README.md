@@ -117,8 +117,10 @@ bar fixed along the bottom edge.
   Double-click a tab to rename it; Enter saves, Escape cancels, and an empty name
   restores the automatic one. Names are saved in `ROOT/tab-names.json`. `+` or
   Ctrl+Shift+T starts a new `$SHELL` in the space's folder; Ctrl+Tab and
-  Ctrl+Shift+Tab cycle tabs. Switching detaches the previous session, which keeps
-  running.
+  Ctrl+Shift+Tab cycle tabs. A tab stays attached while hidden, at the pane's
+  size, so switching back is instant; a tab whose session ends keeps its place
+  until closed. Hovering a tab shows `×`, which ends its session; closing the
+  focused tab moves to its neighbour, or to a new shell if it was the last.
 - **The terminal card** holds the tabs on top. Saved screens have no cursor.
 - **The status bar** shows the current directory (shortened to 32 characters;
   hover for the full path, click to copy it), git branch, changed-file count,

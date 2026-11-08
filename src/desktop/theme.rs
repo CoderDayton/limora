@@ -72,6 +72,10 @@ pub mod size {
     pub const ICON_SMALL: f32 = 16.;
     /// Rows, tabs, and icon buttons.
     pub const ROW: f32 = 32.;
+    /// Tab width when there is room, and the least a tab shrinks to before
+    /// the strip scrolls.
+    pub const TAB: f32 = 176.;
+    pub const TAB_MIN: f32 = 112.;
     /// Two-line space rows.
     pub const SPACE_ROW: f32 = 48.;
     /// Card headers: a 32px control with 8px above and below.
@@ -154,4 +158,5 @@ pub mod icon {
     pub const AGENT: &str = "\u{f06a9}";
     pub const REFRESH: &str = "\u{f021}";
     pub const PLUS: &str = "\u{f44d}";
+    pub const CLOSE: &str = "\u{f467}";
 }
