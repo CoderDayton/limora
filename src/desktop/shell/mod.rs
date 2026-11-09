@@ -93,7 +93,7 @@ pub(super) struct Shell {
     /// Every other running session gets a tab of its own.
     closed: HashSet<String>,
     /// The pane whose place a dragged pane would take.
-    pane_drop: Option<String>,
+    pane_drop: Option<panes::PaneDrop>,
     /// A pane filling its tab, hiding the tab's other panes.
     maximized: Option<String>,
     /// The focused pane's grid; hidden panes and new sessions follow it.

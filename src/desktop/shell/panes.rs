@@ -13,9 +13,9 @@ use crate::desktop::{
     workspace::State,
 };
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, relative,
+    AnyElement, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
 /// Space around and between panes.
@@ -46,31 +46,166 @@ impl Render for DraggedDivider {
     }
 }
 
+/// How near a pane's edge a drop splits that side, as a share of its size.
+const EDGE: f32 = 0.25;
+
+/// Where on a pane a dragged pane would land: the middle swaps places, an
+/// edge splits that side of the pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DropZone {
+    Swap,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl DropZone {
+    fn at(bounds: Bounds<Pixels>, point: Point<Pixels>) -> Self {
+        let x = f32::from(point.x - bounds.left()) / f32::from(bounds.size.width).max(1.);
+        let y = f32::from(point.y - bounds.top()) / f32::from(bounds.size.height).max(1.);
+        [
+            (x, Self::Left),
+            (1. - x, Self::Right),
+            (y, Self::Top),
+            (1. - y, Self::Bottom),
+        ]
+        .into_iter()
+        .filter(|(near, _)| *near < EDGE)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(Self::Swap, |(_, zone)| zone)
+    }
+
+    /// The split a drop makes: its axis, and whether the pane goes first.
+    fn split(self) -> Option<(Axis, bool)> {
+        match self {
+            Self::Swap => None,
+            Self::Left => Some((Axis::Row, true)),
+            Self::Right => Some((Axis::Row, false)),
+            Self::Top => Some((Axis::Column, true)),
+            Self::Bottom => Some((Axis::Column, false)),
+        }
+    }
+}
+
+/// Where a dragged pane would land: the pane it is over and the zone of it,
+/// and for a split the pane's whole new place as shares of the tab's area.
+#[derive(Clone, PartialEq)]
+pub(super) struct PaneDrop {
+    target: String,
+    zone: DropZone,
+    rect: Option<tabs::Rect>,
+}
+
+/// What a dragged pane looked like when picked up: its terminal's text, so
+/// the whole pane follows the pointer.
+#[derive(Clone)]
+struct Lifted {
+    size: gpui::Size<Pixels>,
+    rows: Vec<Vec<(String, Hsla)>>,
+    font_size: f32,
+    line_height: f32,
+    background: Hsla,
+}
+
+fn rgb_color(color: ghostty_vt::style::RgbColor) -> Hsla {
+    gpui::rgb((u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)).into()
+}
+
+impl Lifted {
+    fn of(view: &crate::desktop::TerminalView) -> Option<Self> {
+        let frame = view.frame.as_ref()?;
+        let rows = frame
+            .cells
+            .iter()
+            .map(|cells| {
+                let mut runs: Vec<(String, Hsla)> = Vec::new();
+                for cell in cells.iter().filter(|cell| cell.width > 0) {
+                    let text = if cell.text.is_empty() {
+                        " "
+                    } else {
+                        &cell.text
+                    };
+                    let tint = rgb_color(cell.foreground);
+                    match runs.last_mut() {
+                        Some((run, last)) if *last == tint => run.push_str(text),
+                        _ => runs.push((text.to_owned(), tint)),
+                    }
+                }
+                while runs.last().is_some_and(|(run, _)| run.trim().is_empty()) {
+                    runs.pop();
+                }
+                runs
+            })
+            .collect();
+        Some(Self {
+            size: view.bounds.size,
+            rows,
+            font_size: view.font_size,
+            line_height: view.line_height,
+            background: rgb_color(frame.background),
+        })
+    }
+}
+
 /// The pane being dragged by its header; GPUI draws it under the pointer.
 #[derive(Clone)]
 pub(super) struct DraggedPane {
     selector: String,
     title: String,
+    lifted: Option<Lifted>,
 }
 
 impl Render for DraggedPane {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(zpx(HEADER))
-            .px(zpx(12.))
+        let card = div()
             .flex()
-            .items_center()
+            .flex_col()
+            .overflow_hidden()
             .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::RAISED))
+            .bg(color(theme::PANE))
             .border(line())
             .border_color(color(theme::ACCENT))
             .shadow_lg()
-            .opacity(0.95)
+            .opacity(0.92)
             .font_family(theme::SANS)
             .font_weight(theme::UI_WEIGHT)
-            .text_size(zpx(size::SMALL))
-            .text_color(color(theme::TEXT))
-            .child(self.title.clone())
+            .text_color(color(theme::TEXT));
+        let head = div()
+            .h(zpx(HEADER))
+            .flex_none()
+            .px(zpx(10.))
+            .flex()
+            .items_center()
+            .text_size(zpx(size::LABEL))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(self.title.clone());
+        let Some(lifted) = &self.lifted else {
+            return card.px(zpx(2.)).child(head);
+        };
+        let body = div()
+            .w(lifted.size.width)
+            .h(lifted.size.height)
+            .flex_none()
+            .overflow_hidden()
+            .bg(lifted.background)
+            .font_family(theme::TERMINAL)
+            .text_size(px(lifted.font_size))
+            .line_height(px(lifted.line_height))
+            .children(lifted.rows.iter().map(|row| {
+                div()
+                    .h(px(lifted.line_height))
+                    .flex_none()
+                    .flex()
+                    .children(row.iter().map(|(text, tint)| {
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_color(*tint)
+                            .child(text.clone())
+                    }))
+            }));
+        card.w(lifted.size.width).child(head).child(body)
     }
 }
 
@@ -86,10 +221,23 @@ impl Shell {
                 .into_any_element();
         }
         match tab.mode {
-            Mode::Tiled => area
-                .flex()
-                .child(self.tiled(tab.id, &tab.layout, Vec::new(), cx))
-                .into_any_element(),
+            Mode::Tiled => {
+                let split = self
+                    .pane_drop
+                    .as_ref()
+                    .and_then(|drop| drop.rect)
+                    .filter(|_| cx.has_active_drag());
+                area.flex()
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .child(self.tiled(tab.id, &tab.layout, Vec::new(), cx))
+                            .when_some(split, |inner, rect| inner.child(split_preview(rect))),
+                    )
+                    .into_any_element()
+            }
             Mode::Scrolling => area
                 .child(
                     div()
@@ -298,7 +446,13 @@ impl Shell {
     fn pane_cell(&self, selector: &str, cx: &mut Context<Self>) -> Div {
         let focused = selector == self.focus;
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
-        let drop = cx.has_active_drag() && self.pane_drop.as_deref() == Some(selector);
+        // A swap marks the pane it takes; a split is marked over the tab.
+        let drop = self
+            .pane_drop
+            .as_ref()
+            .filter(|drop| drop.target == selector && drop.zone == DropZone::Swap)
+            .filter(|_| cx.has_active_drag())
+            .map(|drop| drop.zone);
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
         div().min_w_0().min_h_0().p(zpx(INSET)).flex().child(
             pane_frame(focused)
@@ -306,7 +460,7 @@ impl Shell {
                 .relative()
                 .child(self.pane_header(selector, focused, cx))
                 .child(div().flex_1().min_h_0().children(view))
-                .when(drop, |cell| cell.child(drop_mark()))
+                .when_some(drop, |cell, zone| cell.child(drop_mark(zone)))
                 .when(focused, |cell| cell.child(focus_ring()))
                 .on_drag_move(
                     cx.listener(move |this, event, _, cx| this.drag_over_pane(&target, event, cx)),
@@ -329,7 +483,9 @@ impl Shell {
         let dragged = DraggedPane {
             selector: selector.to_owned(),
             title: title.clone(),
+            lifted: None,
         };
+        let view = self.panes.get(selector).map(|pane| pane.view.clone());
         let group = SharedString::from(format!("pane-head-{selector}"));
         div()
             .id(group.clone())
@@ -371,8 +527,9 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _, window, cx| this.open(open.clone(), window, cx)))
             .when(self.renaming.is_none(), |head| {
-                head.on_drag(dragged, |dragged, _, _, cx| {
-                    let dragged = dragged.clone();
+                head.on_drag(dragged, move |dragged, _, _, cx| {
+                    let mut dragged = dragged.clone();
+                    dragged.lifted = view.as_ref().and_then(|view| Lifted::of(view.read(cx)));
                     cx.new(|_| dragged)
                 })
             })
@@ -480,7 +637,32 @@ impl Shell {
         if !event.bounds.contains(&event.event.position) {
             return;
         }
-        let spot = (event.drag(cx).selector != target).then(|| target.to_owned());
+        let moved = event.drag(cx).selector.clone();
+        let tab = self.active_tab().map(|index| &self.tabs[index]);
+        // Splits are for tiles; a scrolling strip only swaps.
+        let zone = match tab {
+            Some(tab) if tab.mode == Mode::Tiled => {
+                DropZone::at(event.bounds, event.event.position)
+            }
+            _ => DropZone::Swap,
+        };
+        // Only drops that change the layout show a mark or do anything.
+        let spot = match (tab, zone.split()) {
+            (Some(tab), Some((axis, before))) => {
+                tab.place_rect(&moved, target, axis, before)
+                    .map(|rect| PaneDrop {
+                        target: target.to_owned(),
+                        zone,
+                        rect: Some(rect),
+                    })
+            }
+            (Some(_), None) => (moved != target).then(|| PaneDrop {
+                target: target.to_owned(),
+                zone,
+                rect: None,
+            }),
+            (None, _) => None,
+        };
         if self.pane_drop != spot {
             self.pane_drop = spot;
             cx.notify();
@@ -494,9 +676,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane_drop = None;
+        let Some(zone) = self
+            .pane_drop
+            .take()
+            .filter(|drop| drop.target == target)
+            .map(|drop| drop.zone)
+        else {
+            cx.notify();
+            return;
+        };
+        let moved = &dragged.selector;
         if let Some(index) = self.active_tab()
-            && self.tabs[index].move_pane(&dragged.selector, target)
+            && match zone.split() {
+                Some((axis, before)) => self.tabs[index].place_beside(moved, target, axis, before),
+                None => self.tabs[index].move_pane(moved, target),
+            }
         {
             // The tab focuses the moved pane; follow it.
             if dragged.selector == self.focus {
@@ -594,8 +788,8 @@ fn focus_ring() -> impl IntoElement {
         .border_color(color(theme::ACCENT).opacity(0.7))
 }
 
-/// Over the pane whose place a drop would take, tinted in the accent.
-fn drop_mark() -> impl IntoElement {
+/// Over the pane a drop would swap with, tinted in the accent.
+fn drop_mark(_: DropZone) -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
@@ -603,6 +797,18 @@ fn drop_mark() -> impl IntoElement {
         .bg(color(theme::ACCENT).opacity(0.18))
         .border(zpx(2.))
         .border_color(color(theme::ACCENT).opacity(0.8))
+}
+
+/// Where a split would put the dragged pane: its whole new place in the tab.
+fn split_preview(rect: tabs::Rect) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(relative(rect.x))
+        .top(relative(rect.y))
+        .w(relative(rect.w))
+        .h(relative(rect.h))
+        .p(zpx(INSET))
+        .child(drop_mark(DropZone::Swap))
 }
 
 #[cfg(test)]

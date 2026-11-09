@@ -92,12 +92,19 @@ impl Layout {
         }
     }
 
-    /// Put `new` right after the pane `at`, along `axis`, in half its room.
-    fn split(&mut self, at: &str, new: String, axis: Axis) -> bool {
+    /// Put `new` right after the pane `at` (before it when `before`), along
+    /// `axis`, in half its room.
+    fn split(&mut self, at: &str, new: String, axis: Axis, before: bool) -> bool {
         match self {
             Layout::Pane(pane) if pane == at => {
-                let old = Layout::Pane(std::mem::take(pane));
-                *self = Layout::Split(axis, vec![Part::new(old), Part::new(Layout::Pane(new))]);
+                let old = Part::new(Layout::Pane(std::mem::take(pane)));
+                let new = Part::new(Layout::Pane(new));
+                let parts = if before {
+                    vec![new, old]
+                } else {
+                    vec![old, new]
+                };
+                *self = Layout::Split(axis, parts);
                 true
             }
             Layout::Pane(_) => false,
@@ -110,7 +117,7 @@ impl Layout {
                     parts[index].weight = half;
                     let layout = Layout::Pane(new);
                     parts.insert(
-                        index + 1,
+                        index + usize::from(!before),
                         Part {
                             weight: half,
                             layout,
@@ -118,9 +125,26 @@ impl Layout {
                     );
                     true
                 } else {
-                    parts[index].layout.split(at, new, axis)
+                    parts[index].layout.split(at, new, axis, before)
                 }
             }
+        }
+    }
+
+    /// Whether both nest rows and columns the same way, whichever panes sit
+    /// where and whatever their weights.
+    fn same_skeleton(&self, other: &Layout) -> bool {
+        match (self, other) {
+            (Layout::Pane(_), Layout::Pane(_)) => true,
+            (Layout::Split(a, parts), Layout::Split(b, others)) => {
+                a == b
+                    && parts.len() == others.len()
+                    && parts
+                        .iter()
+                        .zip(others)
+                        .all(|(part, other)| part.layout.same_skeleton(&other.layout))
+            }
+            _ => false,
         }
     }
 
@@ -340,9 +364,45 @@ impl Tab {
 
     /// Add `new` beside the focused pane and focus it.
     pub fn split(&mut self, new: String, axis: Axis) {
-        if self.layout.split(&self.focus, new.clone(), axis) {
+        if self.layout.split(&self.focus, new.clone(), axis, false) {
             self.focus = new;
         }
+    }
+
+    /// The layout with the pane `moved` taken out and put beside `target`
+    /// along `axis`, before it when `before`. `None` when that is no split:
+    /// the layout would keep its shape and only the panes change places.
+    fn placed(&self, moved: &str, target: &str, axis: Axis, before: bool) -> Option<Layout> {
+        if moved == target || !self.contains(moved) || !self.contains(target) {
+            return None;
+        }
+        let mut layout = self.layout.clone();
+        if !layout.remove(moved) || !layout.split(target, moved.to_owned(), axis, before) {
+            return None;
+        }
+        (!layout.same_skeleton(&self.layout)).then_some(layout)
+    }
+
+    /// Where the pane `moved` would end up if dropped beside `target` this
+    /// way, as shares of the tab's area; `None` when it would not split.
+    pub fn place_rect(&self, moved: &str, target: &str, axis: Axis, before: bool) -> Option<Rect> {
+        let layout = self.placed(moved, target, axis, before)?;
+        layout
+            .rects()
+            .into_iter()
+            .find(|(pane, _)| *pane == moved)
+            .map(|(_, rect)| rect)
+    }
+
+    /// Take the pane `moved` out and put it beside `target` along `axis`,
+    /// before it when `before`, in half its room. The moved pane keeps focus.
+    pub fn place_beside(&mut self, moved: &str, target: &str, axis: Axis, before: bool) -> bool {
+        let Some(layout) = self.placed(moved, target, axis, before) else {
+            return false;
+        };
+        self.layout = layout;
+        self.focus = moved.to_owned();
+        true
     }
 
     /// Move the pane `moved` into the place of the pane `target`, shifting
@@ -622,6 +682,43 @@ mod tests {
         assert_eq!(tab.panes(), ["a", "b", "c"]);
         assert!(!tab.move_pane("b", "b"));
         assert!(!tab.move_pane("b", "z"));
+    }
+
+    #[test]
+    fn dropping_on_an_edge_splits_beside_the_target() {
+        let mut tab = Tab::new("a".into(), None);
+        tab.split("b".into(), Axis::Row);
+        tab.split("c".into(), Axis::Row);
+        assert!(tab.place_beside("c", "a", Axis::Column, true));
+        assert_eq!(
+            tab.layout,
+            split(
+                Axis::Row,
+                vec![
+                    (
+                        1.,
+                        split(Axis::Column, vec![(1., pane("c")), (1., pane("a"))])
+                    ),
+                    (1., pane("b")),
+                ]
+            )
+        );
+        assert_eq!(tab.focus, "c");
+        assert!(tab.place_beside("a", "b", Axis::Row, true));
+        assert_eq!(tab.panes().len(), 3);
+        assert!(tab.sound());
+        // Next to its neighbour in the same row changes nothing.
+        let mut tab = Tab::new("a".into(), None);
+        tab.split("b".into(), Axis::Row);
+        assert!(tab.place_rect("a", "b", Axis::Row, true).is_none());
+        // So does a drop that only swaps them.
+        assert!(tab.place_rect("a", "b", Axis::Row, false).is_none());
+        assert!(!tab.place_beside("b", "a", Axis::Row, false));
+        // Above b it spans the whole width, with b under it.
+        let rect = tab.place_rect("a", "b", Axis::Column, true).unwrap();
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (0., 0., 1., 0.5));
+        assert!(!tab.place_beside("a", "a", Axis::Row, false));
+        assert!(!tab.place_beside("a", "z", Axis::Row, false));
     }
 
     #[test]
