@@ -1,4 +1,4 @@
-use super::{glyphs, *};
+use super::{fonts, glyphs, *};
 use ghostty_vt::{
     render::CursorVisualStyle,
     style::{RgbColor, Underline},
@@ -200,14 +200,10 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                     style.foreground,
                 ));
             }
-            // Decorated cells stay with the font, which draws the decoration.
-            let plain = style.underline == Underline::None && !style.strikethrough;
-            if let Some(ch) = single_char(&cell.text).filter(|&ch| plain && glyphs::handles(ch)) {
+            if let Some(ch) = single_char(&cell.text).filter(|&ch| is_symbol(ch, style)) {
                 text.flush(&mut result, window, at);
                 let extent = size(px(view.cell_width * span as f32), px(line_height));
-                result
-                    .glyphs
-                    .push((ch, Bounds::new(at(col), extent), style.foreground));
+                place_symbol(&mut result, ch, style, Bounds::new(at(col), extent), window);
                 continue;
             }
             if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() {
@@ -223,6 +219,57 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
     }
     cursor(view, frame, &mut result, window);
     result
+}
+
+/// Box-drawing and Nerd Font icon cells, drawn on their own to fill or fit
+/// the cell rather than shaped with the line. Decorated cells stay with the
+/// font, which draws the decoration.
+fn is_symbol(ch: char, style: CellStyle) -> bool {
+    let plain = style.underline == Underline::None && !style.strikethrough;
+    (plain && glyphs::handles(ch)) || fonts::is_icon(ch)
+}
+
+fn place_symbol(
+    result: &mut Prepared,
+    ch: char,
+    style: CellStyle,
+    cell: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    if !fonts::is_icon(ch) {
+        result.glyphs.push((ch, cell, style.foreground));
+        return;
+    }
+    let extent = f32::from(cell.size.width);
+    if let Some((offset, line)) = icon(ch, style, extent, result.font_size, window) {
+        result
+            .lines
+            .push((cell.origin + point(px(offset), px(0.)), line));
+    }
+}
+
+/// A Nerd Font icon from the bundled symbols font, shrunk to fit its cells
+/// and centred in them, with the horizontal offset to paint it at.
+fn icon(
+    ch: char,
+    style: CellStyle,
+    extent: f32,
+    font_size: f32,
+    window: &mut Window,
+) -> Option<(f32, ShapedLine)> {
+    let mut run = style.run(ch.len_utf8());
+    run.font = font(super::theme::ICONS);
+    let text_system = window.text_system();
+    let id = text_system.resolve_font(&run.font);
+    let advance = f32::from(text_system.advance(id, px(font_size), ch).ok()?.width);
+    let fitted = if advance > extent {
+        font_size * extent / advance
+    } else {
+        font_size
+    };
+    let line = text_system.shape_line(ch.to_string().into(), px(fitted), &[run], None);
+    let offset = ((extent - f32::from(line.width)) / 2.).max(0.);
+    Some((offset, line))
 }
 
 /// The cursor and any IME preedit text at it.

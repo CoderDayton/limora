@@ -195,8 +195,10 @@ combined Unicode, and the cursor; the grid follows the pane size. Keyboard input
 and paste go through the engine's encoders. Wheel and Shift+PageUp/PageDown scroll
 local scrollback. Mouse reports go to programs that enable mouse tracking; hold
 Shift to select text instead. Ctrl+Shift+C/V copy and paste. IME composition is
-shown at the cursor and sent on commit. The UI uses the Geist, JetBrains Mono,
-and JetBrainsMono Nerd Font Mono fonts when installed.
+shown at the cursor and sent on commit. Geist, JetBrains Mono, and Symbols
+Nerd Font are built into the app (`assets/fonts/`), so nothing needs
+installing; Nerd Font icons in the terminal are drawn from Symbols Nerd Font
+and fitted to their cells.
 
 Closing the window (Ctrl+Shift+W or the window's close button) only
 detaches: the shell keeps running and the next `gui` reattaches to it. While the

@@ -11,12 +11,11 @@ pub const SANS: &str = "Geist";
 pub const UI_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 /// Labels, metadata, and paths.
 pub const MONO: &str = "JetBrains Mono";
-/// Terminal cells; the Mono Nerd Font build keeps prompt glyphs one cell wide.
-pub const TERMINAL: &str = "JetBrainsMono Nerd Font Mono";
-/// Interface icons at full size. The Mono build shrinks icons to one cell,
-/// about 0.6em, which made them look small next to text. (GPUI drew some
-/// glyphs of the symbols-only Nerd Font wrong, so this is the Propo build.)
-pub const ICONS: &str = "JetBrainsMono Nerd Font Propo";
+/// Terminal cells. Nerd Font icons in them come from [`ICONS`], fitted to
+/// the cell (`paint::icon`).
+pub const TERMINAL: &str = "JetBrains Mono";
+/// Interface and terminal icons. All fonts here are bundled (`fonts.rs`).
+pub const ICONS: &str = "Symbols Nerd Font";
 
 // Neutral charcoal surfaces (teaching session) with a trace of Herdr's blue.
 pub const APP: u32 = 0x131417;

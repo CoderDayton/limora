@@ -1,5 +1,6 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod components;
+mod fonts;
 mod glyphs;
 mod input;
 mod monitors;
@@ -749,6 +750,9 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
     gpui_platform::application().run(move |cx| {
+        if let Err(error) = cx.text_system().add_fonts(fonts::all()) {
+            eprintln!("limora: bundled fonts not loaded: {error:#}");
+        }
         let bounds = Bounds::centered(None, size(px(1440.), px(880.)), cx);
         if let Err(error) = cx.open_window(
             WindowOptions {
