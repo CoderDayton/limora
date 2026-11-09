@@ -12,6 +12,7 @@ mod files;
 mod find;
 mod format;
 mod handoff;
+mod help;
 mod layout;
 mod panes;
 mod rename;
@@ -60,6 +61,8 @@ enum Dialog {
     AddSpace,
     /// Confirm removing the space at this folder.
     RemoveSpace(PathBuf),
+    Settings,
+    Shortcuts,
 }
 
 /// What an inline rename edits.
@@ -179,6 +182,8 @@ pub(super) struct Shell {
     usage: Vec<crate::desktop::usage::Usage>,
     usage_loading: bool,
     usage_open: bool,
+    /// The sidebar's help menu is open.
+    help_menu: bool,
     /// The provider whose limits the usage popover lists in full.
     usage_detail: Option<crate::desktop::usage::Provider>,
     usage_focus: gpui::FocusHandle,
@@ -325,6 +330,7 @@ impl Shell {
             usage: Vec::new(),
             usage_loading: false,
             usage_open: false,
+            help_menu: false,
             usage_detail: None,
             usage_focus: cx.focus_handle(),
         };

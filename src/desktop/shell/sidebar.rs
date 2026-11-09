@@ -227,6 +227,7 @@ impl Shell {
                             ),
                     ),
             )
+            .child(self.sidebar_footer(cx))
             // A drop anywhere on the panel counts, even above the first row.
             .on_drop(
                 cx.listener(|this, dragged: &DraggedSpace, _, cx| this.drop_space(dragged, cx)),

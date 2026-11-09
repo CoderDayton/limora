@@ -19,6 +19,9 @@ macro_rules! icons {
 }
 
 icons!(
+    "settings-01",
+    "help-circle",
+    "keyboard",
     "command-line",
     "folder-01",
     "file-01",

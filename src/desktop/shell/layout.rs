@@ -147,21 +147,37 @@ impl Render for Shell {
             .child(self.status_bar(cx))
             .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
-            .when(self.space_menu.is_some() || self.usage_open, |shell| {
+            .when(
+                self.space_menu.is_some() || self.usage_open || self.help_menu,
+                |shell| {
+                    shell.child(
+                        deferred(
+                            div()
+                                .id("menu-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.space_menu = None;
+                                    this.usage_open = false;
+                                    this.help_menu = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .with_priority(1),
+                    )
+                },
+            )
+            .when(self.help_menu, |shell| {
                 shell.child(
                     deferred(
                         div()
-                            .id("menu-backdrop")
                             .absolute()
-                            .inset_0()
-                            .occlude()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.space_menu = None;
-                                this.usage_open = false;
-                                cx.notify();
-                            })),
+                            .left(zpx(size::GAP + 6.))
+                            .bottom(zpx(size::FOOTER + super::help::FOOTER_ROW + 4.))
+                            .child(self.help_popup(cx)),
                     )
-                    .with_priority(1),
+                    .with_priority(2),
                 )
             })
             .when(self.usage_open, |shell| {

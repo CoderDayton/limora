@@ -30,6 +30,7 @@ impl Shell {
         self.dialog = Some(dialog);
         self.launcher = false;
         self.space_menu = None;
+        self.help_menu = false;
         window.focus(&self.dialog_focus, cx);
         cx.notify();
     }
@@ -115,6 +116,8 @@ impl Shell {
         let panel = match self.dialog.as_ref()? {
             Dialog::AddSpace => self.add_space_dialog(cx).into_any_element(),
             Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
+            Dialog::Settings => self.settings_dialog(cx).into_any_element(),
+            Dialog::Shortcuts => self.shortcuts_dialog(cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

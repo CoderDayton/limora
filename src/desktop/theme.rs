@@ -179,4 +179,7 @@ pub mod icon {
     pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
     pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
     pub const WINDOW_RESTORE: &str = "hugeicons/copy-01.svg";
+    pub const SETTINGS: &str = "hugeicons/settings-01.svg";
+    pub const HELP: &str = "hugeicons/help-circle.svg";
+    pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
 }
