@@ -51,8 +51,8 @@ impl Render for DraggedSpace {
             .border_color(color(theme::ACCENT))
             .shadow_lg()
             .opacity(0.95)
-            .font_family(theme::SANS)
-            .font_weight(theme::UI_WEIGHT)
+            .font_family(theme::look::font())
+            .font_weight(theme::look::weight())
             .text_size(zpx(size::BODY))
             .text_color(color(theme::TEXT))
             .child(super::sidebar::space_badge(

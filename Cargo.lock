@@ -1898,6 +1898,7 @@ dependencies = [
  "dirs 6.0.0",
  "ghostty-vt-sys",
  "int-enum",
+ "png 0.18.1",
 ]
 
 [[package]]
@@ -3183,6 +3184,7 @@ dependencies = [
  "git2",
  "gpui-fast",
  "gpui-fast-platform",
+ "image",
  "nix 0.31.3",
  "portable-pty",
  "raw-window-handle",

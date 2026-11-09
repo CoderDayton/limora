@@ -186,8 +186,8 @@ impl Render for DraggedPane {
             .border_color(color(theme::ACCENT))
             .shadow_lg()
             .opacity(0.92)
-            .font_family(theme::SANS)
-            .font_weight(theme::UI_WEIGHT)
+            .font_family(theme::look::font())
+            .font_weight(theme::look::weight())
             .text_color(color(theme::TEXT));
         let head = div()
             .h(zpx(HEADER))
@@ -229,8 +229,13 @@ impl Render for DraggedPane {
 
 impl Shell {
     /// The active tab's panes, each under its header.
+    /// Half the gap between panes: each pane pads itself by this much.
+    fn inset(&self) -> f32 {
+        self.settings.number("panes.gap", 2. * INSET) / 2.
+    }
+
     pub(super) fn pane_area(&self, tab: &Tab, cx: &mut Context<Self>) -> AnyElement {
-        let area = div().flex_1().min_h_0().p(zpx(INSET));
+        let area = div().flex_1().min_h_0().p(zpx(self.inset()));
         // A maximized pane fills the tab until restored.
         if let Some(pane) = self.maximized.as_deref().filter(|pane| tab.contains(pane)) {
             return area
@@ -456,12 +461,17 @@ impl Shell {
 
     /// A tab's only pane: framed like a split's, without a header.
     pub(super) fn lone_pane(&self, pane: impl IntoElement, focused: bool) -> Div {
-        div().flex_1().min_h_0().p(zpx(2. * INSET)).flex().child(
-            pane_frame(focused)
-                .relative()
-                .child(pane)
-                .when(focused, |frame| frame.child(focus_ring())),
-        )
+        div()
+            .flex_1()
+            .min_h_0()
+            .p(zpx(2. * self.inset()))
+            .flex()
+            .child(
+                pane_frame(focused)
+                    .relative()
+                    .child(pane)
+                    .when(focused, |frame| frame.child(focus_ring())),
+            )
     }
 
     /// One pane: its header over its terminal, outlined in the accent while
@@ -477,11 +487,13 @@ impl Shell {
             .filter(|_| cx.has_active_drag())
             .map(|drop| drop.zone);
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
-        div().min_w_0().min_h_0().p(zpx(INSET)).flex().child(
+        div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(focused)
                 .id(SharedString::from(format!("pane-{selector}")))
                 .relative()
-                .child(self.pane_header(selector, focused, cx))
+                .when(self.settings.text("panes.header") != "hidden", |cell| {
+                    cell.child(self.pane_header(selector, focused, cx))
+                })
                 .child(div().flex_1().min_h_0().children(view))
                 .when_some(drop, |cell, zone| cell.child(drop_mark(zone)))
                 .when(focused, |cell| cell.child(focus_ring()))
@@ -513,6 +525,10 @@ impl Shell {
             .and_then(|session| self.agent(session, cx))
             .is_some_and(|agent| agent.working());
         let group = SharedString::from(format!("pane-head-{selector}"));
+        let shows = self.settings.text("panes.header");
+        let (show_title, show_folder) = (shows != "folder", shows != "program");
+        let working = working && self.settings.flag("panes.spinner");
+        let lift = self.settings.flag("panes.lift");
         div()
             .id(group.clone())
             .group(group.clone())
@@ -529,19 +545,24 @@ impl Shell {
             .cursor_grab()
             .text_size(zpx(size::LABEL))
             .children(session.map(|session| program_badge(session, 14.)))
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(relative(0.5))
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(if focused { theme::TEXT } else { theme::SUBTLE }))
-                    .child(title),
-            )
-            .child(fitted(
-                session.map(|s| places(&s.cwd)).unwrap_or_default(),
-                color(theme::MUTED).opacity(0.75),
-            ))
+            .when(show_title, |head| {
+                head.child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.5))
+                        .truncate()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(color(if focused { theme::TEXT } else { theme::SUBTLE }))
+                        .child(title),
+                )
+            })
+            .when(show_folder, |head| {
+                head.child(fitted(
+                    session.map(|s| places(&s.cwd)).unwrap_or_default(),
+                    color(theme::MUTED).opacity(0.75),
+                ))
+            })
+            .when(!show_folder, |head| head.child(div().flex_1()))
             .when_some(
                 session.filter(|s| s.state != State::Live),
                 |head, session| head.child(dot(state_tint(session.state))),
@@ -562,7 +583,9 @@ impl Shell {
             .when(self.renaming.is_none(), |head| {
                 head.on_drag(dragged, move |dragged, _, _, cx| {
                     let mut dragged = dragged.clone();
-                    dragged.lifted = view.as_ref().and_then(|view| Lifted::of(view.read(cx)));
+                    if lift {
+                        dragged.lifted = view.as_ref().and_then(|view| Lifted::of(view.read(cx)));
+                    }
                     cx.new(|_| dragged)
                 })
             })
@@ -675,7 +698,7 @@ impl Shell {
         let tab = self.active_tab().map(|index| &self.tabs[index]);
         // Splits are for tiles; a scrolling strip only swaps.
         let zone = match tab {
-            Some(tab) if tab.mode == Mode::Tiled => {
+            Some(tab) if tab.mode == Mode::Tiled && self.settings.flag("panes.edge_split") => {
                 DropZone::at(event.bounds, event.event.position)
             }
             _ => DropZone::Swap,
@@ -814,7 +837,11 @@ impl Shell {
         let Some((width, height)) = area else {
             return true;
         };
-        rect.w * width >= MIN_PANE_WIDTH * scale && rect.h * height >= MIN_PANE_HEIGHT * scale
+        let (min_width, min_height) = (
+            self.settings.number("panes.min_width", MIN_PANE_WIDTH),
+            self.settings.number("panes.min_height", MIN_PANE_HEIGHT),
+        );
+        rect.w * width >= min_width * scale && rect.h * height >= min_height * scale
     }
 
     fn drop_pane(
@@ -874,8 +901,8 @@ fn fitted(variants: Vec<SharedString>, tint: gpui::Hsla) -> impl IntoElement {
         move |bounds, window, _| {
             let font_size = scale(PATH, window);
             variants.iter().find_map(|text| {
-                let mut font = gpui::font(theme::SANS);
-                font.weight = theme::UI_WEIGHT;
+                let mut font = gpui::font(theme::look::font());
+                font.weight = theme::look::weight();
                 let run = gpui::TextRun {
                     len: text.len(),
                     font,

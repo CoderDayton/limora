@@ -83,13 +83,9 @@ impl Shell {
     }
 
     /// The fill behind the terminals, which draw no background of their own:
-    /// a step lighter than the side panels unless `lighter_center` is off.
+    /// a step lighter than the side panels.
     pub(super) fn center_fill(&self) -> gpui::Hsla {
-        color(if self.settings.lighter_center() {
-            theme::BACKDROP
-        } else {
-            theme::PANE
-        })
+        color(theme::BACKDROP)
     }
 
     fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

@@ -18,9 +18,21 @@ pub const MAX_INPUT: usize = 4096;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status,
-    Input { id: String, bytes: Vec<u8> },
-    Receipt { id: String },
-    Resize { size: Size },
+    Input {
+        id: String,
+        bytes: Vec<u8>,
+    },
+    Receipt {
+        id: String,
+    },
+    Resize {
+        size: Size,
+    },
+    /// The attached window's cell size in pixels, for Kitty images.
+    CellSize {
+        width: u16,
+        height: u16,
+    },
     Terminate,
 }
 

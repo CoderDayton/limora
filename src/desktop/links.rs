@@ -1,0 +1,432 @@
+//! Links in terminal text: web addresses and file paths, found in one
+//! logical line (wrapped rows joined). Paths count only once the caller
+//! confirms the file exists.
+use crate::terminal::{Engine, surface::Frame};
+use std::path::{Path, PathBuf};
+
+/// Longest web address taken, as Orca does.
+const MAX_URL: usize = 2048;
+
+/// Where a link goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Url(String),
+    File {
+        path: PathBuf,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+}
+
+impl Target {
+    /// The address, or the path with its position.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Url(url) => url.clone(),
+            Self::File { path, line, column } => {
+                let mut label = path.display().to_string();
+                if let Some(line) = line {
+                    label += &format!(":{line}");
+                }
+                if let Some(column) = column {
+                    label += &format!(":{column}");
+                }
+                label
+            }
+        }
+    }
+
+    /// An OSC 8 hyperlink's target; `file://` URIs on this machine are files.
+    fn of_uri(uri: &str) -> Option<Self> {
+        let Some(rest) = uri.strip_prefix("file://") else {
+            return (uri.starts_with("http://") || uri.starts_with("https://"))
+                .then(|| Self::Url(uri.to_owned()));
+        };
+        // `file://host/path`: only an empty host or localhost is ours.
+        let slash = rest.find('/')?;
+        let host = &rest[..slash];
+        if !(host.is_empty() || host == "localhost") {
+            return None;
+        }
+        Some(Self::File {
+            path: PathBuf::from(percent_decode(&rest[slash..])),
+            line: None,
+            column: None,
+        })
+    }
+}
+
+/// `%20`-style escapes decoded; malformed ones stay as written.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = bytes
+            .get(index + 1..index + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[index], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                index += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A link under the pointer: the visible cells it covers and where it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Hovered {
+    pub cells: Vec<(usize, usize)>,
+    pub target: Target,
+}
+
+/// The text links of one logical line (rows joined where they wrap), found
+/// once so moving the pointer along it costs a lookup.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Line {
+    pub first: usize,
+    pub last: usize,
+    pub links: Vec<Hovered>,
+}
+
+impl Line {
+    pub fn covers(&self, row: usize) -> bool {
+        (self.first..=self.last).contains(&row)
+    }
+
+    pub fn at(&self, row: usize, col: usize) -> Option<Hovered> {
+        self.links
+            .iter()
+            .find(|link| link.cells.contains(&(row, col)))
+            .cloned()
+    }
+}
+
+/// The web addresses and existing files in the logical line through `row`.
+/// The web addresses and existing files in the logical line through `row`.
+pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
+    let (mut first, mut last) = (row, row);
+    while first > 0 && frame.wraps.get(first - 1) == Some(&true) {
+        first -= 1;
+    }
+    while frame.wraps.get(last) == Some(&true) && last + 1 < frame.cells.len() {
+        last += 1;
+    }
+    let mut text = String::new();
+    let mut cells = Vec::new();
+    for (index, line) in frame
+        .cells
+        .get(first..=last)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        for (column, cell) in line.iter().enumerate() {
+            if cell.width == 0 {
+                continue;
+            }
+            let shown = if cell.text.is_empty() {
+                " "
+            } else {
+                &cell.text
+            };
+            for ch in shown.chars() {
+                text.push(ch);
+                cells.push((first + index, column));
+            }
+        }
+    }
+    let links = find(&text)
+        .into_iter()
+        .filter_map(|found| {
+            let target = match found.kind {
+                Kind::Url(url) => Target::Url(url),
+                Kind::Path { text, line, column } => Target::File {
+                    path: resolve(&text, cwd)?,
+                    line,
+                    column,
+                },
+            };
+            let mut covered = cells.get(found.start..found.end)?.to_vec();
+            covered.dedup();
+            Some(Hovered {
+                cells: covered,
+                target,
+            })
+        })
+        .collect();
+    Line { first, last, links }
+}
+
+/// The OSC 8 hyperlink at a cell, spanning its neighbours on the row that
+/// share it.
+pub(super) fn hyperlink(engine: &Engine, frame: &Frame, row: usize, col: usize) -> Option<Hovered> {
+    let mut buffer = Vec::new();
+    let uri = engine
+        .hyperlink_at(col as u16, row as u16, &mut buffer)?
+        .to_vec();
+    let target = Target::of_uri(std::str::from_utf8(&uri).ok()?)?;
+    let mut same = |column: usize| {
+        engine.hyperlink_at(column as u16, row as u16, &mut buffer) == Some(&uri[..])
+    };
+    let width = frame.cells.get(row)?.len();
+    let mut start = col;
+    while start > 0 && same(start - 1) {
+        start -= 1;
+    }
+    let mut end = col + 1;
+    while end < width && same(end) {
+        end += 1;
+    }
+    Some(Hovered {
+        cells: (start..end).map(|column| (row, column)).collect(),
+        target,
+    })
+}
+
+/// A candidate in a line, as char indices `start..end`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Found {
+    pub start: usize,
+    pub end: usize,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Url(String),
+    /// A path as written, with the line and column after it.
+    Path {
+        text: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+}
+
+/// Characters that end a link outright.
+fn stops(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '\'' | '`' | '|')
+}
+
+/// Every web address and path-like word in `line`.
+pub(super) fn find(line: &str) -> Vec<Found> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if stops(chars[index]) || matches!(chars[index], '(' | '[' | '{') {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && !stops(chars[index]) {
+            index += 1;
+        }
+        let word: String = chars[start..index].iter().collect();
+        found.extend(classify(&word, start));
+    }
+    found
+}
+
+/// The link in one whitespace-separated word starting at char `start`.
+fn classify(word: &str, start: usize) -> Option<Found> {
+    // A web address may sit inside a word, as in `see:https://…`.
+    if let Some(at) = word.find("https://").or_else(|| word.find("http://")) {
+        let before = word[..at].chars().count();
+        let url = trim_end(&word[at..]);
+        let valid =
+            url.len() <= MAX_URL && url.split("://").nth(1).is_some_and(|rest| rest.len() > 1);
+        return valid.then(|| Found {
+            start: start + before,
+            end: start + before + url.chars().count(),
+            kind: Kind::Url(url.to_owned()),
+        });
+    }
+    let trimmed = trim_end(word.trim_start_matches(['(', '[', '{']));
+    let lead = word.chars().count() - word.trim_start_matches(['(', '[', '{']).chars().count();
+    let (text, line, column) = split_position(trimmed);
+    let pathy = text.starts_with('/')
+        || text.starts_with("~/")
+        || text.starts_with("./")
+        || text.starts_with("../")
+        || text.contains('/')
+        || has_extension(text);
+    (pathy && !text.contains("://") && text.len() > 1).then(|| Found {
+        start: start + lead,
+        end: start + lead + trimmed.chars().count(),
+        kind: Kind::Path {
+            text: text.to_owned(),
+            line,
+            column,
+        },
+    })
+}
+
+/// `name.ext` with a short alphanumeric extension, such as `main.rs`.
+fn has_extension(text: &str) -> bool {
+    let Some((name, extension)) = text.rsplit_once('.') else {
+        return false;
+    };
+    !name.is_empty()
+        && (1..=8).contains(&extension.len())
+        && extension.chars().all(|ch| ch.is_ascii_alphanumeric())
+        && extension.chars().any(|ch| ch.is_ascii_alphabetic())
+}
+
+/// Drop trailing punctuation, and closing brackets the word never opened.
+fn trim_end(word: &str) -> &str {
+    let mut word = word;
+    loop {
+        let Some(last) = word.chars().last() else {
+            return word;
+        };
+        let unbalanced = |open: char| word.matches(open).count() < word.matches(last).count();
+        let drop = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' => true,
+            ')' => unbalanced('('),
+            ']' => unbalanced('['),
+            '}' => unbalanced('{'),
+            _ => false,
+        };
+        if !drop {
+            return word;
+        }
+        word = &word[..word.len() - last.len_utf8()];
+    }
+}
+
+/// `src/a.rs:12:4` as the path, line 12 and column 4.
+fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
+    let mut parts = text.rsplitn(3, ':');
+    let last = parts.next().unwrap_or(text);
+    let middle = parts.next();
+    let first = parts.next();
+    match (first, middle.map(str::parse::<u32>), last.parse::<u32>()) {
+        (Some(path), Some(Ok(line)), Ok(column)) => (path, Some(line), Some(column)),
+        _ => match text.rsplit_once(':') {
+            Some((path, line)) => match line.parse::<u32>() {
+                Ok(line) => (path, Some(line), None),
+                Err(_) => (text, None, None),
+            },
+            None => (text, None, None),
+        },
+    }
+}
+
+/// A path as written, made absolute against `cwd` and `~`, if the file or
+/// folder is there.
+pub(super) fn resolve(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    let path = if let Some(rest) = text.strip_prefix("~/") {
+        PathBuf::from(std::env::var_os("HOME")?).join(rest)
+    } else if Path::new(text).is_absolute() {
+        PathBuf::from(text)
+    } else {
+        cwd?.join(text)
+    };
+    path.exists().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_scanned_once_for_every_link_on_it() -> anyhow::Result<()> {
+        use crate::terminal::{Event, Size};
+        let mut engine = Engine::new(Size::new(12, 3)?)?;
+        // The address must cross the wrap, so the cells asserted below sit on both rows.
+        engine.apply(&Event::Output(b"see https://a.io/x ok".to_vec()))?;
+        let frame = Frame::capture(&engine)?;
+        let line = line(&frame, 1, None);
+        assert_eq!((line.first, line.last), (0, 1));
+        assert!(line.covers(0) && !line.covers(2));
+        let link = line.at(1, 2).expect("the address spans the wrap");
+        assert_eq!(link.target, Target::Url("https://a.io/x".into()));
+        assert_eq!(line.at(0, 4), Some(link));
+        assert_eq!(line.at(0, 0), None);
+        assert_eq!(line.at(1, 8), None);
+        Ok(())
+    }
+
+    fn kinds(line: &str) -> Vec<(usize, usize, Kind)> {
+        find(line)
+            .into_iter()
+            .map(|found| (found.start, found.end, found.kind))
+            .collect()
+    }
+
+    fn path(text: &str, line: Option<u32>, column: Option<u32>) -> Kind {
+        Kind::Path {
+            text: text.into(),
+            line,
+            column,
+        }
+    }
+
+    #[test]
+    fn web_addresses_lose_trailing_punctuation() {
+        assert_eq!(
+            kinds("see https://example.com/a_(b). ok"),
+            [(4, 29, Kind::Url("https://example.com/a_(b)".into()))]
+        );
+        assert_eq!(
+            kinds("(https://x.io/docs)"),
+            [(1, 18, Kind::Url("https://x.io/docs".into()))]
+        );
+        assert!(kinds("https:// nothing").is_empty());
+    }
+
+    #[test]
+    fn paths_carry_their_line_and_column() {
+        assert_eq!(
+            kinds("error at src/main.rs:12:4: boom"),
+            [(9, 25, path("src/main.rs", Some(12), Some(4)))]
+        );
+        assert_eq!(
+            kinds("  ./run.sh:7"),
+            [(2, 12, path("./run.sh", Some(7), None))]
+        );
+        assert_eq!(
+            kinds("open Cargo.toml"),
+            [(5, 15, path("Cargo.toml", None, None))]
+        );
+        // Plain words and version numbers are not paths.
+        assert!(kinds("hello world 1.2.3").is_empty());
+    }
+
+    #[test]
+    fn hyperlinks_open_web_addresses_and_local_files() {
+        assert_eq!(
+            Target::of_uri("https://x.io"),
+            Some(Target::Url("https://x.io".into()))
+        );
+        assert_eq!(
+            Target::of_uri("file://localhost/tmp/a%20b.txt"),
+            Some(Target::File {
+                path: "/tmp/a b.txt".into(),
+                line: None,
+                column: None
+            })
+        );
+        assert_eq!(Target::of_uri("file://other/tmp/x"), None);
+        assert_eq!(Target::of_uri("mailto:a@b"), None);
+    }
+
+    #[test]
+    fn relative_paths_resolve_against_the_folder() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(
+            resolve("Cargo.toml", Some(here)),
+            Some(here.join("Cargo.toml"))
+        );
+        assert_eq!(resolve("no-such-file.rs", Some(here)), None);
+        assert_eq!(resolve("Cargo.toml", None), None);
+    }
+}

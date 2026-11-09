@@ -4,7 +4,7 @@
 use super::{
     Shell,
     agents::Agent,
-    format::{program_badge, short_age, state_tint},
+    format::{age_text, program_badge, state_tint},
     space_drag::DraggedSpace,
     window_chrome::drag_region,
 };
@@ -293,7 +293,9 @@ impl Shell {
                             ),
                     ),
             )
-            .child(self.agents_row(cx))
+            .when(self.settings.flag("sidebar.agents_row"), |body| {
+                body.child(self.agents_row(cx))
+            })
             .child(self.sidebar_footer(cx))
             // A drop anywhere on the panel counts, even above the first row.
             .on_drop(
@@ -478,6 +480,12 @@ impl Shell {
             .items_center()
             .gap(zpx(6.));
         let git = match self.space_git.get(&space.path) {
+            // Branch and changes hidden: the folder instead.
+            Some(Some(_)) if !self.settings.flag("sidebar.git_stats") => {
+                return row
+                    .child(glyph(icon::FOLDER, 13., color(theme::MUTED)))
+                    .child(fine(paths::tilde(&space.path)).min_w_0());
+            }
             None => return row,
             Some(None) => {
                 return row
@@ -643,11 +651,26 @@ impl Shell {
     ) -> (String, Option<Hsla>, Option<Hsla>) {
         let Some(agent) = self.agent(session, cx) else {
             let place = place(space, &session.cwd);
-            let under = match session.state {
-                State::Live => format!("{place} · {}", short_age(session.age())),
-                State::Recovered => format!("recovered · {place}"),
-                State::Ended => format!("ended · {place}"),
+            let under = match (
+                self.settings.text("sidebar.session_detail").as_str(),
+                session.state,
+            ) {
+                ("none", _) => String::new(),
+                ("state", State::Live) => "running".into(),
+                ("state", State::Recovered) => "recovered".into(),
+                ("state", State::Ended) => "ended".into(),
+                (_, State::Live) => format!(
+                    "{place} · {}",
+                    age_text(session.age(), &self.settings.text("general.time"))
+                ),
+                (_, State::Recovered) => format!("recovered · {place}"),
+                (_, State::Ended) => format!("ended · {place}"),
             };
+            // A bell rang here while the user looked elsewhere.
+            if self.rang.contains(&session.selector) {
+                let light = Some(color(theme::WARM));
+                return (format!("bell · {place}"), light, light);
+            }
             return (under, None, None);
         };
         let light = agent.tint();

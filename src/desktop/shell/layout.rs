@@ -41,12 +41,20 @@ impl Shell {
 
     /// A side panel with a grip over the gap at its inner edge. A double
     /// click on the grip restores the default width.
+    /// Whether a panel sits left of the terminals. Moving the sidebar to
+    /// the right puts the files panel on the left.
+    fn on_left(&self, edge: DraggedEdge) -> bool {
+        let swapped = self.settings.text("sidebar.side") == "right";
+        matches!(edge, DraggedEdge::Sidebar) != swapped
+    }
+
     fn with_edge(
         &self,
         panel: impl IntoElement,
         edge: DraggedEdge,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let left = self.on_left(edge);
         let grip = div()
             .id(match edge {
                 DraggedEdge::Sidebar => "sidebar-edge",
@@ -56,9 +64,12 @@ impl Shell {
             .top_0()
             .bottom_0()
             .w(zpx(size::GAP))
-            .map(|grip| match edge {
-                DraggedEdge::Sidebar => grip.right(zpx(-size::GAP)),
-                DraggedEdge::Files => grip.left(zpx(-size::GAP)),
+            .map(|grip| {
+                if left {
+                    grip.right(zpx(-size::GAP))
+                } else {
+                    grip.left(zpx(-size::GAP))
+                }
             })
             .cursor_col_resize()
             .on_drag(edge, |edge, _, _, cx| cx.new(|_| *edge))
@@ -76,9 +87,12 @@ impl Shell {
             .relative()
             .flex_none()
             .flex()
-            .map(|wrap| match edge {
-                DraggedEdge::Sidebar => wrap.border_r(line()),
-                DraggedEdge::Files => wrap.border_l(line()),
+            .map(|wrap| {
+                if left {
+                    wrap.border_r(line())
+                } else {
+                    wrap.border_l(line())
+                }
             })
             .border_color(color(theme::BORDER))
             .child(panel)
@@ -95,13 +109,14 @@ impl Shell {
     ) {
         let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
         let (bounds, x) = (event.bounds, event.event.position.x);
+        let pixels = if self.on_left(*event.drag(cx)) {
+            f32::from(x - bounds.left())
+        } else {
+            f32::from(bounds.right() - x)
+        };
         let (width, default) = match *event.drag(cx) {
             DraggedEdge::Sidebar => (&mut self.sidebar_width, size::SIDEBAR),
             DraggedEdge::Files => (&mut self.files_width, size::FILES),
-        };
-        let pixels = match *event.drag(cx) {
-            DraggedEdge::Sidebar => f32::from(x - bounds.left()),
-            DraggedEdge::Files => f32::from(bounds.right() - x),
         };
         let next = state::panel_width(pixels / scale, default);
         if next != *width {
@@ -121,8 +136,8 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(color(theme::APP))
-            .font_family(theme::SANS)
-            .font_weight(theme::UI_WEIGHT)
+            .font_family(theme::look::font())
+            .font_weight(theme::look::weight())
             .text_size(zpx(size::BODY))
             .line_height(zpx(size::BODY_LINE))
             .text_color(color(theme::TEXT))
@@ -131,6 +146,9 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .when(!self.on_left(DraggedEdge::Sidebar), |cards| {
+                        cards.flex_row_reverse()
+                    })
                     .when(self.sidebar, |cards| {
                         let sidebar = self.sidebar(cx).into_any_element();
                         cards.child(self.with_edge(sidebar, DraggedEdge::Sidebar, cx))
@@ -144,7 +162,9 @@ impl Render for Shell {
                         cx.listener(|this, event, window, cx| this.drag_edge(event, window, cx)),
                     ),
             )
-            .child(self.status_bar(cx))
+            .when(self.settings.text("status.size") != "hidden", |shell| {
+                shell.child(self.status_bar(cx))
+            })
             .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
             .when(

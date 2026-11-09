@@ -120,6 +120,12 @@ impl Session {
         self.engine.size()
     }
 
+    /// A window's cell size in pixels, for Kitty images and size reports.
+    /// Not journaled: it belongs to whoever is watching, not the history.
+    pub(crate) fn set_cell_pixels(&mut self, width: u32, height: u32) -> Result<()> {
+        self.engine.set_cell_pixels(width, height)
+    }
+
     pub(crate) fn set_runtime(&mut self, runtime: &impl Serialize) -> Result<()> {
         let runtime = serde_json::to_value(runtime)?;
         self.store.set_runtime(&runtime)?;

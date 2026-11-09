@@ -1,9 +1,11 @@
 //! Desktop preferences in `$XDG_CONFIG_HOME/limora/settings.json`
 //! (or `~/.config/limora/settings.json`). Missing or bad values use defaults.
 //! Unset sizes follow the screen, so the default suits each display.
+use super::settings_catalog::{self as catalog, Item};
 use super::theme::zoom;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
@@ -82,6 +84,60 @@ pub(super) fn density_factor(
     })
 }
 
+/// How terminal text is drawn and how the terminal takes the mouse, from
+/// the Terminal settings.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TerminalFont {
+    pub family: String,
+    pub size: f32,
+    pub weight: f32,
+    pub bold: f32,
+    pub line_height: f32,
+    /// Extra pixels between cells.
+    pub spacing: f32,
+    pub ligatures: bool,
+    /// Space between a pane's edge and its text.
+    pub padding: f32,
+    /// The cursor shape used until a program asks for another.
+    pub cursor: String,
+    /// An unfocused pane's block cursor is an outline; a focused one is solid.
+    pub hollow: bool,
+    pub blink: bool,
+    /// Rows per wheel notch, and with Alt held.
+    pub scroll_speed: f32,
+    pub scroll_fast: f32,
+    pub copy_on_select: bool,
+    pub right_click_paste: bool,
+    pub mouse_capture: bool,
+    /// Programs may write the clipboard with OSC 52.
+    pub osc52: bool,
+    /// Copying drops the indent every selected line shares.
+    pub trim_gutter: bool,
+    pub bold_bright: bool,
+    /// Web addresses and paths in the text are links.
+    pub links: bool,
+    /// Kitty graphics images are drawn.
+    pub images: bool,
+    /// The command that opens files, from Sidebar & files.
+    pub editor: String,
+    /// Rows of scrollback each pane keeps.
+    pub scrollback: usize,
+    /// Lift text too close to its background: 0 is off.
+    pub contrast: f32,
+}
+
+impl TerminalFont {
+    /// The regular face, ready to shape with.
+    pub fn font(&self) -> gpui::Font {
+        let mut font = gpui::font(self.family.clone());
+        font.weight = gpui::FontWeight(self.weight);
+        if !self.ligatures {
+            font.features = gpui::FontFeatures::disable_ligatures();
+        }
+        font
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
@@ -94,10 +150,10 @@ pub(super) struct Settings {
     /// Terminal text size in pixels, independent of the zoom. Unset follows the screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     terminal_font_size: Option<f32>,
-    /// Whether the area behind the terminals is a lighter gray than the side
-    /// panels. Unset is on; off matches the panels.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lighter_center: Option<bool>,
+    /// Every other preference, by its catalogue key; only values that differ
+    /// from the default are kept.
+    #[serde(flatten)]
+    prefs: BTreeMap<String, Value>,
     /// Factor for unset sizes; comes from the display, never saved.
     #[serde(skip)]
     screen: f32,
@@ -112,7 +168,7 @@ impl Default for Settings {
             ui_zoom: None,
             display_zoom: BTreeMap::new(),
             terminal_font_size: None,
-            lighter_center: None,
+            prefs: BTreeMap::new(),
             screen: 1.,
             display: None,
         }
@@ -133,7 +189,7 @@ impl Settings {
                 .terminal_font_size
                 .filter(|font| font.is_finite())
                 .map(|font| font.clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX).round()),
-            lighter_center: self.lighter_center,
+            prefs: self.prefs,
             screen: self.screen,
             display: self.display,
         }
@@ -148,8 +204,155 @@ impl Settings {
         }
     }
 
-    pub fn lighter_center(&self) -> bool {
-        self.lighter_center.unwrap_or(true)
+    /// A preference's value, or its default.
+    pub fn pref(&self, item: &Item) -> Value {
+        match item.key {
+            catalog::ZOOM_KEY => (self.ui_zoom() * 100.).round().into(),
+            catalog::TERMINAL_SIZE_KEY => self.terminal_font_size().into(),
+            key => self
+                .prefs
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| item.default.value()),
+        }
+    }
+
+    /// Whether a preference differs from its default.
+    pub fn pref_changed(&self, item: &Item) -> bool {
+        match item.key {
+            catalog::ZOOM_KEY => self.zoom_chosen(),
+            catalog::TERMINAL_SIZE_KEY => self.terminal_font_size.is_some(),
+            key => self.prefs.contains_key(key),
+        }
+    }
+
+    /// Set a preference; `None` or its default returns it to the default.
+    pub fn set_pref(&mut self, item: &Item, value: Option<Value>) {
+        match item.key {
+            catalog::ZOOM_KEY => {
+                self.set_ui_zoom(value.and_then(|v| v.as_f64()).map(|v| v as f32 / 100.))
+            }
+            catalog::TERMINAL_SIZE_KEY => {
+                self.terminal_font_size = value.and_then(|v| v.as_f64()).map(|v| {
+                    (v as f32)
+                        .clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX)
+                        .round()
+                });
+            }
+            key => match value.filter(|value| *value != item.default.value()) {
+                Some(value) => {
+                    self.prefs.insert(key.to_owned(), value);
+                }
+                None => {
+                    self.prefs.remove(key);
+                }
+            },
+        }
+    }
+
+    /// A number preference by key, or `fallback` for an unknown key. A
+    /// hand-edited value outside the control's range is held to it.
+    pub fn number(&self, key: &str, fallback: f32) -> f32 {
+        let Some(item) = catalog::item(key) else {
+            return fallback;
+        };
+        let Some(value) = self.pref(item).as_f64().map(|value| value as f32) else {
+            return fallback;
+        };
+        match item.control {
+            catalog::Control::Slider(range) | catalog::Control::Stepper(range)
+                if value.is_finite() =>
+            {
+                value.clamp(range.min, range.max)
+            }
+            catalog::Control::Slider(_) | catalog::Control::Stepper(_) => fallback,
+            _ => value,
+        }
+    }
+
+    /// A text or choice preference by key.
+    pub fn text(&self, key: &str) -> String {
+        catalog::item(key)
+            .and_then(|item| self.pref(item).as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// A switch preference by key.
+    pub fn flag(&self, key: &str) -> bool {
+        catalog::item(key)
+            .and_then(|item| self.pref(item).as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Theme mode, accent and interface font, for `theme::look`.
+    /// `system_light` is whether the desktop is in light mode.
+    pub fn look(&self, system_light: bool) -> super::theme::look::Look {
+        let light = match self.text("appearance.theme").as_str() {
+            "light" => true,
+            "system" => system_light,
+            _ => false,
+        };
+        let accent = self
+            .text("appearance.accent")
+            .strip_prefix('#')
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .unwrap_or(super::theme::ACCENT);
+        let font = match self.text("appearance.font").as_str() {
+            "" | "System" => super::theme::SANS.to_owned(),
+            font => font.to_owned(),
+        };
+        super::theme::look::Look {
+            light,
+            accent,
+            font,
+            weight: self.number("appearance.font_weight", 500.),
+        }
+    }
+
+    /// Everything that decides how terminal text is drawn.
+    pub fn terminal_font(&self) -> TerminalFont {
+        let family = match self.text("terminal.font").as_str() {
+            "" | "System monospace" => super::theme::TERMINAL.to_owned(),
+            family => family.to_owned(),
+        };
+        TerminalFont {
+            family,
+            size: self.terminal_font_size(),
+            weight: self.number("terminal.font_weight", 400.),
+            bold: self.number("terminal.bold_weight", 700.),
+            line_height: self.line_height(),
+            spacing: self.number("terminal.letter_spacing", 0.),
+            ligatures: self.text("terminal.ligatures") != "off",
+            padding: self.number("terminal.padding", 8.),
+            cursor: self.text("terminal.cursor"),
+            hollow: self.flag("terminal.cursor_hollow"),
+            blink: self.flag("terminal.cursor_blink"),
+            scroll_speed: self.number("terminal.scroll_speed", 3.),
+            scroll_fast: self.number("terminal.scroll_fast", 5.),
+            copy_on_select: self.flag("terminal.copy_on_select"),
+            right_click_paste: self.flag("terminal.right_click_paste"),
+            mouse_capture: self.flag("terminal.mouse_capture"),
+            osc52: self.flag("terminal.osc52"),
+            trim_gutter: self.flag("terminal.trim_gutter"),
+            bold_bright: self.flag("terminal.bold_bright"),
+            links: self.flag("terminal.ctrl_click_links"),
+            images: self.flag("terminal.images"),
+            editor: self.text("files.editor"),
+            scrollback: self.text("terminal.scrollback").parse().unwrap_or(10_000),
+            contrast: match self.text("terminal.contrast").as_str() {
+                "off" => 0.,
+                "strong" => 4.5,
+                _ => 3.,
+            },
+        }
+    }
+
+    /// Every preference back to its default, zoom and font size included.
+    pub fn reset_prefs(&mut self) {
+        self.prefs.clear();
+        self.ui_zoom = None;
+        self.display_zoom.clear();
+        self.terminal_font_size = None;
     }
 
     pub fn ui_zoom(&self) -> f32 {
@@ -203,10 +406,10 @@ impl Settings {
         size.round().clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX)
     }
 
-    /// Terminal row height: 1.3× the font size, about JetBrains Mono's own
-    /// line height (1.32em), as most terminals use.
+    /// Terminal row height: the font size times the line height setting,
+    /// 1.3 by default, about JetBrains Mono's own (1.32em).
     pub fn line_height(&self) -> f32 {
-        (self.terminal_font_size() * 1.3).round()
+        (self.terminal_font_size() * self.number("terminal.line_height", 1.3)).round()
     }
 }
 

@@ -56,7 +56,7 @@ impl Shell {
                 self.zoom(command, window, cx)
             }
             // The shell handles clicks where it knows which pane was hit.
-            PaneCommand::Activate => {}
+            PaneCommand::Activate | PaneCommand::Bell => {}
         }
         cx.notify();
     }
@@ -152,11 +152,23 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 if this.refreshes == generation {
                     this.apply(snapshot);
+                    this.share_cwds(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// Give each pane its session's folder, so relative paths in its text
+    /// resolve as links.
+    fn share_cwds(&self, cx: &mut Context<Self>) {
+        for (selector, pane) in &self.panes {
+            if let Some((_, session)) = self.snapshot.session(selector) {
+                let cwd = session.cwd.clone();
+                pane.view.update(cx, |view, _| view.set_cwd(cwd));
+            }
+        }
     }
 
     /// When a program leaves the front of its shell, the title it set no
@@ -274,7 +286,12 @@ impl Shell {
                     .map(|(space, _)| space.path.clone())
                     .or_else(|| self.space_path.clone())
                     .or_else(|| self.space_now());
-                self.tabs.push(Tab::new(selector.clone(), space));
+                let mut tab = Tab::new(selector.clone(), space);
+                // Panes & layout picks how a new tab lays out its panes.
+                if self.settings.text("panes.layout") == "scrolling" {
+                    tab.mode = Mode::Scrolling;
+                }
+                self.tabs.push(tab);
                 self.tabs.len() - 1
             }
         };
@@ -327,11 +344,7 @@ impl Shell {
             None => {
                 let (view, subscriptions) =
                     Self::attach(&self.root, selector, &self.settings, window, cx);
-                let pane = Pane {
-                    view: view.clone(),
-                    status: Default::default(),
-                    _subscriptions: subscriptions,
-                };
+                let pane = Pane::new(view.clone(), subscriptions);
                 self.panes.insert(selector.to_owned(), pane);
                 view
             }

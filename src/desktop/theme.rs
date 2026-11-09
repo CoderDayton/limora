@@ -7,8 +7,6 @@ use gpui::{Hsla, rgb};
 
 /// Interface text.
 pub const SANS: &str = "Geist";
-/// Default interface text weight; headings use heavier weights explicitly.
-pub const UI_WEIGHT: gpui::FontWeight = gpui::FontWeight::MEDIUM;
 /// Labels, metadata, and paths.
 pub const MONO: &str = "JetBrains Mono";
 /// Terminal cells. Nerd Font icons in them come from [`ICONS`], fitted to
@@ -104,8 +102,91 @@ const BADGES: [u32; 7] = [
     0x5fbf8f, 0x3fb6a8, 0xe8834f, 0x5b8def, 0x9b7bf2, 0xe0679b, 0xd9a441,
 ];
 
+/// A token as it shows now: the accent and light mode from Appearance swap
+/// tokens here, so every caller follows without knowing about either.
 pub fn color(value: u32) -> Hsla {
-    rgb(value).into()
+    rgb(look::shade(value)).into()
+}
+
+/// The interface's look from the Appearance settings, read while painting.
+pub mod look {
+    use super::*;
+    use gpui::{FontWeight, SharedString};
+    use std::sync::{
+        RwLock,
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    };
+
+    static LIGHT: AtomicBool = AtomicBool::new(false);
+    static ACCENT_RGB: AtomicU32 = AtomicU32::new(ACCENT);
+    static WEIGHT: AtomicU32 = AtomicU32::new(500);
+    static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
+
+    /// Dark tokens and what light mode shows for each.
+    const LIGHT_TOKENS: &[(u32, u32)] = &[
+        (CHROME, 0xeceef2),
+        (APP, 0xf4f5f8),
+        (PANE, 0xfafbfc),
+        (BACKDROP, 0xf0f1f5),
+        (RAISED, 0xe6e8ee),
+        (BORDER, 0xd3d6df),
+        (TEXT, 0x16171c),
+        (SUBTLE, 0x383a45),
+        (MUTED, 0x666975),
+        (FAINT, 0x9a9dab),
+        (WARM, 0x9c7a10),
+        (OK, 0x2f8f4e),
+        (WARN, 0xa8691a),
+        (DANGER, 0xc2335f),
+        (SELECTION, 0xd9d2fb),
+    ];
+
+    pub struct Look {
+        pub light: bool,
+        pub accent: u32,
+        pub font: String,
+        pub weight: f32,
+    }
+
+    pub fn set(look: Look) {
+        LIGHT.store(look.light, Relaxed);
+        // The default lavender is too pale on white; light mode deepens it.
+        let accent = if look.light && look.accent == ACCENT {
+            0x6b54e6
+        } else {
+            look.accent
+        };
+        ACCENT_RGB.store(accent, Relaxed);
+        WEIGHT.store(look.weight.round() as u32, Relaxed);
+        if let Ok(mut font) = FONT.write() {
+            *font = Some(look.font.into());
+        }
+    }
+
+    pub(in crate::desktop) fn shade(value: u32) -> u32 {
+        if value == ACCENT {
+            return ACCENT_RGB.load(Relaxed);
+        }
+        if LIGHT.load(Relaxed)
+            && let Some((_, light)) = LIGHT_TOKENS.iter().find(|(dark, _)| *dark == value)
+        {
+            return *light;
+        }
+        value
+    }
+
+    /// The interface font family.
+    pub fn font() -> SharedString {
+        FONT.read()
+            .ok()
+            .and_then(|font| font.clone())
+            .unwrap_or_else(|| SANS.into())
+    }
+
+    /// The interface text weight.
+    pub fn weight() -> FontWeight {
+        FontWeight(WEIGHT.load(Relaxed) as f32)
+    }
 }
 
 /// The icons a space can show instead of its initial: name saved, then path.
@@ -214,4 +295,6 @@ pub mod icon {
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
+    pub const GLOBE: &str = "hugeicons/globe.svg";
+    pub const CODE: &str = "hugeicons/source-code.svg";
 }

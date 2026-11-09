@@ -3,9 +3,7 @@
 use super::{Dialog, Shell};
 use crate::desktop::{
     PaneCommand,
-    components::{
-        icon_button, key_hint, label, line, menu, menu_item, menu_separator, modal_panel, zpx,
-    },
+    components::{icon_button, key_hint, line, menu, menu_item, menu_separator, modal_panel, zpx},
     settings,
     theme::{self, color, icon, size},
 };
@@ -144,7 +142,7 @@ impl Shell {
     }
 
     /// Reveal `settings.json`, writing it first when there is none yet.
-    fn open_settings_file(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_settings_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = settings::path() else {
             self.error = Some("No config directory for the settings file".into());
             return;
@@ -157,57 +155,6 @@ impl Shell {
         }
         cx.open_with_system(&path);
     }
-
-    pub(super) fn settings_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let zoom = self.settings.ui_zoom();
-        let header = self.dialog_header("Settings", cx).into_any_element();
-        let step = |id: &'static str, glyph, tip: &'static str, command| {
-            icon_button(id, glyph)
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.zoom(command, window, cx);
-                }))
-        };
-        modal_panel("settings", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::dialog_key))
-            .child(header)
-            .child(label("INTERFACE"))
-            .child(
-                row("Zoom", "Scales the whole window and its terminals")
-                    .child(step(
-                        "zoom-out",
-                        icon::MINIMIZE,
-                        "Zoom out",
-                        PaneCommand::ZoomOut,
-                    ))
-                    .child(
-                        div()
-                            .w(zpx(52.))
-                            .flex()
-                            .justify_center()
-                            .font_family(theme::MONO)
-                            .text_size(zpx(size::SMALL))
-                            .child(format!("{:.0}%", zoom * 100.)),
-                    )
-                    .child(step("zoom-in", icon::PLUS, "Zoom in", PaneCommand::ZoomIn))
-                    .child(step(
-                        "zoom-reset",
-                        icon::REFRESH,
-                        "Back to the screen's default",
-                        PaneCommand::ZoomReset,
-                    )),
-            )
-            .child(label("FILE").mt(zpx(4.)))
-            .child(
-                row("Settings file", "Everything else lives in settings.json").child(
-                    icon_button("settings-file", icon::FILE)
-                        .tooltip("Open settings.json")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
-                ),
-            )
-    }
-
     pub(super) fn shortcuts_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
         modal_panel("shortcuts", DIALOG_WIDTH)
             .track_focus(&self.dialog_focus)
@@ -237,27 +184,4 @@ impl Shell {
             cx.stop_propagation();
         }
     }
-}
-
-/// A settings row: name and hint on the left, controls on the right.
-fn row(name: &'static str, hint: &'static str) -> gpui::Div {
-    div().flex().items_center().gap(zpx(4.)).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::TEXT))
-                    .child(name),
-            )
-            .child(
-                div()
-                    .text_size(zpx(size::META))
-                    .text_color(color(theme::MUTED))
-                    .child(hint),
-            ),
-    )
 }

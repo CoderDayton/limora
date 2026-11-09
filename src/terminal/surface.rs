@@ -5,7 +5,7 @@ use ghostty_vt::{
     RenderState,
     render::{CellIterator, CursorVisualStyle, Dirty, RowId, RowIterator},
     screen::CellWide,
-    style::{RgbColor, Style},
+    style::{RgbColor, Style, StyleColor},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -64,6 +64,8 @@ pub struct Surface {
     rows: RowIterator,
     cells: CellIterator,
     previous: HashMap<RowId, Arc<Vec<Cell>>>,
+    /// Bold text in one of the eight base colours uses its bright twin.
+    bold_bright: bool,
 }
 
 impl Surface {
@@ -73,11 +75,23 @@ impl Surface {
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
             previous: HashMap::new(),
+            bold_bright: false,
         })
     }
 
     pub fn reset(&mut self) -> Result<()> {
+        let bold_bright = self.bold_bright;
         *self = Self::new()?;
+        self.bold_bright = bold_bright;
+        Ok(())
+    }
+
+    /// Change how bold base colours draw; every row is rebuilt.
+    pub fn set_bold_bright(&mut self, on: bool) -> Result<()> {
+        if on != self.bold_bright {
+            self.bold_bright = on;
+            self.reset()?;
+        }
         Ok(())
     }
 
@@ -87,6 +101,7 @@ impl Surface {
             rows,
             cells,
             previous,
+            bold_bright,
         } = self;
         let snapshot = render.update(&engine.terminal)?;
         let full = snapshot.dirty()? == Dirty::Full;
@@ -119,7 +134,12 @@ impl Surface {
                 cell.graphemes_utf8(&mut text)?;
                 text.retain(|ch| !ch.is_control());
                 let style = cell.style()?;
-                let mut foreground = cell.fg_color()?.unwrap_or(colors.foreground);
+                let mut foreground = match style.fg_color {
+                    StyleColor::Palette(index) if *bold_bright && style.bold && index.0 < 8 => {
+                        colors.palette[usize::from(index.0) + 8]
+                    }
+                    _ => cell.fg_color()?.unwrap_or(colors.foreground),
+                };
                 let mut background = cell.bg_color()?.unwrap_or(colors.background);
                 if style.inverse {
                     std::mem::swap(&mut foreground, &mut background);
@@ -154,6 +174,63 @@ impl Surface {
             .collect();
         Ok(result)
     }
+}
+
+/// One Kitty image placement on screen.
+#[derive(Clone, Debug)]
+pub struct Placement {
+    pub id: u32,
+    pub generation: u64,
+    pub z: i32,
+    /// The top-left cell; the row is negative once it scrolled above.
+    pub col: i32,
+    pub row: i32,
+    /// The size to draw at, in the session's cell pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The part of the image to draw: x, y, width, height in image pixels.
+    pub source: (u32, u32, u32, u32),
+    pub image_size: (u32, u32),
+    /// RGBA, when the caller did not already hold this image.
+    pub pixels: Option<Vec<u8>>,
+}
+
+/// An image's pixels as 8-bit RGBA.
+fn rgba(image: &ghostty_vt::kitty::graphics::Image<'_>) -> Result<Vec<u8>> {
+    use ghostty_vt::kitty::graphics::{Compression, ImageFormat};
+    let data = image.data()?;
+    let data = match image.compression()? {
+        Compression::ZlibDeflate => {
+            let mut out = Vec::new();
+            std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(data), &mut out)?;
+            out
+        }
+        _ => data.to_vec(),
+    };
+    let channels = match image.format()? {
+        ImageFormat::Rgba | ImageFormat::Png => 4,
+        ImageFormat::Rgb => 3,
+        ImageFormat::GrayAlpha => 2,
+        ImageFormat::Gray => 1,
+        other => anyhow::bail!("unsupported image format {other:?}"),
+    };
+    to_rgba(&data, channels, (image.width()? * image.height()?) as usize)
+}
+
+/// `pixels` pixels of `channels` bytes each, widened to RGBA.
+fn to_rgba(data: &[u8], channels: usize, pixels: usize) -> Result<Vec<u8>> {
+    anyhow::ensure!(data.len() >= pixels * channels, "image data is short");
+    let mut out = Vec::with_capacity(pixels * 4);
+    for pixel in data.chunks_exact(channels).take(pixels) {
+        out.extend_from_slice(&match *pixel {
+            [r, g, b, a] => [r, g, b, a],
+            [r, g, b] => [r, g, b, 255],
+            [v, a] => [v, v, v, a],
+            [v] => [v, v, v, 255],
+            _ => unreachable!("chunks_exact gives 1 to 4 bytes"),
+        });
+    }
+    Ok(out)
 }
 
 impl Frame {
@@ -234,6 +311,74 @@ impl Engine {
             .set_default_bg_color(Some(colors.background))?
             .set_default_cursor_color(Some(colors.cursor))?;
         Ok(())
+    }
+
+    /// Kitty image placements on screen, in drawing order. Pixels come only
+    /// for images `known` does not already hold, keyed by id and generation.
+    pub fn kitty_placements(&self, known: &dyn Fn(u32, u64) -> bool) -> Result<Vec<Placement>> {
+        use ghostty_vt::kitty::graphics::PlacementIterator;
+        let graphics = self.terminal.kitty_graphics()?;
+        let mut iterator = PlacementIterator::new()?;
+        let mut iteration = iterator.update(&graphics)?;
+        let mut placements = Vec::new();
+        while let Some(placement) = iteration.next() {
+            if placement.is_virtual()? {
+                continue;
+            }
+            let Some(image) = graphics.image(placement.image_id()?) else {
+                continue;
+            };
+            let info = placement.placement_render_info(&image, &self.terminal)?;
+            if !info.viewport_visible || info.pixel_width == 0 || info.pixel_height == 0 {
+                continue;
+            }
+            let (id, generation) = (image.id()?, image.generation()?);
+            let pixels = if known(id, generation) {
+                None
+            } else {
+                Some(rgba(&image)?)
+            };
+            placements.push(Placement {
+                id,
+                generation,
+                z: placement.z()?,
+                col: info.viewport_col,
+                row: info.viewport_row,
+                width: info.pixel_width,
+                height: info.pixel_height,
+                source: (
+                    info.source_x,
+                    info.source_y,
+                    info.source_width,
+                    info.source_height,
+                ),
+                image_size: (image.width()?, image.height()?),
+                pixels,
+            });
+        }
+        placements.sort_by_key(|placement| placement.z);
+        Ok(placements)
+    }
+
+    /// The OSC 8 hyperlink on the visible cell at `col`, `row`, if any.
+    /// `buffer` is reused across calls, so scanning a row allocates once.
+    pub fn hyperlink_at<'b>(
+        &self,
+        col: u16,
+        row: u16,
+        buffer: &'b mut Vec<u8>,
+    ) -> Option<&'b [u8]> {
+        use ghostty_vt::terminal::{Point, PointCoordinate};
+        let cell = self
+            .terminal
+            .grid_ref(Point::Viewport(PointCoordinate {
+                x: col,
+                y: row.into(),
+            }))
+            .ok()?;
+        buffer.resize(4096, 0);
+        let length = cell.hyperlink_uri(buffer).ok()?;
+        (length > 0).then(|| &buffer[..length.min(buffer.len())])
     }
 
     /// The directory reported through OSC 7, if the shell reports one.
@@ -317,6 +462,37 @@ fn osc7_path(value: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_pixels_widen_to_rgba() -> Result<()> {
+        assert_eq!(to_rgba(&[1, 2, 3], 3, 1)?, [1, 2, 3, 255]);
+        assert_eq!(to_rgba(&[9, 128], 2, 1)?, [9, 9, 9, 128]);
+        assert!(to_rgba(&[1, 2], 3, 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_kitty_image_is_placed_at_the_cursor() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 4)?)?;
+        engine.set_cell_pixels(10, 20)?;
+        // A 2x1 RGB image, red then green, transmitted and shown at once.
+        engine.apply(&crate::terminal::Event::Output(
+            b"ab\x1b_Gf=24,s=2,v=1,a=T;/wAAAP8A\x1b\\".to_vec(),
+        ))?;
+        let placements = engine.kitty_placements(&|_, _| false)?;
+        let [placement] = placements.as_slice() else {
+            panic!("one placement, got {placements:?}");
+        };
+        assert_eq!((placement.col, placement.row), (2, 0));
+        assert_eq!(placement.image_size, (2, 1));
+        assert_eq!(
+            placement.pixels.as_deref(),
+            Some(&[255, 0, 0, 255, 0, 255, 0, 255][..])
+        );
+        // Known images come back without their pixels.
+        assert!(engine.kitty_placements(&|_, _| true)?[0].pixels.is_none());
+        Ok(())
+    }
 
     #[test]
     fn osc7_paths_decode_hosts_and_escapes() {

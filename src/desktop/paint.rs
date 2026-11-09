@@ -3,6 +3,7 @@ use ghostty_vt::{
     render::CursorVisualStyle,
     style::{RgbColor, Underline},
 };
+use gpui::Font;
 
 pub(super) struct Prepared {
     background: Hsla,
@@ -13,6 +14,11 @@ pub(super) struct Prepared {
     stroke: f32,
     font_size: f32,
     line_height: f32,
+    font: Font,
+    bold: FontWeight,
+    /// Letter spacing is on, so every cell is shaped at its own origin.
+    per_cell: bool,
+    images: Vec<super::images::Shown>,
 }
 
 fn single_char(text: &str) -> Option<char> {
@@ -50,12 +56,55 @@ struct CellStyle {
     foreground: Hsla,
 }
 
+/// Relative luminance, per WCAG.
+fn luminance(color: RgbColor) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.;
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+fn contrast(a: RgbColor, b: RgbColor) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `foreground`, moved toward white or black (whichever its background
+/// allows more of) until it reaches `min` contrast. 0 leaves it alone.
+fn lift(foreground: RgbColor, background: RgbColor, min: f32) -> RgbColor {
+    if min <= 0. || contrast(foreground, background) >= min {
+        return foreground;
+    }
+    let toward: u8 = if luminance(background) < 0.5 { 255 } else { 0 };
+    let mix = |from: u8, step: f32| {
+        (f32::from(from) + (f32::from(toward) - f32::from(from)) * step).round() as u8
+    };
+    let mut lifted = foreground;
+    for step in 1..=10 {
+        let step = step as f32 / 10.;
+        lifted = RgbColor {
+            r: mix(foreground.r, step),
+            g: mix(foreground.g, step),
+            b: mix(foreground.b, step),
+        };
+        if contrast(lifted, background) >= min {
+            break;
+        }
+    }
+    lifted
+}
+
 impl CellStyle {
-    fn new(cell: &crate::terminal::surface::Cell, selected: bool) -> Self {
+    fn new(cell: &crate::terminal::surface::Cell, selected: bool, min_contrast: f32) -> Self {
         let mut foreground: Hsla = if selected {
             rgb(0xf0f5fa).into()
         } else {
-            color(cell.foreground)
+            color(lift(cell.foreground, cell.background, min_contrast))
         };
         if cell.style.faint {
             foreground.a *= 0.6;
@@ -69,10 +118,10 @@ impl CellStyle {
         }
     }
 
-    fn run(self, len: usize) -> TextRun {
-        let mut font = font(FONT);
+    fn run(self, len: usize, base: &Font, bold: FontWeight) -> TextRun {
+        let mut font = base.clone();
         if self.bold {
-            font.weight = FontWeight::BOLD;
+            font.weight = bold;
         }
         if self.italic {
             font.style = FontStyle::Italic;
@@ -127,7 +176,7 @@ impl Text {
         let runs: Vec<_> = self
             .runs
             .drain(..)
-            .map(|(style, len)| style.run(len))
+            .map(|(style, len)| style.run(len, &result.font, result.bold))
             .collect();
         let line = window.text_system().shape_line(
             std::mem::take(&mut self.string).into(),
@@ -148,6 +197,10 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         stroke: glyphs::stroke(view.font_size),
         font_size: view.font_size,
         line_height: view.line_height,
+        font: view.text.font(),
+        bold: FontWeight(view.text.bold),
+        per_cell: view.text.spacing != 0.,
+        images: view.images.shown.clone(),
     };
     let line_height = view.line_height;
     let Some(frame) = &view.frame else {
@@ -155,6 +208,10 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
     };
     result.background = color(frame.background);
     let width = f32::from(view.bounds.size.width);
+    // A solid block cursor draws its character in the background colour.
+    let solid = cursor_shape(view, frame)
+        .filter(|&(_, _, style)| style == CursorVisualStyle::Block && solid_block(view, window))
+        .map(|(col, row, _)| (usize::from(row), usize::from(col)));
     for (row, cells) in frame.cells.iter().enumerate() {
         let y = row as f32 * line_height;
         if y >= f32::from(view.bounds.size.height) {
@@ -193,7 +250,10 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                 text.flush(&mut result, window, at);
                 continue;
             }
-            let style = CellStyle::new(cell, selected);
+            let mut style = CellStyle::new(cell, selected, view.text.contrast);
+            if solid == Some((row, col)) {
+                style.foreground = result.background;
+            }
             if cell.style.overline {
                 result.quads.push(fill(
                     Bounds::new(at(col), size(px(view.cell_width * span as f32), px(1.))),
@@ -206,7 +266,7 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
                 place_symbol(&mut result, ch, style, Bounds::new(at(col), extent), window);
                 continue;
             }
-            if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() {
+            if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() && !result.per_cell {
                 text.push(col, &cell.text, style);
             } else {
                 text.flush(&mut result, window, at);
@@ -217,8 +277,27 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         text.flush(&mut result, window, at);
         flush_fill(&mut result, fill_run, view.cell_width, y);
     }
+    link_underline(view, &mut result);
     cursor(view, frame, &mut result, window);
     result
+}
+
+/// A line under the hovered link's cells.
+fn link_underline(view: &TerminalView, result: &mut Prepared) {
+    let Some((link, _)) = &view.hover else {
+        return;
+    };
+    let tint = super::theme::color(super::theme::ACCENT);
+    for &(row, col) in &link.cells {
+        let origin = point(
+            px(col as f32 * view.cell_width),
+            px((row + 1) as f32 * view.line_height - 2.),
+        );
+        result.quads.push(fill(
+            Bounds::new(origin, size(px(view.cell_width), px(1.))),
+            tint,
+        ));
+    }
 }
 
 /// Box-drawing and Nerd Font icon cells, drawn on their own to fill or fit
@@ -257,8 +336,9 @@ fn icon(
     font_size: f32,
     window: &mut Window,
 ) -> Option<(f32, ShapedLine)> {
-    let mut run = style.run(ch.len_utf8());
-    run.font = font(super::theme::ICONS);
+    let icons = font(super::theme::ICONS);
+    let mut run = style.run(ch.len_utf8(), &icons, FontWeight::BOLD);
+    run.font = icons;
     let text_system = window.text_system();
     let id = text_system.resolve_font(&run.font);
     let advance = f32::from(text_system.advance(id, px(font_size), ch).ok()?.width);
@@ -272,11 +352,31 @@ fn icon(
     Some((offset, line))
 }
 
+/// Where the cursor is and its shape, or `None` without a live program, so a
+/// saved screen never looks interactive. A block is the terminal's default,
+/// so the setting picks the shape then.
+fn cursor_shape(view: &TerminalView, frame: &Frame) -> Option<(u16, u16, CursorVisualStyle)> {
+    let (col, row, style) = frame
+        .cursor
+        .filter(|_| view.client.connected() && view.blink_shown)?;
+    let style = match (style, view.text.cursor.as_str()) {
+        (CursorVisualStyle::Block, "bar") => CursorVisualStyle::Bar,
+        (CursorVisualStyle::Block, "underline") => CursorVisualStyle::Underline,
+        (style, _) => style,
+    };
+    Some((col, row, style))
+}
+
+/// A focused pane's block cursor is filled; an unfocused one is an outline
+/// unless the hollow setting is off.
+fn solid_block(view: &TerminalView, window: &Window) -> bool {
+    view.focused(window) || !view.text.hollow
+}
+
 /// The cursor and any IME preedit text at it.
 fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mut Window) {
     let line_height = view.line_height;
-    // No cursor without a live program, so a saved screen never looks interactive.
-    if let Some((col, row, style)) = frame.cursor.filter(|_| view.client.connected()) {
+    if let Some((col, row, style)) = cursor_shape(view, frame) {
         let origin = point(
             px(f32::from(col) * view.cell_width),
             px(f32::from(row) * line_height),
@@ -284,6 +384,7 @@ fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mu
         let bounds = Bounds::new(origin, size(px(view.cell_width), px(line_height)));
         let color = color(frame.cursor_color);
         let cursor = match style {
+            CursorVisualStyle::Block if solid_block(view, window) => fill(bounds, color),
             CursorVisualStyle::Bar => {
                 fill(Bounds::new(origin, size(px(2.), px(line_height))), color)
             }
@@ -307,7 +408,7 @@ fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mu
         if !view.preedit.is_empty() {
             let run = TextRun {
                 len: view.preedit.len(),
-                font: font(FONT),
+                font: result.font.clone(),
                 color,
                 background_color: Some(result.background),
                 underline: Some(UnderlineStyle {
@@ -337,6 +438,7 @@ pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
             quad.bounds.origin += bounds.origin;
             window.paint_quad(quad);
         }
+        paint_images(bounds, &prepared.images, false, window);
         for (ch, mut cell, color) in prepared.glyphs {
             cell.origin += bounds.origin;
             glyphs::paint(ch, cell, color, prepared.stroke, window);
@@ -351,5 +453,58 @@ pub(super) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
                 cx,
             );
         }
+        paint_images(bounds, &prepared.images, true, window);
     });
+}
+
+/// Kitty images under the text, or over it.
+fn paint_images(
+    bounds: Bounds<Pixels>,
+    images: &[super::images::Shown],
+    above: bool,
+    window: &mut Window,
+) {
+    for shown in images.iter().filter(|shown| shown.above == above) {
+        let offset = |mut rect: Bounds<Pixels>| {
+            rect.origin += bounds.origin;
+            rect
+        };
+        let _ = window.paint_image(
+            offset(shown.clip).intersect(&bounds),
+            offset(shown.bounds),
+            gpui::Corners::default(),
+            shown.image.clone(),
+            0,
+            false,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RgbColor, contrast, lift};
+
+    #[test]
+    fn dim_text_is_lifted_to_the_minimum_contrast() {
+        let dark = RgbColor {
+            r: 30,
+            g: 30,
+            b: 34,
+        };
+        let dim = RgbColor {
+            r: 50,
+            g: 50,
+            b: 56,
+        };
+        assert!(contrast(dim, dark) < 3.);
+        assert!(contrast(lift(dim, dark, 3.), dark) >= 3.);
+        // Readable text and contrast off are left alone.
+        let white = RgbColor {
+            r: 240,
+            g: 240,
+            b: 240,
+        };
+        assert_eq!(lift(white, dark, 4.5), white);
+        assert_eq!(lift(dim, dark, 0.), dim);
+    }
 }

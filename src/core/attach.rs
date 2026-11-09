@@ -39,9 +39,20 @@ pub struct Replica {
     awaiting_ready: bool,
     /// What programs report, as of the last heartbeat or end.
     pub(crate) status: Records,
+    /// Engines queue bells, clipboard writes and notifications for a
+    /// window that drains them; a plain attach never does.
+    pub(crate) watch: bool,
 }
 
 impl Replica {
+    /// A replica for a window, which drains its engine's effects.
+    pub fn watching() -> Self {
+        Self {
+            watch: true,
+            ..Self::default()
+        }
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         self.bookmark.cursor.clone()
     }
@@ -116,7 +127,11 @@ impl Replica {
             Packet::Ready => {
                 ensure!(self.awaiting_ready, "attachment ready without a boundary");
                 if let Some((sequence, bytes)) = self.snapshot.take() {
-                    let engine = Engine::restore(&bytes)?;
+                    let mut engine = Engine::restore(&bytes)?;
+                    // Only output after the snapshot rings or copies.
+                    if self.watch {
+                        engine.watch();
+                    }
                     self.engine = Some(engine);
                     self.bookmark.cursor = Some(Cursor {
                         session_id: self

@@ -256,7 +256,9 @@ fn handle(state: &Arc<ContextState>, stream: &mut UnixStream) -> Result<()> {
             let (path, id) = resolve(state, &session)?;
             if matches!(
                 request,
-                protocol::Request::Input { .. } | protocol::Request::Resize { .. }
+                protocol::Request::Input { .. }
+                    | protocol::Request::Resize { .. }
+                    | protocol::Request::CellSize { .. }
             ) {
                 ensure!(
                     token.as_ref().is_some_and(

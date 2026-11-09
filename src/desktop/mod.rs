@@ -4,14 +4,20 @@ mod components;
 mod file_search;
 mod fonts;
 mod glyphs;
+mod images;
 mod input;
+mod link_input;
+mod links;
 mod monitors;
 mod names;
+mod open;
 mod paint;
 mod paths;
 mod programs;
 mod settings;
+mod settings_catalog;
 mod shell;
+mod sound;
 mod spaces;
 mod theme;
 mod usage;
@@ -20,7 +26,7 @@ mod workspace;
 use crate::{
     core::client::{Client, Phase},
     terminal::{
-        Size, presentation,
+        Effect, Size, presentation,
         surface::{Anchor, Frame, Position, Selection, Surface},
     },
 };
@@ -40,11 +46,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FONT: &str = theme::TERMINAL;
 /// Safety net for a missed wake; output itself wakes the view.
 const HEARTBEAT: Duration = Duration::from_millis(500);
 /// Motion reports are coalesced to the latest position within this window.
 const MOTION_DELAY: Duration = Duration::from_millis(8);
+/// How long a blinking cursor stays shown, then hidden.
+const BLINK: Duration = Duration::from_millis(530);
 /// A grid size must hold this long before the shell sees it. Shells redraw
 /// their prompt for the size they were told, so a redraw that lands after a
 /// newer resize leaves stray lines behind.
@@ -65,6 +72,8 @@ struct TerminalView {
     cell_width: f32,
     font_size: f32,
     line_height: f32,
+    /// Family, weights, spacing and ligatures from the settings.
+    text: settings::TerminalFont,
     last_size: Option<Size>,
     pending_size: Option<Size>,
     /// The pane's grid, kept while hidden so a reconnect resizes to it.
@@ -87,31 +96,96 @@ struct TerminalView {
     pressed: Option<mouse::Button>,
     pending_motion: Option<Vec<u8>>,
     wheel_remainder: f32,
+    /// Whether a blinking cursor is in its shown half.
+    blink_shown: bool,
+    /// The blink timer; runs only while this pane is focused with blink on.
+    blinker: Option<gpui::Task<()>>,
+    /// The link under the pointer and where the pointer was.
+    hover: Option<(links::Hovered, Point<Pixels>)>,
+    /// A clicked link's actions, open at the click.
+    link_menu: Option<(links::Hovered, Point<Pixels>)>,
+    /// The link a plain left press went down on.
+    link_press: Option<links::Hovered>,
+    /// The session's folder, for relative paths when the shell reports none.
+    cwd: Option<PathBuf>,
+    /// The link answer for the last cell under the pointer, and the links
+    /// of its line; cleared with each new frame.
+    link_cell: Option<((usize, usize), Option<links::Hovered>)>,
+    link_line: Option<links::Line>,
+    /// The cell size last sent to the session; cleared by a new attachment.
+    sent_cell: Option<(u16, u16)>,
+    images: images::Images,
     preedit: String,
     preedit_selection: std::ops::Range<usize>,
     error: Option<String>,
 }
 
-fn cell_width(window: &Window, font_size: f32) -> f32 {
-    let font_id = window.text_system().resolve_font(&font(FONT));
-    window
+/// One cell: the font's advance plus the letter spacing setting.
+fn cell_width(window: &Window, text: &settings::TerminalFont) -> f32 {
+    let font_id = window.text_system().resolve_font(&text.font());
+    let advance = window
         .text_system()
-        .advance(font_id, px(font_size), 'm')
+        .advance(font_id, px(text.size), 'm')
         .map(|size| f32::from(size.width))
-        .unwrap_or(9.)
+        .unwrap_or(9.);
+    (advance + text.spacing).max(1.)
 }
 
 impl TerminalView {
-    /// Apply a new terminal font size; the grid follows on the next layout.
+    /// Scrollback length and bright bold, which live in the engine and the
+    /// surface rather than in painting.
+    fn apply_screen_settings(&mut self) {
+        let result = self
+            .surface
+            .set_bold_bright(self.text.bold_bright)
+            .and_then(|()| match self.client.engine_mut() {
+                Some(engine) => engine.set_scrollback_lines(Some(self.text.scrollback)),
+                None => Ok(()),
+            });
+        if let Err(error) = result {
+            self.error = Some(format!("Settings not applied: {error:#}"));
+        }
+    }
+
+    /// Apply the terminal font settings; the grid follows on the next layout.
     fn set_font(&mut self, settings: &settings::Settings, window: &Window, cx: &mut Context<Self>) {
-        let font_size = settings.terminal_font_size();
-        if font_size == self.font_size {
+        let text = settings.terminal_font();
+        if text == self.text {
             return;
         }
-        self.font_size = font_size;
-        self.line_height = settings.line_height();
-        self.cell_width = cell_width(window, font_size);
+        self.font_size = text.size;
+        self.line_height = text.line_height;
+        self.cell_width = cell_width(window, &text);
+        self.text = text;
+        self.apply_screen_settings();
+        self.sync_blink(window, cx);
+        self.stale = true;
         cx.notify();
+    }
+
+    /// Start the blink timer when this pane is focused with blink on, and
+    /// stop it, cursor shown, otherwise.
+    fn sync_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !(self.text.blink && self.focused(window)) {
+            self.blinker = None;
+            self.blink_shown = true;
+            return;
+        }
+        if self.blinker.is_some() {
+            return;
+        }
+        self.blinker = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BLINK).await;
+                let alive = this.update(cx, |this, cx| {
+                    this.blink_shown = !this.blink_shown;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     fn new(
@@ -121,10 +195,24 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let font_size = settings.terminal_font_size();
-        let cell_width = cell_width(window, font_size);
+        let text = settings.terminal_font();
+        let cell_width = cell_width(window, &text);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // The cursor fills or hollows as focus comes and goes, and only the
+        // focused pane runs a blink timer.
+        cx.on_focus(&focus, window, |this, window, cx| {
+            this.sync_blink(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.on_blur(&focus, window, |this, window, cx| {
+            this.sync_blink(window, cx);
+            cx.notify();
+        })
+        .detach();
+        // Focus was taken above, before the listeners existed.
+        cx.defer_in(window, |this, window, cx| this.sync_blink(window, cx));
         let (wake, woken) = async_channel::bounded::<()>(1);
         let heartbeat = wake.clone();
         let executor = cx.background_executor().clone();
@@ -160,8 +248,9 @@ impl TerminalView {
             frame: None,
             bounds: Bounds::default(),
             cell_width,
-            font_size,
-            line_height: settings.line_height(),
+            font_size: text.size,
+            line_height: text.line_height,
+            text,
             last_size: None,
             pending_size: None,
             target: None,
@@ -178,6 +267,16 @@ impl TerminalView {
             pressed: None,
             pending_motion: None,
             wheel_remainder: 0.,
+            blink_shown: true,
+            blinker: None,
+            hover: None,
+            link_menu: None,
+            link_press: None,
+            cwd: None,
+            sent_cell: None,
+            link_cell: None,
+            link_line: None,
+            images: images::Images::default(),
             preedit: String::new(),
             preedit_selection: 0..0,
             error: None,
@@ -187,9 +286,11 @@ impl TerminalView {
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.client.poll() {
             self.outputs += 1;
+            self.carry_out(cx);
             if self.client.generation() != self.generation {
                 // A new attachment may carry a new engine; row ids do not carry over.
                 self.generation = self.client.generation();
+                self.sent_cell = None;
                 if let Err(error) = self.surface.reset() {
                     self.error = Some(format!("Render failed: {error:#}"));
                 }
@@ -200,6 +301,7 @@ impl TerminalView {
                 {
                     self.error = Some(format!("Theme failed: {error:#}"));
                 }
+                self.apply_screen_settings();
             }
             if self.client.connected() != self.was_connected {
                 self.last_size = None;
@@ -227,8 +329,18 @@ impl TerminalView {
         }
         self.stale = false;
         if let Some(engine) = self.client.engine() {
+            if self.text.images {
+                let cell = (self.cell_width, self.line_height);
+                self.images
+                    .update(engine, cell, self.sent_cell.unwrap_or((0, 0)));
+            } else {
+                self.images.clear();
+            }
             match self.surface.capture(engine) {
-                Ok(frame) => self.frame = Some(Arc::new(frame)),
+                Ok(frame) => {
+                    self.frame = Some(Arc::new(frame));
+                    self.forget_links();
+                }
                 Err(error) => {
                     self.error = Some(format!("Render failed: {error:#}"));
                     cx.notify();
@@ -264,6 +376,7 @@ impl TerminalView {
         if !self.client.connected() {
             return;
         }
+        self.share_cell_size();
         let cols = (f32::from(bounds.size.width) / self.cell_width)
             .floor()
             .clamp(1., u16::MAX as f32) as u16;
@@ -353,6 +466,18 @@ impl TerminalView {
         self.revealed
     }
 
+    /// Tell the session a cell's size in pixels once per attachment and
+    /// font, for Kitty images.
+    fn share_cell_size(&mut self) {
+        let cell = (
+            self.cell_width.round() as u16,
+            self.line_height.round() as u16,
+        );
+        if self.sent_cell != Some(cell) && self.client.cell_size(cell.0, cell.1).is_ok() {
+            self.sent_cell = Some(cell);
+        }
+    }
+
     fn resize(&mut self, size: Size) {
         self.pending_size = None;
         if !self.client.connected() || self.last_size == Some(size) {
@@ -375,6 +500,34 @@ impl TerminalView {
         }
     }
 
+    /// Act on what new output asked of the window: bells, clipboard writes
+    /// and notifications.
+    fn carry_out(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.client.engine_mut() else {
+            return;
+        };
+        for effect in engine.take_effects() {
+            match effect {
+                Effect::Bell => cx.emit(PaneCommand::Bell),
+                Effect::Clipboard { text, primary } if self.text.osc52 => {
+                    let item = ClipboardItem::new_string(text);
+                    if primary {
+                        cx.write_to_primary(item);
+                    } else {
+                        cx.write_to_clipboard(item);
+                    }
+                }
+                Effect::Clipboard { .. } => {}
+                // An agent's own notices come from its status, not here.
+                Effect::Notify { title, body } => {
+                    if self.agent_status().iter().next().is_none() {
+                        sound::notify(if title.is_empty() { "Limora" } else { &title }, &body);
+                    }
+                }
+            }
+        }
+    }
+
     fn deliver(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if !self.client.connected() {
             self.error = Some("Input disabled while disconnected".into());
@@ -383,6 +536,8 @@ impl TerminalView {
         } else {
             self.error = None;
             self.anchors = None;
+            // Typing shows the cursor again.
+            self.blink_shown = true;
             if let Some(engine) = self.client.engine_mut() {
                 engine.follow_output();
             }
@@ -391,20 +546,41 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// The selected text, without the indent every line shares when the
+    /// setting asks for that.
+    fn selected_text(&self) -> Option<String> {
+        let (frame, selection) = (self.frame.as_ref()?, self.selection?);
+        let text = frame.selected_text(selection);
+        let text = if self.text.trim_gutter {
+            trim_gutter(&text)
+        } else {
+            text
+        };
+        (!text.is_empty()).then_some(text)
+    }
+
     fn copy(&mut self, cx: &mut Context<Self>) {
-        if let (Some(frame), Some(selection)) = (&self.frame, self.selection) {
-            let text = frame.selected_text(selection);
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+        if let Some(text) = self.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-            && let Some(engine) = self.client.engine()
-        {
-            match presentation::encode_paste(engine, &text) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.paste_text(&text, cx);
+        }
+    }
+
+    /// Paste the primary selection, as a middle click does on Linux.
+    fn paste_primary(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
+            self.paste_text(&text, cx);
+        }
+    }
+
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(engine) = self.client.engine() {
+            match presentation::encode_paste(engine, text) {
                 Ok(bytes) => self.send(bytes, cx),
                 Err(error) => {
                     self.error = Some(error.to_string());
@@ -500,7 +676,8 @@ impl TerminalView {
     }
 
     fn tracking(&self) -> bool {
-        self.client.connected()
+        self.text.mouse_capture
+            && self.client.connected()
             && self
                 .client
                 .engine()
@@ -512,6 +689,9 @@ impl TerminalView {
         cx.emit(PaneCommand::Activate);
         // Map the press against what is on screen now, not the last paint.
         self.capture(cx);
+        if self.press_link(event, cx) {
+            return;
+        }
         if self.tracking() && !event.modifiers.shift {
             let button = mouse_button(event.button);
             self.pressed = button;
@@ -522,6 +702,10 @@ impl TerminalView {
                 event.modifiers,
                 cx,
             );
+        } else if event.button == MouseButton::Right && self.text.right_click_paste {
+            self.paste(cx);
+        } else if event.button == MouseButton::Middle {
+            self.paste_primary(cx);
         } else if event.button == MouseButton::Left
             && let Some(anchor) = self.anchor(event.position)
         {
@@ -538,6 +722,14 @@ impl TerminalView {
         if self.selecting {
             self.selecting = false;
             self.press = None;
+            // A selection is the primary selection, as Linux apps expect.
+            if let Some(text) = self.selected_text() {
+                cx.write_to_primary(ClipboardItem::new_string(text));
+            }
+            if self.text.copy_on_select {
+                self.copy(cx);
+            }
+            self.release_link(event.position, cx);
             return;
         }
         if self.tracking() && self.pressed.is_some() {
@@ -562,7 +754,10 @@ impl TerminalView {
                 self.relocate();
             }
             cx.notify();
-        } else if self.tracking()
+            return;
+        }
+        self.hover_link(event.position, event.modifiers, cx);
+        if self.tracking()
             && let Some(bytes) = self.encode_mouse(
                 mouse::Action::Motion,
                 self.pressed,
@@ -570,15 +765,14 @@ impl TerminalView {
                 event.modifiers,
                 cx,
             )
-        {
             // Keep only the latest position; one report per window, not per event.
-            if self.pending_motion.replace(bytes).is_none() {
-                cx.spawn(async |this, cx| {
-                    cx.background_executor().timer(MOTION_DELAY).await;
-                    let _ = this.update(cx, |this, cx| this.flush_motion(cx));
-                })
-                .detach();
-            }
+            && self.pending_motion.replace(bytes).is_none()
+        {
+            cx.spawn(async |this, cx| {
+                cx.background_executor().timer(MOTION_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.flush_motion(cx));
+            })
+            .detach();
         }
     }
 
@@ -588,6 +782,10 @@ impl TerminalView {
         // program asked for it); with nothing to move, the strip gets it.
         if event.modifiers.shift {
             return;
+        }
+        // Both go: a menu left open would point at text that scrolled away.
+        if self.hover.take().is_some() | self.link_menu.take().is_some() {
+            cx.notify();
         }
         let dy = f32::from(event.delta.pixel_delta(px(self.line_height)).y);
         let takes = dy != 0.
@@ -600,8 +798,18 @@ impl TerminalView {
             return;
         }
         cx.stop_propagation();
-        self.wheel_remainder -=
-            f32::from(event.delta.pixel_delta(px(self.line_height)).y) / self.line_height;
+        // Wheel notches move the chosen rows each; touchpads move by pixels.
+        self.wheel_remainder -= match event.delta {
+            gpui::ScrollDelta::Lines(lines) => {
+                let speed = if event.modifiers.alt {
+                    self.text.scroll_fast
+                } else {
+                    self.text.scroll_speed
+                };
+                lines.y * speed
+            }
+            delta => f32::from(delta.pixel_delta(px(self.line_height)).y) / self.line_height,
+        };
         let rows = self.wheel_remainder.trunc() as isize;
         self.wheel_remainder -= rows as f32;
         if rows == 0 {
@@ -661,6 +869,8 @@ pub(super) enum PaneCommand {
     ZoomReset,
     /// The pane was clicked.
     Activate,
+    /// The program rang the bell.
+    Bell,
 }
 
 impl gpui::EventEmitter<PaneCommand> for TerminalView {}
@@ -710,6 +920,28 @@ impl TerminalView {
     }
 }
 
+/// `text` without the leading spaces every non-blank line shares, so copied
+/// agent output is not indented.
+fn trim_gutter(text: &str) -> String {
+    let indent = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0);
+    if indent == 0 {
+        return text.to_owned();
+    }
+    // Every non-blank line starts with at least `indent` spaces.
+    text.split('\n')
+        .map(|line| match line.trim().is_empty() {
+            true => "",
+            false => &line[indent..],
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
     match button {
         MouseButton::Left => Some(mouse::Button::Left),
@@ -726,11 +958,22 @@ impl Render for TerminalView {
         div()
             .id("terminal")
             .size_full()
-            .px(px(18.))
-            .py(px(12.))
+            // Content padding 8 keeps the original 18 by 12.
+            .px(px(self.text.padding + 10.))
+            .py(px(self.text.padding + 4.))
             .overflow_hidden()
-            .font_family(FONT)
-            .cursor(CursorStyle::Arrow)
+            .font_family(gpui::SharedString::from(self.text.family.clone()))
+            .cursor(if self.hover.is_some() {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::Arrow
+            })
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered && this.hover.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .children(self.link_overlays(cx))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
@@ -748,6 +991,7 @@ impl Render for TerminalView {
                         prepaint.update(cx, |view, cx| {
                             view.capture(cx);
                             view.fit(bounds, cx);
+                            view.images.release(window);
                         });
                         paint::prepare(prepaint.read(cx), window)
                     },
@@ -850,4 +1094,14 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn copying_drops_only_the_shared_indent() {
+        assert_eq!(super::trim_gutter("  a\n    b\n\n  c"), "a\n  b\n\nc");
+        assert_eq!(super::trim_gutter("a\n  b"), "a\n  b");
+        assert_eq!(super::trim_gutter("   x"), "x");
+    }
 }

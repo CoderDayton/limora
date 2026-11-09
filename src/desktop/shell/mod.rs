@@ -17,6 +17,8 @@ mod layout;
 mod panes;
 mod rename;
 mod sessions;
+mod settings_controls;
+mod settings_view;
 mod sidebar;
 mod space_drag;
 mod space_edit;
@@ -80,7 +82,23 @@ struct Pane {
     view: Entity<TerminalView>,
     /// The agent status last shown, so only a change re-renders the chrome.
     status: crate::terminal::status::Records,
+    /// When the pane opened, in Unix milliseconds: older records never chime.
+    opened: u64,
     _subscriptions: [Subscription; 2],
+}
+
+impl Pane {
+    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 2]) -> Self {
+        let opened = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        Self {
+            view,
+            status: Default::default(),
+            opened,
+            _subscriptions: subscriptions,
+        }
+    }
 }
 
 pub(super) struct Shell {
@@ -143,6 +161,7 @@ pub(super) struct Shell {
     cwd_seen: Option<PathBuf>,
     dialog: Option<Dialog>,
     space_edit: Option<space_edit::SpaceEdit>,
+    settings_ui: settings_view::SettingsUi,
     dialog_focus: FocusHandle,
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
@@ -185,6 +204,8 @@ pub(super) struct Shell {
     _persist: [Subscription; 3],
     /// Per session, the newest finished agent report the user has seen.
     seen: HashMap<String, u64>,
+    /// Panes whose bell rang while the user was looking elsewhere.
+    rang: std::collections::HashSet<String>,
     /// Results count as seen only while the window is in front.
     _activation: Subscription,
     /// Plan usage per signed-in provider, as last read.
@@ -232,6 +253,7 @@ impl Shell {
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));
+        theme::look::set(settings.look(settings_view::system_light(window)));
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let rename_focus = cx.focus_handle();
@@ -267,14 +289,7 @@ impl Shell {
                 this.writer.flush();
             }),
         ];
-        let panes = HashMap::from([(
-            focus.clone(),
-            Pane {
-                view: terminal.clone(),
-                status: Default::default(),
-                _subscriptions: subscriptions,
-            },
-        )]);
+        let panes = HashMap::from([(focus.clone(), Pane::new(terminal.clone(), subscriptions))]);
         let mut shell = Self {
             root,
             focus,
@@ -291,7 +306,8 @@ impl Shell {
             snapshot: Snapshot::default(),
             expanded: saved.expanded.into_iter().collect(),
             sidebar: saved.sidebar,
-            files: saved.files,
+            // "Open on launch" off starts with the panel closed.
+            files: saved.files && settings.flag("files.open"),
             sidebar_width: state::panel_width(saved.sidebar_width, theme::size::SIDEBAR),
             files_width: state::panel_width(saved.files_width, theme::size::FILES),
             refreshes: 0,
@@ -315,7 +331,11 @@ impl Shell {
             space_git: HashMap::new(),
             renaming: None,
             rename_focus,
-            files_view: files::FilesView::default(),
+            files_view: if settings.text("files.tab") == "changes" {
+                files::FilesView::Changes
+            } else {
+                files::FilesView::default()
+            },
             find: find::Find::default(),
             find_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             _rename_blur: rename_blur,
@@ -338,6 +358,7 @@ impl Shell {
             save_pending: false,
             _persist: persist,
             seen: saved.seen.into_iter().collect(),
+            rang: Default::default(),
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
             usage: Vec::new(),
@@ -346,6 +367,7 @@ impl Shell {
             help_menu: false,
             row_hover: None,
             space_edit: None,
+            settings_ui: settings_view::SettingsUi::default(),
             usage_detail: None,
             usage_focus: cx.focus_handle(),
         };
@@ -463,7 +485,11 @@ impl Shell {
             if let Some(pane) = this.panes.get_mut(&key)
                 && pane.status != *records
             {
+                let alert = agents::alert(&pane.status, records, pane.opened);
                 pane.status = records.clone();
+                if let Some(alert) = alert {
+                    this.announce(alert, &key, window, cx);
+                }
                 cx.notify();
             }
             if this.terminal.as_ref() != Some(&terminal) {
@@ -496,6 +522,11 @@ impl Shell {
                         // Scrolling the strip mid-press would move the cells
                         // under the pointer and break a selection started there.
                         this.pane_reveal.set(false);
+                    }
+                }
+                PaneCommand::Bell => {
+                    if let Some(selector) = this.selector_of(terminal) {
+                        this.ring(&selector, window, cx);
                     }
                 }
                 command => this.command(*command, window, cx),

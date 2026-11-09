@@ -2,6 +2,7 @@
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{SNAPPY, card_header, chevron, glyph, line, meta, mix, panel, tip, zpx},
+    open,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -30,12 +31,22 @@ impl Shell {
         } else if searching {
             self.find_results(cx)
         } else {
-            self.snapshot
-                .files
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| self.file_row(index, entry, cx))
-                .collect()
+            let hidden = self.settings.flag("files.hidden");
+            // A hidden folder takes its open contents with it.
+            let mut skip_below: Option<usize> = None;
+            let mut rows = Vec::new();
+            for (index, entry) in self.snapshot.files.iter().enumerate() {
+                if skip_below.is_some_and(|depth| entry.depth > depth) {
+                    continue;
+                }
+                skip_below = None;
+                if !hidden && entry.name.starts_with('.') {
+                    skip_below = Some(entry.depth);
+                    continue;
+                }
+                rows.push(self.file_row(index, entry, cx));
+            }
+            rows
         };
         let body = panel()
             .child(self.files_header(window, cx))
@@ -302,11 +313,8 @@ impl Shell {
     }
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
-        let tint = color(if entry.ignored {
-            theme::FAINT
-        } else {
-            theme::SUBTLE
-        });
+        let dim = entry.ignored && self.settings.flag("files.dim_ignored");
+        let tint = color(if dim { theme::FAINT } else { theme::SUBTLE });
         let badge = entry.badge.map(|badge| {
             let tint = match badge {
                 Badge::Modified => theme::WARM,
@@ -348,18 +356,14 @@ impl Shell {
                     icon::FILE
                 },
                 size::ICON,
-                color(if entry.ignored {
-                    theme::FAINT
-                } else {
-                    theme::MUTED
-                }),
+                color(if dim { theme::FAINT } else { theme::MUTED }),
             ))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(entry.ignored, |name| name.italic())
+                    .when(dim, |name| name.italic())
                     .child(entry.name.clone()),
             )
             .children(badge);
@@ -369,7 +373,24 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(path.clone(), cx)))
                 .into_any_element()
         } else {
-            row.into_any_element()
+            let path = entry.path.clone();
+            row.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_file(&path, cx)))
+                .into_any_element()
+        }
+    }
+
+    /// Open a file with the command from Sidebar & files, or the system's
+    /// default app when there is none.
+    fn open_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let template = self.settings.text("files.editor");
+        match open::in_editor(&template, path, None, None) {
+            Ok(true) => {}
+            Ok(false) => cx.open_with_system(path),
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+            }
         }
     }
 }

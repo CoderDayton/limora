@@ -108,13 +108,17 @@ impl Client {
                     job_wake();
                     continue;
                 }
+                // A worker from an older build refuses the cell size; it
+                // only means no images there, so it goes unannounced.
+                let quiet = matches!(job.request, WorkerRequest::CellSize { .. });
                 let result = attach::control(
                     &request_root,
                     &request_selector,
                     Some(job.token),
                     job.request,
                 );
-                if let Some(notice) = attach::control_notice(&job.label, result) {
+                if let Some(notice) = attach::control_notice(&job.label, result).filter(|_| !quiet)
+                {
                     if results.send((job.generation, notice)).is_err() {
                         break;
                     }
@@ -125,7 +129,7 @@ impl Client {
         Self {
             root: root.into(),
             selector: selector.into(),
-            replica: Replica::default(),
+            replica: Replica::watching(),
             subscription: Some(attach::subscribe(root, selector, true, wake)),
             jobs: Some(jobs),
             results: completed,
@@ -275,6 +279,18 @@ impl Client {
     pub fn resize(&self, size: Size) -> Result<()> {
         size.validate()?;
         self.submit(WorkerRequest::Resize { size }, "Resize".into())
+    }
+
+    /// Tell the worker a cell's size in pixels, and size this window's own
+    /// replica the same way, so Kitty images place alike on both.
+    pub fn cell_size(&mut self, width: u16, height: u16) -> Result<()> {
+        if let Some(engine) = self.replica.engine.as_mut() {
+            engine.set_cell_pixels(u32::from(width), u32::from(height))?;
+        }
+        self.submit(
+            WorkerRequest::CellSize { width, height },
+            "Cell size".into(),
+        )
     }
 }
 

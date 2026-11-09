@@ -1,6 +1,7 @@
 //! What agents report in each session (OSC 7501), and which finished results
 //! the user has not looked at yet.
 use super::Shell;
+use crate::desktop::sound::{self, Sound};
 use crate::desktop::{
     theme::{self, color},
     workspace::Session,
@@ -98,7 +99,68 @@ impl Agent {
     }
 }
 
+/// The alert a change from `old` to `new` records deserves: a record newly
+/// blocked asks for a look, a turn newly finished is done. Asking wins.
+/// Records from before `since` (Unix ms) are old news.
+pub(super) fn alert(old: &Records, new: &Records, since: u64) -> Option<Sound> {
+    let blocked = new.iter().any(|(id, record)| {
+        record.state == State::Blocked
+            && record.at > since
+            && old
+                .iter()
+                .find(|(was, _)| *was == id)
+                .is_none_or(|(_, before)| before.state != State::Blocked || before.at != record.at)
+    });
+    if blocked {
+        return Some(Sound::Attention);
+    }
+    let finished = new.finished_at().filter(|&at| at > since);
+    (finished > old.finished_at()).then_some(Sound::Done)
+}
+
 impl Shell {
+    /// Chime and notify for `alert` in `selector`'s pane, as the Agents
+    /// settings say. Nothing while the user is already looking at that
+    /// pane, unless they asked for it.
+    pub(super) fn announce(&self, alert: Sound, selector: &str, window: &Window, cx: &App) {
+        let wanted = match self.settings.text("agents.notify").as_str() {
+            "never" => false,
+            "blocked" => alert == Sound::Attention,
+            "done" => alert == Sound::Done,
+            _ => true,
+        };
+        let looking = window.is_window_active() && self.focus == selector;
+        if !wanted || looking && !self.settings.flag("agents.notify_focused") {
+            return;
+        }
+        if self.settings.flag("agents.sound") {
+            alert.play();
+        }
+        let name = self.pane_title(selector);
+        let line = self
+            .snapshot
+            .session(selector)
+            .and_then(|(_, session)| self.agent(session, cx))
+            .map(|agent| agent.line())
+            .unwrap_or_default();
+        sound::notify(&name, &line);
+    }
+
+    /// A bell in `selector`'s pane. Unless the user is looking at it, the
+    /// pane, its tab and its space are marked until it gets focus, and
+    /// "Mark and chime" also plays the attention sound.
+    pub(super) fn ring(&mut self, selector: &str, window: &Window, cx: &mut Context<Self>) {
+        let mode = self.settings.text("terminal.bell");
+        let looking = window.is_window_active() && self.focus == selector;
+        if mode == "off" || looking {
+            return;
+        }
+        if self.rang.insert(selector.to_owned()) && mode == "chime" {
+            Sound::Attention.play();
+        }
+        cx.notify();
+    }
+
     /// The freshest records for `session`: its pane's heartbeat while one is
     /// attached, else the last refresh.
     fn records<'a>(&'a self, session: &'a Session, cx: &'a App) -> &'a Records {
@@ -133,6 +195,11 @@ impl Shell {
             .filter_map(|pane| self.agent(self.snapshot.session(pane)?.1, cx))
             .max_by_key(|agent| (agent.rank(), agent.at))
             .and_then(|agent| agent.tint())
+            .or_else(|| {
+                let panes = self.tabs[index].panes();
+                let rang = panes.iter().any(|pane| self.rang.contains(*pane));
+                rang.then(|| color(theme::WARM))
+            })
     }
 
     /// The focused session's results count as seen while the window is in
@@ -140,6 +207,9 @@ impl Shell {
     pub(super) fn see_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !window.is_window_active() {
             return;
+        }
+        if self.rang.remove(&self.focus) {
+            cx.notify();
         }
         let finished = self.panes.get(&self.focus).and_then(|pane| {
             let view = pane.view.read(cx);
@@ -170,6 +240,22 @@ mod tests {
             ended_turn: false, at,
         } }))
         .unwrap()
+    }
+
+    #[test]
+    fn alerts_fire_once_for_new_blocks_and_new_results() {
+        let none = Records::default();
+        let working = records(State::Working, 20);
+        let blocked = records(State::Blocked, 30);
+        let done = records(State::Done, 40);
+        assert_eq!(alert(&working, &blocked, 0), Some(Sound::Attention));
+        assert_eq!(alert(&blocked, &blocked, 0), None);
+        assert_eq!(alert(&working, &done, 0), Some(Sound::Done));
+        assert_eq!(alert(&done, &done, 0), None);
+        assert_eq!(alert(&none, &working, 0), None);
+        // A result from before the pane opened is old news.
+        assert_eq!(alert(&none, &done, 50), None);
+        assert_eq!(alert(&none, &blocked, 50), None);
     }
 
     #[test]

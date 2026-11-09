@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const CONTINUATION_BYTES: usize = 65 * 1024 * 1024;
 const MAX_CELLS: u32 = 1_000_000;
+/// Kitty images kept per terminal, and the largest one accepted, as Orca.
+const IMAGE_STORAGE: u64 = 32 * 1024 * 1024;
+const IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
 // DECCOLM resizes inside Ghostty without an Event::Resize or a host callback.
 // Its widest grid is 132 columns. Reserve that width even for narrow requests
 // so every accepted size stays bounded before any output-driven allocation.
@@ -83,6 +86,29 @@ pub struct Engine {
     reported_size: Size,
     /// Live output only; replay never answers or reports.
     status: status::Scanner,
+    /// Set on a window's replica once it is live: bells, clipboard writes
+    /// and notifications from then on queue in `effects`.
+    watch: bool,
+    effects: Vec<Effect>,
+    /// A cell's size in pixels, as the window draws it; 0 until a window
+    /// says. Kitty images and pixel size reports use it.
+    cell: (u32, u32),
+}
+
+/// Something output asked the window to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Bell,
+    /// OSC 52 text for the clipboard, or the primary selection.
+    Clipboard {
+        text: String,
+        primary: bool,
+    },
+    /// OSC 9 or OSC 777.
+    Notify {
+        title: String,
+        body: String,
+    },
 }
 
 /// What live output asks of the worker.
@@ -109,7 +135,37 @@ impl Engine {
             terminal,
             reported_size,
             status: status::Scanner::default(),
+            watch: false,
+            effects: Vec::new(),
+            cell: (0, 0),
         })
+    }
+
+    /// Set a cell's size in pixels, keeping the grid.
+    pub fn set_cell_pixels(&mut self, width: u32, height: u32) -> Result<()> {
+        if self.cell != (width, height) {
+            self.cell = (width, height);
+            self.reported_size = refresh_geometry(&mut self.terminal, self.cell)?;
+        }
+        Ok(())
+    }
+
+    /// Queue effects of output from now on; see [`Engine::take_effects`].
+    pub fn watch(&mut self) {
+        self.watch = true;
+        self.terminal
+            .set_clipboard_write_policy(ClipboardWritePolicy::Allow);
+    }
+
+    /// Effects queued since the last call.
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// Keep at most `lines` rows of scrollback, or all of them.
+    pub fn set_scrollback_lines(&mut self, lines: Option<usize>) -> Result<()> {
+        self.terminal.set_scrollback_max_lines(lines)?;
+        Ok(())
     }
 
     pub fn restore(bytes: &[u8]) -> Result<Self> {
@@ -124,6 +180,9 @@ impl Engine {
             terminal,
             reported_size,
             status: status::Scanner::default(),
+            watch: false,
+            effects: Vec::new(),
+            cell: (0, 0),
         })
     }
 
@@ -163,7 +222,8 @@ impl Engine {
                 if size.cols != self.terminal.cols()? {
                     self.clear_prompt()?;
                 }
-                self.terminal.resize(size.cols, size.rows, 0, 0)?;
+                self.terminal
+                    .resize(size.cols, size.rows, self.cell.0, self.cell.1)?;
                 self.reported_size = *size;
             }
         }
@@ -189,7 +249,7 @@ impl Engine {
         for chunk in bytes.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
             self.terminal.vt_write(chunk);
             if self.size()? != self.reported_size {
-                self.reported_size = refresh_geometry(&mut self.terminal)?;
+                self.reported_size = refresh_geometry(&mut self.terminal, self.cell)?;
             }
         }
         Ok(())
@@ -198,13 +258,16 @@ impl Engine {
     /// Drain queued effects. Query replies, clipboard writes, bells, and
     /// notifications must never escape offline replay.
     fn replies(&mut self, live: bool) -> Vec<Vec<u8>> {
-        self.terminal
-            .events()
-            .filter_map(|event| match event {
-                ghostty_vt::Event::PtyWrite(bytes) if live => Some(bytes),
-                _ => None,
-            })
-            .collect()
+        let events: Vec<_> = self.terminal.events().collect();
+        let mut replies = Vec::new();
+        for event in events {
+            match event {
+                ghostty_vt::Event::PtyWrite(bytes) if live => replies.push(bytes),
+                event if self.watch => self.effects.extend(effect(event)),
+                _ => {}
+            }
+        }
+        replies
     }
 
     /// Blank the shell prompt under the cursor before a width change, as kitty
@@ -315,6 +378,46 @@ impl Engine {
     }
 }
 
+/// A window-side effect of `event`, if it has one. Only OSC 52 writes reach
+/// the clipboard: OSC 5522 carries a program name and expects a reply the
+/// window cannot give.
+fn effect(event: ghostty_vt::Event) -> Option<Effect> {
+    match event {
+        ghostty_vt::Event::Bell => Some(Effect::Bell),
+        ghostty_vt::Event::ClipboardWrite(write) if write.name.is_empty() => {
+            let text = write
+                .contents
+                .iter()
+                .find(|content| content.mime.starts_with("text/plain"))
+                .or(write.contents.first())
+                .map(|content| String::from_utf8_lossy(&content.data).into_owned())
+                .unwrap_or_default();
+            Some(Effect::Clipboard {
+                text,
+                primary: write.location != ghostty_vt::terminal::ClipboardLocation::Standard,
+            })
+        }
+        ghostty_vt::Event::DesktopNotification { title, body } => {
+            Some(Effect::Notify { title, body })
+        }
+        _ => None,
+    }
+}
+
+/// Install the PNG decoder once per thread: Ghostty keeps it per thread.
+fn png_decoder() -> Result<()> {
+    thread_local! {
+        static SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !SET.get() {
+        ghostty_vt::kitty::graphics::set_png_decoder(Some(Box::new(
+            ghostty_vt::kitty::graphics::RustPngDecoder::new(),
+        )))?;
+        SET.set(true);
+    }
+    Ok(())
+}
+
 fn configure(terminal: &mut Terminal) -> Result<Size> {
     // Clipboard effects are unsupported. Deny at the protocol boundary so
     // acknowledged writes receive EPERM rather than a misleading DONE reply.
@@ -324,17 +427,21 @@ fn configure(terminal: &mut Terminal) -> Result<Size> {
     // Disk-backed history paging is a later milestone; memory is unbounded here.
     terminal.set_scrollback_max_bytes(None)?;
     terminal.set_scrollback_max_lines(None)?;
-    refresh_geometry(terminal)
+    // Kitty graphics, with PNG decoded on whichever thread writes output.
+    png_decoder()?;
+    terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
+    terminal.set_apc_max_bytes_kitty(Some(IMAGE_MAX_BYTES))?;
+    refresh_geometry(terminal, (0, 0))
 }
 
-fn refresh_geometry(terminal: &mut Terminal) -> Result<Size> {
+fn refresh_geometry(terminal: &mut Terminal, cell: (u32, u32)) -> Result<Size> {
     let size = Size::new(terminal.cols()?, terminal.rows()?)?;
     // The binding caches size-query geometry outside the serialized terminal.
     // A same-grid resize initializes/refreshes it without reflow. Preserve
     // synchronized-output mode, which the resize API otherwise clears even
     // when merely restoring a snapshot or refreshing callback geometry.
     let synchronized = terminal.mode(Mode::SYNC_OUTPUT)?;
-    terminal.resize(size.cols, size.rows, 0, 0)?;
+    terminal.resize(size.cols, size.rows, cell.0, cell.1)?;
     terminal.set_mode(Mode::SYNC_OUTPUT, synchronized)?;
     Ok(size)
 }

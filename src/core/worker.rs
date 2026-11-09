@@ -208,7 +208,7 @@ fn run_inner(
     let listener = UnixListener::bind(directory.join("worker.sock"))?;
     let _socket = SocketGuard(directory.join("worker.sock"));
     listener.set_nonblocking(true)?;
-    let pair = portable_pty::native_pty_system().openpty(pty_size(size))?;
+    let pair = portable_pty::native_pty_system().openpty(pty_size(size, (0, 0)))?;
     let master = pair.master;
     let raw = master
         .as_raw_fd()
@@ -266,6 +266,7 @@ fn run_inner(
         checked: Instant::now(),
         status_dirty: false,
         saved: Instant::now(),
+        cell: (0, 0),
     };
     owner.serve(listener)
 }
@@ -296,6 +297,8 @@ struct Owner<'a> {
     /// Status changed since the runtime was last saved.
     status_dirty: bool,
     saved: Instant,
+    /// A cell's size in pixels, from the attached window; 0 until one says.
+    cell: (u16, u16),
 }
 
 impl Owner<'_> {
@@ -495,10 +498,11 @@ impl Owner<'_> {
     fn sync_size(&mut self) -> Result<()> {
         let desired = self.session.size()?;
         let actual = self.master.get_size()?;
-        if actual.cols != desired.cols || actual.rows != desired.rows {
+        let wanted = pty_size(desired, self.cell);
+        if actual != wanted {
             self.runtime.resize_pending = true;
             self.persist_runtime()?;
-            self.master.resize(pty_size(desired))?;
+            self.master.resize(wanted)?;
         }
         if self.runtime.resize_pending {
             self.runtime.resize_pending = false;
@@ -590,6 +594,17 @@ impl Owner<'_> {
                     json!({ "size": self.session.size()?, "committed_sequence": self.session.sequence(), "applied": true }),
                 )
             }
+            Request::CellSize { width, height } => {
+                ensure!(
+                    (1..=512).contains(&width) && (1..=1024).contains(&height),
+                    "cell size out of range"
+                );
+                self.cell = (width, height);
+                self.session
+                    .set_cell_pixels(u32::from(width), u32::from(height))?;
+                self.sync_size()?;
+                Ok(json!({ "applied": true }))
+            }
             _ => bail!("unsupported worker operation"),
         }
     }
@@ -601,12 +616,13 @@ fn unix_millis() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-fn pty_size(size: Size) -> PtySize {
+/// The PTY's size, with pixels when a window gave its cell size.
+fn pty_size(size: Size, cell: (u16, u16)) -> PtySize {
     PtySize {
         cols: size.cols,
         rows: size.rows,
-        pixel_width: 0,
-        pixel_height: 0,
+        pixel_width: size.cols.saturating_mul(cell.0),
+        pixel_height: size.rows.saturating_mul(cell.1),
     }
 }
 
