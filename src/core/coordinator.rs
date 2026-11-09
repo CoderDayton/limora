@@ -323,13 +323,7 @@ fn handle<'a>(
                 );
             }
             let controller = if control {
-                let mut controllers = state.controllers.lock().unwrap();
-                if let Some(existing) = controllers.get(&id) {
-                    ensure!(
-                        Some(existing) == previous_token.as_ref(),
-                        "session already has an interactive controller"
-                    );
-                }
+                let mut controllers = claim_control(state, &id, previous_token.as_ref())?;
                 let token = uuid::Uuid::new_v4().to_string();
                 controllers.insert(id.clone(), token.clone());
                 Some(Controller {
@@ -344,6 +338,33 @@ fn handle<'a>(
         }
     };
     wire::write(stream, &Packet::Result { value })
+}
+
+/// How long a new controller waits for a closed one to be noticed: its
+/// stream sees the hang-up at its next heartbeat, every half second.
+const CONTROL_HANDOVER: Duration = Duration::from_secs(2);
+
+/// The controllers, locked, once `id` has none other than `previous`.
+fn claim_control<'a>(
+    state: &'a ContextState,
+    id: &str,
+    previous: Option<&String>,
+) -> Result<std::sync::MutexGuard<'a, HashMap<String, String>>> {
+    let deadline = Instant::now() + CONTROL_HANDOVER;
+    loop {
+        let controllers = state.controllers.lock().unwrap();
+        match controllers.get(id) {
+            Some(existing) if Some(existing) != previous => {
+                ensure!(
+                    Instant::now() < deadline,
+                    "session already has an interactive controller"
+                );
+            }
+            _ => return Ok(controllers),
+        }
+        drop(controllers);
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 struct Controller {

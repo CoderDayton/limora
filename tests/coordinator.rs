@@ -222,6 +222,30 @@ fn many_attached_panes_leave_room_for_requests() -> Result<()> {
 }
 
 #[test]
+fn a_closed_controller_does_not_block_the_next_one() -> Result<()> {
+    let harness = Harness::new()?;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        "stty -echo; IFS= read -r stop",
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    for _ in 0..3 {
+        let mut first = harness.attach(&id, None, true, None)?;
+        let token = ready(&mut first, &mut Replica::default())?;
+        ensure!(token.is_some(), "no token");
+        // A window closes or a pane remounts: the old connection goes, and
+        // the new one asks before the core has noticed.
+        drop(first);
+        let mut next = harness.attach(&id, None, true, None)?;
+        let token = ready(&mut next, &mut Replica::default())?;
+        ensure!(token.is_some(), "no token");
+    }
+    Ok(())
+}
+
+#[test]
 fn damaged_recordings_do_not_hide_healthy_sessions() -> Result<()> {
     let harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
