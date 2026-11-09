@@ -36,7 +36,7 @@ pub(super) struct Find {
     /// Why the text is not a valid regex.
     error: Option<String>,
     /// The include and exclude boxes are shown.
-    details: bool,
+    pub(super) details: bool,
     hits: Vec<Hit>,
     /// Files whose matches are folded away.
     folded: HashSet<PathBuf>,
@@ -189,7 +189,9 @@ impl Shell {
             div()
                 .id(id)
                 .h(zpx(28.))
-                .px(zpx(12.))
+                .px(zpx(10.))
+                .flex_none()
+                .whitespace_nowrap()
                 .flex()
                 .items_center()
                 .rounded(zpx(size::CONTROL_RADIUS - 2.))
@@ -233,7 +235,7 @@ impl Shell {
         div()
             .flex()
             .items_center()
-            .gap(zpx(6.))
+            .gap(zpx(2.))
             .child(self.chip(
                 "mode-names",
                 "Names",

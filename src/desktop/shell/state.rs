@@ -134,12 +134,15 @@ impl WindowState {
 const MIN_SIDE: f32 = 320.;
 /// The range a side panel is dragged within, in design pixels.
 pub(super) const MIN_PANEL: f32 = 200.;
+/// The files panel needs a little more for its toolbar.
+pub(super) const MIN_FILES: f32 = 210.;
 pub(super) const MAX_PANEL: f32 = 640.;
 
-/// `width` kept within the panel range; `default` when it is not a number.
-pub(super) fn panel_width(width: f32, default: f32) -> f32 {
+/// `width` kept from `min` to the panel maximum; `default` when it is not a
+/// number.
+pub(super) fn panel_width(width: f32, default: f32, min: f32) -> f32 {
     match width.is_finite() {
-        true => width.clamp(MIN_PANEL, MAX_PANEL),
+        true => width.clamp(min, MAX_PANEL),
         false => default,
     }
 }
@@ -417,10 +420,11 @@ mod tests {
 
     #[test]
     fn panel_widths_stay_in_range() {
-        assert_eq!(panel_width(300., 272.), 300.);
-        assert_eq!(panel_width(20., 272.), MIN_PANEL);
-        assert_eq!(panel_width(5000., 272.), MAX_PANEL);
-        assert_eq!(panel_width(f32::NAN, 272.), 272.);
+        assert_eq!(panel_width(300., 272., MIN_PANEL), 300.);
+        assert_eq!(panel_width(20., 272., MIN_PANEL), MIN_PANEL);
+        assert_eq!(panel_width(205., 312., MIN_FILES), MIN_FILES);
+        assert_eq!(panel_width(5000., 272., MIN_PANEL), MAX_PANEL);
+        assert_eq!(panel_width(f32::NAN, 272., MIN_PANEL), 272.);
         let state: State = serde_json::from_str(r#"{"sidebar_width": 10}"#).unwrap();
         assert_eq!(state.sidebar_width, 10.);
         assert_eq!(state.files_width, State::default().files_width);

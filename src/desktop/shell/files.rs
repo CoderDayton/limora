@@ -1,17 +1,25 @@
 //! The Files card: the session's directory as an expandable tree.
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
-    components::{SNAPPY, card_header, chevron, glyph, line, meta, mix, panel, tip, zpx},
+    components::{
+        SNAPPY, card_header, chevron, glyph, icon_button, line, menu, menu_item, meta, mix, panel,
+        tip, zpx,
+    },
     file_drag::DraggedFile,
     git_diff::Source,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
 use gpui::{
-    AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
+    AnimationExt, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Window, deferred, div,
     prelude::FluentBuilder,
 };
+
+/// Narrower than this, the Files toolbar's buttons fold into a ⋯ menu.
+const TOOLS_INLINE: f32 = 300.;
+/// The ⋯ menu's width.
+const MENU_WIDTH: f32 = 240.;
 
 /// The colour of a file's git letter.
 pub(in crate::desktop) fn badge_tint(badge: Badge) -> u32 {
@@ -135,14 +143,25 @@ impl Shell {
     }
 
     /// The row of tools under the search: what to match on the left, the
-    /// buttons that act on the list on the right.
+    /// buttons that act on the list on the right. A panel too narrow for
+    /// both folds the buttons into a ⋯ menu.
     fn files_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let narrow = self.files_width < TOOLS_INLINE;
+        let row = div()
             .flex()
             .items_center()
-            .gap(zpx(4.))
-            .child(div().flex_1().min_w_0().child(self.find_modes(cx)))
-            .child(self.filters_button(cx))
+            .gap(zpx(if narrow { 0. } else { 4. }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.find_modes(cx)),
+            );
+        if narrow {
+            return row.child(self.files_more(cx));
+        }
+        row.child(self.filters_button(cx))
             .child(self.action_button(
                 "collapse-files",
                 icon::COLLAPSE,
@@ -160,6 +179,68 @@ impl Shell {
                 cx,
                 |this, _, cx| this.refresh(cx),
             ))
+    }
+
+    /// The ⋯ button holding the toolbar's buttons, and its menu while open.
+    fn files_more(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.files_menu;
+        let item = |id: &'static str,
+                    glyph_path: &'static str,
+                    text: &'static str,
+                    action: fn(&mut Self, &mut Context<Self>)| {
+            menu_item(id, glyph_path, text, false).on_click(cx.listener(move |this, _, _, cx| {
+                this.files_menu = false;
+                action(this, cx);
+                cx.notify();
+            }))
+        };
+        let filters = if self.find.details {
+            "Hide filters"
+        } else {
+            "Filter files"
+        };
+        let popup = menu("files-menu", MENU_WIDTH)
+            .child(item(
+                "files-menu-filters",
+                icon::FILTER,
+                filters,
+                |this, _| {
+                    this.find.details = !this.find.details;
+                },
+            ))
+            .child(item(
+                "files-menu-collapse",
+                icon::COLLAPSE,
+                "Collapse all folders",
+                |this, cx| {
+                    this.expanded.clear();
+                    this.refresh(cx);
+                },
+            ))
+            .child(item(
+                "files-menu-refresh",
+                icon::REFRESH,
+                "Reload the file list",
+                |this, cx| this.refresh(cx),
+            ));
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                icon_button("files-more", icon::MORE)
+                    .when(!open, |button| button.tooltip("More"))
+                    .toggled(open || self.find.details)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.files_menu = !this.files_menu;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |more| {
+                more.child(
+                    deferred(div().absolute().top(zpx(32.)).right_0().child(popup))
+                        .with_priority(2),
+                )
+            })
     }
 
     /// The tabs that switch the card between the tree and the changes.

@@ -221,6 +221,8 @@ pub(super) struct Shell {
     usage_open: bool,
     /// The sidebar's help menu is open.
     help_menu: bool,
+    /// The Files panel's ⋯ menu is open.
+    files_menu: bool,
     /// The sidebar row under the pointer, by element id, for its fill.
     row_hover: Option<SharedString>,
     /// The provider whose limits the usage popover lists in full.
@@ -317,8 +319,16 @@ impl Shell {
             sidebar: saved.sidebar,
             // "Open on launch" off starts with the panel closed.
             files: saved.files && settings.flag("files.open"),
-            sidebar_width: state::panel_width(saved.sidebar_width, theme::size::SIDEBAR),
-            files_width: state::panel_width(saved.files_width, theme::size::FILES),
+            sidebar_width: state::panel_width(
+                saved.sidebar_width,
+                theme::size::SIDEBAR,
+                state::MIN_PANEL,
+            ),
+            files_width: state::panel_width(
+                saved.files_width,
+                theme::size::FILES,
+                state::MIN_FILES,
+            ),
             refreshes: 0,
             space_path: None,
             unfolded: HashSet::new(),
@@ -375,6 +385,7 @@ impl Shell {
             usage_loading: false,
             usage_open: false,
             help_menu: false,
+            files_menu: false,
             row_hover: None,
             space_edit: None,
             settings_ui: settings_view::SettingsUi::default(),

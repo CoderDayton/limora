@@ -114,11 +114,11 @@ impl Shell {
         } else {
             f32::from(bounds.right() - x)
         };
-        let (width, default) = match *event.drag(cx) {
-            DraggedEdge::Sidebar => (&mut self.sidebar_width, size::SIDEBAR),
-            DraggedEdge::Files => (&mut self.files_width, size::FILES),
+        let (width, default, min) = match *event.drag(cx) {
+            DraggedEdge::Sidebar => (&mut self.sidebar_width, size::SIDEBAR, state::MIN_PANEL),
+            DraggedEdge::Files => (&mut self.files_width, size::FILES, state::MIN_FILES),
         };
-        let next = state::panel_width(pixels / scale, default);
+        let next = state::panel_width(pixels / scale, default, min);
         if next != *width {
             *width = next;
             cx.notify();
@@ -168,7 +168,7 @@ impl Render for Shell {
             .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
             .when(
-                self.space_menu.is_some() || self.usage_open || self.help_menu,
+                self.space_menu.is_some() || self.usage_open || self.help_menu || self.files_menu,
                 |shell| {
                     shell.child(
                         deferred(
@@ -181,6 +181,7 @@ impl Render for Shell {
                                     this.space_menu = None;
                                     this.usage_open = false;
                                     this.help_menu = false;
+                                    this.files_menu = false;
                                     cx.notify();
                                 })),
                         )
