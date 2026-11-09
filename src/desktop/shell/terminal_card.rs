@@ -14,7 +14,7 @@ use super::{
     tabs::{Rect, Tab},
 };
 use crate::desktop::{
-    components::{card, hover_button, keep_focus, line, zpx},
+    components::{card, dot, hover_button, keep_focus, line, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{
@@ -172,6 +172,10 @@ impl Shell {
             })
             .child(layout_glyph(tab, active))
             .child(self.tab_name(&selector, active, cx))
+            .children(
+                self.tab_light(index, cx)
+                    .map(|tint| dot(tint).size(zpx(7.))),
+            )
             .when(count > 1, |tab| tab.child(count_chip(count)))
             .child(
                 // Takes no room until the pointer is over an inactive tab.

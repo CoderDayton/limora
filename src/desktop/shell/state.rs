@@ -41,6 +41,9 @@ pub(super) struct State {
     pub files_width: f32,
     /// Folders expanded in Files.
     pub expanded: BTreeSet<PathBuf>,
+    /// Per session, the newest finished agent report the user has seen
+    /// (Unix milliseconds); a newer one is unread.
+    pub seen: BTreeMap<String, u64>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -60,6 +63,7 @@ impl Default for State {
             sidebar_width: crate::desktop::theme::size::SIDEBAR,
             files_width: crate::desktop::theme::size::FILES,
             expanded: BTreeSet::new(),
+            seen: BTreeMap::new(),
             other: Map::new(),
         }
     }
@@ -186,6 +190,7 @@ pub(super) fn prune(state: &mut State, root: &Path, keep: &str) {
     state.space_focus.retain(|_, pane| exists(pane));
     state.maximized = state.maximized.take().filter(|pane| exists(pane));
     state.closed.retain(|pane| recorded(root, pane));
+    state.seen.retain(|pane, _| exists(pane));
 }
 
 /// Whether `pane` names a recording folder directly under `root`.

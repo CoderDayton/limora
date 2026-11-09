@@ -138,9 +138,9 @@ impl Render for Shell {
                         cx.listener(|this, event, window, cx| this.drag_edge(event, window, cx)),
                     ),
             )
-            .child(self.status_bar())
+            .child(self.status_bar(cx))
             // Under any menu, a click elsewhere closes it.
-            .when(self.space_menu.is_some(), |shell| {
+            .when(self.space_menu.is_some() || self.usage_open, |shell| {
                 shell.child(
                     deferred(
                         div()
@@ -150,10 +150,23 @@ impl Render for Shell {
                             .occlude()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.space_menu = None;
+                                this.usage_open = false;
                                 cx.notify();
                             })),
                     )
                     .with_priority(1),
+                )
+            })
+            .when(self.usage_open, |shell| {
+                shell.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .right(zpx(size::GAP))
+                            .bottom(zpx(size::FOOTER + 4.))
+                            .child(self.usage_popover(cx)),
+                    )
+                    .with_priority(2),
                 )
             })
             .children(

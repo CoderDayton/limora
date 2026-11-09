@@ -223,6 +223,11 @@ impl Client {
         self.phase
     }
 
+    /// What programs in the session report, as of the last heartbeat.
+    pub fn status(&self) -> &crate::terminal::status::Records {
+        &self.replica.status
+    }
+
     pub fn engine(&self) -> Option<&Engine> {
         self.replica.engine.as_ref()
     }

@@ -1,0 +1,233 @@
+//! What agents report in each session (OSC 7501), and which finished results
+//! the user has not looked at yet.
+use super::Shell;
+use crate::desktop::{
+    theme::{self, color},
+    workspace::Session,
+};
+use crate::terminal::status::{Kind, Records, State};
+use gpui::{App, Context, Hsla, Window};
+
+/// A session's agent as the chrome shows it: its most urgent record.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Agent {
+    pub state: State,
+    pub kind: Option<Kind>,
+    pub progress: Option<u8>,
+    pub msg: Option<String>,
+    /// Finished after the user last looked at the session.
+    pub unread: bool,
+    pub at: u64,
+}
+
+impl Agent {
+    /// Ranked with what the user has seen, so a seen result never hides a
+    /// working record.
+    fn of(records: &Records, seen: u64) -> Option<Self> {
+        records
+            .iter()
+            .map(|(_, record)| Self {
+                state: record.state,
+                kind: record.kind,
+                progress: record.progress,
+                msg: record.msg.clone(),
+                unread: record.finished() && record.at > seen,
+                at: record.at,
+            })
+            .max_by_key(|agent| (agent.rank(), agent.at))
+    }
+
+    /// Order for the Agents row: needs you, unread results, working, the rest.
+    pub fn rank(&self) -> u8 {
+        match (self.state, self.unread) {
+            (State::Blocked, _) => 4,
+            (_, true) => 3,
+            (State::Working, _) => 2,
+            _ => 1,
+        }
+    }
+
+    /// Whether the user should look: blocked, or an unread result.
+    pub fn wants_you(&self) -> bool {
+        self.rank() >= 3
+    }
+
+    /// The light beside the session; none once nothing is going on.
+    pub fn tint(&self) -> Option<Hsla> {
+        Some(color(match (self.state, self.unread) {
+            (State::Blocked, _) => theme::WARN,
+            (State::Error, true) => theme::DANGER,
+            (_, true) => theme::ACCENT,
+            (State::Working, _) => theme::OK,
+            _ => return None,
+        }))
+    }
+
+    pub fn label(&self) -> String {
+        match self.state {
+            State::Blocked => match self.kind {
+                Some(Kind::Permission) => "needs permission",
+                Some(Kind::Question) => "has a question",
+                Some(Kind::Auth) => "needs sign-in",
+                None => "needs you",
+            }
+            .into(),
+            State::Working => match self.progress {
+                Some(progress) => format!("working {progress}%"),
+                None => "working".into(),
+            },
+            State::Done => "done".into(),
+            State::Error => "failed".into(),
+            // An unread idle is a turn that just finished.
+            State::Idle if self.unread => "done".into(),
+            State::Idle => "idle".into(),
+        }
+    }
+
+    /// The label, then the agent's own message.
+    pub fn line(&self) -> String {
+        match &self.msg {
+            Some(msg) => format!("{} · {msg}", self.label()),
+            None => self.label(),
+        }
+    }
+}
+
+impl Shell {
+    /// The freshest records for `session`: its pane's heartbeat while one is
+    /// attached, else the last refresh.
+    fn records<'a>(&'a self, session: &'a Session, cx: &'a App) -> &'a Records {
+        self.panes
+            .get(&session.selector)
+            .map_or(&session.status, |pane| pane.view.read(cx).agent_status())
+    }
+
+    pub(super) fn agent(&self, session: &Session, cx: &App) -> Option<Agent> {
+        let seen = self.seen.get(&session.selector).copied().unwrap_or(0);
+        Agent::of(self.records(session, cx), seen)
+    }
+
+    /// Every session with an agent, most urgent first.
+    pub(super) fn agents<'a>(&'a self, cx: &App) -> Vec<(&'a Session, Agent)> {
+        let mut agents: Vec<(&Session, Agent)> = self
+            .snapshot
+            .spaces
+            .iter()
+            .flat_map(|space| &space.sessions)
+            .filter_map(|session| Some((session, self.agent(session, cx)?)))
+            .collect();
+        agents.sort_by_key(|(_, agent)| std::cmp::Reverse((agent.rank(), agent.at)));
+        agents
+    }
+
+    /// The light of the most urgent agent among a tab's panes.
+    pub(super) fn tab_light(&self, index: usize, cx: &App) -> Option<Hsla> {
+        self.tabs[index]
+            .panes()
+            .into_iter()
+            .filter_map(|pane| self.agent(self.snapshot.session(pane)?.1, cx))
+            .max_by_key(|agent| (agent.rank(), agent.at))
+            .and_then(|agent| agent.tint())
+    }
+
+    /// The focused session's results count as seen while the window is in
+    /// front.
+    pub(super) fn see_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() {
+            return;
+        }
+        let finished = self.panes.get(&self.focus).and_then(|pane| {
+            let view = pane.view.read(cx);
+            view.agent_status().finished_at()
+        });
+        let finished = finished.or_else(|| {
+            let (_, session) = self.snapshot.session(&self.focus)?;
+            session.status.finished_at()
+        });
+        let Some(finished) = finished else {
+            return;
+        };
+        if finished > self.seen.get(&self.focus).copied().unwrap_or(0) {
+            self.seen.insert(self.focus.clone(), finished);
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::status::{Record, Report};
+
+    fn records(state: State, at: u64) -> Records {
+        serde_json::from_value(serde_json::json!({ "": Record {
+            state, kind: None, progress: None, app: None, title: None, msg: None,
+            ended_turn: false, at,
+        } }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_result_is_unread_until_seen() {
+        let done = records(State::Done, 10);
+        assert!(Agent::of(&done, 9).unwrap().unread);
+        assert!(!Agent::of(&done, 10).unwrap().unread);
+        // A seen result goes quiet; a working agent never counts as unread.
+        assert_eq!(Agent::of(&done, 10).unwrap().tint(), None);
+        assert!(!Agent::of(&records(State::Working, 10), 0).unwrap().unread);
+        assert_eq!(Agent::of(&Records::default(), 0), None);
+    }
+
+    #[test]
+    fn a_turn_ending_in_idle_is_an_unread_result() {
+        let mut records = Records::default();
+        let report = |state| Report {
+            id: None,
+            state: Some(state),
+            kind: None,
+            progress: None,
+            app: None,
+            title: None,
+            msg: None,
+        };
+        records.apply(report(State::Working), 1);
+        records.apply(report(State::Idle), 2);
+        let agent = Agent::of(&records, 0).unwrap();
+        assert!(agent.unread && agent.wants_you());
+        assert_eq!(
+            (agent.label(), agent.tint()),
+            ("done".into(), Some(color(theme::ACCENT)))
+        );
+        let seen = Agent::of(&records, 2).unwrap();
+        assert_eq!((seen.label(), seen.tint()), ("idle".into(), None));
+    }
+
+    #[test]
+    fn a_seen_result_does_not_hide_a_working_record() {
+        let mut records = Records::default();
+        let report = |id: &str, state| Report {
+            id: Some(id.into()).filter(|id: &String| !id.is_empty()),
+            state: Some(state),
+            kind: None,
+            progress: None,
+            app: None,
+            title: None,
+            msg: None,
+        };
+        records.apply(report("old", State::Done), 1);
+        records.apply(report("", State::Working), 5);
+        let agent = Agent::of(&records, 1).unwrap();
+        assert_eq!(agent.state, State::Working);
+        assert_eq!(agent.tint(), Some(color(theme::OK)));
+    }
+
+    #[test]
+    fn blocked_agents_rank_first() {
+        let blocked = Agent::of(&records(State::Blocked, 1), 0).unwrap();
+        let unread = Agent::of(&records(State::Done, 5), 0).unwrap();
+        let working = Agent::of(&records(State::Working, 9), 0).unwrap();
+        assert!(blocked.rank() > unread.rank() && unread.rank() > working.rank());
+        assert!(blocked.wants_you() && unread.wants_you() && !working.wants_you());
+        assert_eq!(blocked.label(), "needs you");
+    }
+}

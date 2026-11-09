@@ -153,7 +153,7 @@ bar fixed along the bottom edge.
   sessions, and leaves the folder on disk; sessions that started before the
   removal never bring the space back. Fields in `spaces.json` this build does
   not know are kept, so newer per-space settings survive an older build. The
-  Agents row stays at 0 until agents report status.
+  Agents row counts sessions whose agent reports status (see Agent status).
 - **Tabs** each hold one or more panes, one session per pane. Every running
   session gets a tab of its own unless its pane was closed. A tab shows a
   small glyph of its layout with the focused pane filled, the focused pane's
@@ -292,6 +292,55 @@ remains available while paused.
 Final checkpoint and exit-metadata failures also pause and retry. The worker stays
 connected, preserves the observed exit code, and publishes `exited` only after the
 final writes succeed; an already saved checkpoint does not need to be written again.
+
+### Agent status
+
+Programs report what they are doing through the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501): idle, working, blocked (with `permission`, `question` or `auth`),
+done or error, with an optional message and progress. The worker answers the
+protocol's feature query, so Claude Code (2.1.295 and later), Codex and
+OpenCode 2 report on their own; OpenCode 1.x does not and has no status. An
+idle report that replaces working or blocked counts as a finished turn, since
+some programs, OpenCode 2 among them, report idle rather than done. Reports are
+saved with the session and appear as `process.status` in `status`, keyed by
+record id (`""` is the
+
+Working, blocked and idle records end with their program: on exit, at the next
+shell prompt (`OSC 133;A`), or within half a second of the reporting process
+group disappearing. Each record keeps its own reporter, so one program ending
+leaves another's status; a report read after its program exited, with the
+shell back in front, goes to that program. Done and error stay until replaced or cleared. A program
+that reports nothing has no status, which is not the same as idle.
+`tests/fixtures/fake-agent.sh` runs one scripted turn for trying this by hand.
+Status changes alone are saved at most ten times a second.
+
+The window shows each session's most urgent record beside it in the sidebar
+and on its tab: amber while it needs you, green while it works, and the
+accent (red for an error) for a result you have not seen. A result counts as
+seen once its session is focused with the window in front; that is kept in
+`state.json`. The Agents row counts reporting sessions, shows how many are
+waiting on you (or, with none, how many results are new), and opens the one
+that most needs you.
+
+The title a program sets (Claude Code's and Codex's conversation titles) is
+saved with its session as `process.title`, so the sidebar and tabs keep it for
+sessions not open in the window and across restarts. A name you give a tab
+still wins.
+
+### Plan usage
+
+The right end of the status bar shows the plan usage of the accounts Claude
+Code and Codex are signed in with: for each, the 5-hour and weekly windows as
+stacked bars, their shares, and when the tightest resets. A model's own limit
+(such as Fable) joins them past 70%. Clicking it opens every limit with its
+reset time. Usage is read every five minutes, on refresh, and when the popover
+opens on data over a minute old. It uses the token in
+`~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and `~/.codex/auth.json`
+(or `$CODEX_HOME`), sent only to `api.anthropic.com` and `chatgpt.com` through
+`curl` with the headers on its stdin; tokens are never saved or logged. A
+provider that is not signed in is left out. Claude Code on macOS keeps its
+token in the keychain, which this does not read.
 
 ## Try a durable recording
 

@@ -21,7 +21,7 @@ use super::{
     },
     worker::protocol::{MAX_INPUT, Request as WorkerRequest},
 };
-use crate::terminal::{Engine, Size, codec_id, presentation};
+use crate::terminal::{Engine, Size, codec_id, presentation, status::Records};
 
 #[derive(Clone, Default)]
 struct Bookmark {
@@ -37,6 +37,8 @@ pub struct Replica {
     snapshot: Option<(i64, Vec<u8>)>,
     connected: bool,
     awaiting_ready: bool,
+    /// What programs report, as of the last heartbeat or end.
+    pub(crate) status: Records,
 }
 
 impl Replica {
@@ -153,9 +155,26 @@ impl Replica {
                     .apply(&event.event)?;
                 cursor.sequence = event.sequence;
             }
-            Packet::Heartbeat { sequence, .. }
-            | Packet::End { sequence, .. }
-            | Packet::Offline { sequence, .. } => {
+            Packet::Heartbeat {
+                sequence,
+                ref process,
+            }
+            | Packet::End {
+                sequence,
+                ref process,
+            }
+            | Packet::Offline {
+                sequence,
+                ref process,
+            } => {
+                self.status = process
+                    .as_ref()
+                    .and_then(|process| serde_json::from_value(process["status"].clone()).ok())
+                    .unwrap_or_default();
+                // A worker gone offline took its programs with it.
+                if matches!(packet, Packet::Offline { .. }) {
+                    self.status.program_ended();
+                }
                 ensure!(
                     self.connected
                         && self
@@ -199,8 +218,12 @@ impl Delivery {
                     Packet::Offline { .. } => Update::Ended { offline: true },
                     _ => Update::Pending,
                 };
+                let status = replica.status.clone();
                 replica.apply(packet)?;
-                update
+                match update {
+                    Update::Pending if replica.status != status => Update::Changed,
+                    update => update,
+                }
             }
             Err(error) => {
                 replica.disconnected();

@@ -12,6 +12,7 @@ mod settings;
 mod shell;
 mod spaces;
 mod theme;
+mod usage;
 mod workspace;
 
 use crate::{
@@ -664,6 +665,11 @@ impl TerminalView {
             reported: engine.and_then(|engine| engine.reported_directory()),
             title: engine.and_then(|engine| engine.title()),
         }
+    }
+
+    /// What programs in the session report, as of the last heartbeat.
+    fn agent_status(&self) -> &crate::terminal::status::Records {
+        self.client.status()
     }
 
     /// The title the program set, without building a whole [`Status`].

@@ -5,6 +5,7 @@
 //! `sidebar`, `terminal_card`, `files`, and `status_bar`, with the
 //! `add_space` dialog over them).
 mod add_space;
+mod agents;
 mod display;
 mod empty_pane;
 mod files;
@@ -21,6 +22,7 @@ mod state;
 mod status_bar;
 mod tabs;
 mod terminal_card;
+mod usage_bar;
 mod zoom;
 
 use super::{
@@ -68,6 +70,8 @@ enum Rename {
 /// A tab's terminal, kept attached while hidden so switching back is instant.
 struct Pane {
     view: Entity<TerminalView>,
+    /// The agent status last shown, so only a change re-renders the chrome.
+    status: crate::terminal::status::Records,
     _subscriptions: [Subscription; 2],
 }
 
@@ -156,6 +160,17 @@ pub(super) struct Shell {
     writer: state::Writer,
     save_pending: bool,
     _persist: [Subscription; 3],
+    /// Per session, the newest finished agent report the user has seen.
+    seen: HashMap<String, u64>,
+    /// Results count as seen only while the window is in front.
+    _activation: Subscription,
+    /// Plan usage per signed-in provider, as last read.
+    usage: Vec<crate::desktop::usage::Usage>,
+    usage_loading: bool,
+    usage_open: bool,
+    /// The provider whose limits the usage popover lists in full.
+    usage_detail: Option<crate::desktop::usage::Provider>,
+    usage_focus: gpui::FocusHandle,
 }
 
 pub(super) use handoff::{Message, folder_session, send as hand_off};
@@ -229,6 +244,7 @@ impl Shell {
             focus.clone(),
             Pane {
                 view: terminal.clone(),
+                status: Default::default(),
                 _subscriptions: subscriptions,
             },
         )]);
@@ -287,12 +303,21 @@ impl Shell {
             cwds: Default::default(),
             save_pending: false,
             _persist: persist,
+            seen: saved.seen.into_iter().collect(),
+            _activation: cx
+                .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
+            usage: Vec::new(),
+            usage_loading: false,
+            usage_open: false,
+            usage_detail: None,
+            usage_focus: cx.focus_handle(),
         };
         // A tiled tab shows all its panes at once.
         for pane in tab_mates {
             shell.attached(&pane, window, cx);
         }
         shell.listen(window, cx);
+        shell.poll_usage(cx);
         shell
     }
 
@@ -311,6 +336,7 @@ impl Shell {
             sidebar_width: self.sidebar_width,
             files_width: self.files_width,
             expanded: self.expanded.iter().cloned().collect(),
+            seen: self.seen.clone().into_iter().collect(),
             other: self.state_other.clone(),
         }
     }
@@ -396,11 +422,19 @@ impl Shell {
         // pane's status, and hidden panes follow its size.
         let key = selector.to_owned();
         let observe = cx.observe_in(&terminal, window, move |this, terminal, window, cx| {
+            let records = terminal.read(cx).agent_status();
+            if let Some(pane) = this.panes.get_mut(&key)
+                && pane.status != *records
+            {
+                pane.status = records.clone();
+                cx.notify();
+            }
             if this.terminal.as_ref() != Some(&terminal) {
                 // A split's other panes still name their headers.
                 this.note_title(&key, &terminal, cx);
                 return;
             }
+            this.see_focus(window, cx);
             this.share_size(terminal.read(cx).size(), cx);
             let status = terminal.read(cx).status();
             if status != this.status {

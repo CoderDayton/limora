@@ -5,13 +5,13 @@ use crate::desktop::{
     paths::{shorten, tilde},
     theme::{self, color, icon, size},
 };
-use gpui::{IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
 
 /// The directory shows at most this many characters.
 const PATH_CHARS: usize = 32;
 
 impl Shell {
-    pub(super) fn status_bar(&self) -> impl IntoElement {
+    pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let git = &self.snapshot.git;
         let notice = self.error.clone().or_else(|| self.status.notice.clone());
         let directory = self.cwd().map(|cwd| {
@@ -28,7 +28,7 @@ impl Shell {
             .flex_none()
             // The directory chip's own padding lines its icon up with the edge.
             .pl(zpx(8.))
-            .pr(zpx(16.))
+            .pr(zpx(6.))
             .flex()
             .items_center()
             .gap(zpx(16.))
@@ -70,5 +70,6 @@ impl Shell {
                         .child(format!("zoom {:.0}%", self.settings.ui_zoom() * 100.)),
                 )
             })
+            .children(self.usage_meter(cx))
     }
 }

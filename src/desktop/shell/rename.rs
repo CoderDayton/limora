@@ -13,10 +13,19 @@ use gpui::{
 use std::path::{Path, PathBuf};
 
 impl Shell {
+    /// A session's name: the user's, else the title its program set (live
+    /// in an open pane, else the one saved with the session), else the
+    /// program.
     pub(super) fn tab_label(&self, session: &workspace::Session) -> String {
+        let title = self
+            .titles
+            .get(&session.selector)
+            .map(String::as_str)
+            .unwrap_or(&session.title);
+        let title = names::without_folder(title, &session.cwd);
         names::label(
             self.names.get(&session.selector).map(String::as_str),
-            self.titles.get(&session.selector).map(String::as_str),
+            Some(title),
             &session.program,
         )
         .to_owned()

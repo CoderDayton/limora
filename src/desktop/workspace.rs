@@ -3,6 +3,7 @@
 //! Gathered off the UI thread.
 use super::spaces as store;
 use crate::core::coordinator::{self, wire::Request};
+use crate::terminal::status::Records;
 use git2::{DiffOptions, Repository, Status, StatusOptions};
 use serde_json::Value;
 use std::{
@@ -39,6 +40,11 @@ pub struct Session {
     pub pid: Option<u32>,
     /// The program in front on its terminal, such as `claude` inside `zsh`.
     pub foreground: Option<String>,
+    /// What programs in it report through OSC 7501.
+    pub status: Records,
+    /// The window title the program last set, such as an agent's
+    /// conversation title; empty when none.
+    pub title: String,
     created: SystemTime,
 }
 
@@ -405,6 +411,11 @@ fn session(entry: &Value) -> Option<Session> {
         .filter_map(Value::as_str)
         .collect();
     let shell = interactive_shell(&program, &args);
+    let mut status: Records = serde_json::from_value(process["status"].clone()).unwrap_or_default();
+    // Nothing still works or waits in a session whose program is gone.
+    if state != State::Live {
+        status.program_ended();
+    }
     let created = entry["directory"]
         .as_str()
         .and_then(|directory| std::fs::metadata(directory).ok())
@@ -420,6 +431,8 @@ fn session(entry: &Value) -> Option<Session> {
         shell,
         pid,
         foreground,
+        status,
+        title: process["title"].as_str().unwrap_or_default().to_owned(),
         created,
     })
 }
@@ -909,6 +922,23 @@ mod tests {
             State::Ended
         );
         assert_eq!(session(&entry(true, "running")).unwrap().program, "zsh");
+    }
+
+    #[test]
+    fn only_a_live_session_keeps_working_statuses() {
+        let entry = |connected: bool| {
+            json!({ "name": "s", "connected": connected, "last_process": {
+                "phase": "running", "cwd": "/tmp", "command": ["/usr/bin/zsh"],
+                "status": { "": { "state": "working", "at": 1 },
+                            "review": { "state": "done", "at": 2 } } } })
+        };
+        let ids = |connected| -> Vec<String> {
+            let session = session(&entry(connected)).unwrap();
+            session.status.iter().map(|(id, _)| id.to_owned()).collect()
+        };
+        assert_eq!(ids(true), ["", "review"]);
+        // After a reboot nothing can still be working; the result stays.
+        assert_eq!(ids(false), ["review"]);
     }
 
     #[test]

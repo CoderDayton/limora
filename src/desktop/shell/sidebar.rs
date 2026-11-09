@@ -3,6 +3,7 @@
 //! are one-line rows.
 use super::{
     Rename, Shell,
+    agents::Agent,
     format::{program_badge, short_age, state_tint},
     space_drag::DraggedSpace,
 };
@@ -13,9 +14,9 @@ use crate::desktop::{
     workspace::{self, Session, Space, State},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
-    prelude::FluentBuilder,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    deferred, div, prelude::FluentBuilder,
 };
 use std::path::Path;
 
@@ -52,20 +53,22 @@ fn fine(text: impl Into<SharedString>) -> Div {
 }
 
 /// A closed space's running count: green for live sessions, amber when only
-/// recovered ones remain, nothing when none run.
-fn space_status(space: &Space) -> Option<Div> {
+/// recovered ones remain, nothing when none run. An agent wanting the user
+/// lends its light instead.
+fn space_status(space: &Space, attention: Option<Hsla>) -> Option<Div> {
     let (count, tint) = match (space.count(State::Live), space.count(State::Recovered)) {
         (0, 0) => return None,
-        (0, recovered) => (recovered, theme::WARN),
-        (live, _) => (live, theme::OK),
+        (0, recovered) => (recovered, color(theme::WARN)),
+        (live, _) => (live, color(theme::OK)),
     };
+    let tint = attention.unwrap_or(tint);
     Some(
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(zpx(5.))
-            .child(dot(color(tint)).size(zpx(6.)))
+            .child(dot(tint).size(zpx(6.)))
             .child(fine(count.to_string())),
     )
 }
@@ -96,24 +99,55 @@ fn session_badge(session: &Session, detached: bool) -> Div {
         )
 }
 
-/// Stays at 0 until agents report status.
-fn agents_row() -> impl IntoElement {
-    div()
-        .mx(zpx(8.))
-        .mt(zpx(8.))
-        .h(zpx(size::ROW))
-        .px(zpx(10.))
-        .flex()
-        .items_center()
-        .gap(zpx(8.))
-        .text_color(color(theme::SUBTLE))
-        .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
-        .child(div().flex_1().child("Agents"))
-        .child(dot(color(theme::FAINT)))
-        .child(meta("0").flex_none())
-}
-
 impl Shell {
+    /// How many sessions run a reporting agent, lit by the most urgent.
+    /// Clicking opens the one that most wants the user.
+    fn agents_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let agents = self.agents(cx);
+        let first = agents.first();
+        let tint = first
+            .and_then(|(_, agent)| agent.tint())
+            .unwrap_or(color(theme::FAINT));
+        // Agents blocked on you, else results you have not looked at.
+        let count =
+            |wanted: fn(&Agent) -> bool| agents.iter().filter(|(_, agent)| wanted(agent)).count();
+        let blocked = count(|agent| agent.state == crate::terminal::status::State::Blocked);
+        let unread = count(|agent| agent.unread);
+        let waiting = match (blocked, unread) {
+            (0, 0) => None,
+            (0, unread) => Some(format!("{unread} new")),
+            (blocked, _) => Some(format!("{blocked} waiting")),
+        };
+        let target = first.map(|(session, _)| session.selector.clone());
+        div()
+            .id("agents")
+            .mx(zpx(8.))
+            .mt(zpx(8.))
+            .h(zpx(size::ROW))
+            .px(zpx(10.))
+            .flex()
+            .items_center()
+            .gap(zpx(8.))
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .text_color(color(theme::SUBTLE))
+            .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
+            .child(div().flex_1().child("Agents"))
+            .when_some(waiting, |row, waiting| {
+                row.child(fine(waiting).text_color(tint))
+            })
+            .child(dot(tint))
+            .child(meta(agents.len().to_string()).flex_none())
+            .when_some(target, |row, target| {
+                row.cursor_pointer()
+                    .hover(|row| row.bg(color(theme::RAISED)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open(target.clone(), window, cx)
+                        }),
+                    )
+            })
+    }
+
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.current_space().map(|space| space.path.clone());
         let dragging = self.space_drag(cx).map(|drag| drag.source.clone());
@@ -134,7 +168,7 @@ impl Shell {
             .collect();
         let body = card(false)
             .child(self.brand(cx))
-            .child(agents_row())
+            .child(self.agents_row(cx))
             .child(
                 div()
                     .mt(zpx(10.))
@@ -248,7 +282,7 @@ impl Shell {
             .hover(|row| row.bg(color(theme::RAISED)))
             .child(space_badge(&space.name, TILE))
             .child(div().flex_1().min_w_0().child(name))
-            .children(space_status(space))
+            .children(space_status(space, self.space_attention(space, cx)))
             .child(self.space_more(index, space, group, cx));
         let row = self.space_actions(row, index, space, selected, size::SPACE_ROW, cx);
         let row = self.drag_source(row, space, cx);
@@ -436,6 +470,17 @@ impl Shell {
         }))
     }
 
+    /// The light of the space's most urgent agent that wants the user.
+    fn space_attention(&self, space: &Space, cx: &gpui::App) -> Option<Hsla> {
+        space
+            .sessions
+            .iter()
+            .filter_map(|session| self.agent(session, cx))
+            .filter(|agent| agent.wants_you())
+            .max_by_key(|agent| (agent.rank(), agent.at))
+            .and_then(|agent| agent.tint())
+    }
+
     /// The open space's sessions with their tab's number: those in tabs in
     /// strip and pane order, then running ones in no tab. Ended sessions show
     /// only while a tab holds them.
@@ -461,6 +506,27 @@ impl Shell {
         list
     }
 
+    /// The line under a session's name, the light beside it, and the line's
+    /// tint: its agent's state while one reports, else where it runs.
+    fn session_under(
+        &self,
+        space: &Space,
+        session: &Session,
+        cx: &gpui::App,
+    ) -> (String, Option<Hsla>, Option<Hsla>) {
+        let Some(agent) = self.agent(session, cx) else {
+            let place = place(space, &session.cwd);
+            let under = match session.state {
+                State::Live => format!("{place} · {}", short_age(session.age())),
+                State::Recovered => format!("recovered · {place}"),
+                State::Ended => format!("ended · {place}"),
+            };
+            return (under, None, None);
+        };
+        let light = agent.tint();
+        (agent.line(), light, light.filter(|_| agent.wants_you()))
+    }
+
     /// A session in the open space: its program, name over where it is, and
     /// its tab's number. One in no tab is dimmed; clicking opens it in a tab.
     fn session_row(
@@ -474,13 +540,7 @@ impl Shell {
         let active = session.selector == self.focus || session.id == self.focus;
         let selector = session.selector.clone();
         let group = SharedString::from(format!("session-{selector}"));
-        let place = place(space, &session.cwd);
-        let age = short_age(session.age());
-        let under = match session.state {
-            State::Live => format!("{place} · {age}"),
-            State::Recovered => format!("recovered · {place}"),
-            State::Ended => format!("ended · {place}"),
-        };
+        let (under, light, under_tint) = self.session_under(space, session, cx);
         let tint = if active {
             theme::TEXT
         } else if session.state == State::Ended || tab.is_none() {
@@ -520,8 +580,13 @@ impl Shell {
                             .text_color(color(tint))
                             .child(self.tab_label(session)),
                     )
-                    .child(fine(under)),
+                    .child(
+                        fine(under)
+                            .truncate()
+                            .when_some(under_tint, |line, tint| line.text_color(tint)),
+                    ),
             )
+            .children(light.map(|tint| dot(tint).size(zpx(8.))))
             .children(tab.map(|number| fine(number.to_string()).flex_none()))
             .when(session.state != State::Ended, |row| {
                 row.child(

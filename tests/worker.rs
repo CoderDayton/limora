@@ -465,3 +465,123 @@ fn live_size_reports_and_clipboard_denials_reach_the_program() -> Result<()> {
     Session::open_read_only(&live.directory.join("session.db"))?.verify()?;
     Ok(())
 }
+
+impl Live {
+    /// The program's root status record, as the worker saved it.
+    fn status(&self) -> Result<Value> {
+        let view = self.view()?;
+        Ok(view
+            .last_process
+            .map_or(Value::Null, |runtime| runtime["status"][""].clone()))
+    }
+
+    fn wait_state(&self, state: &str) -> Result<Value> {
+        wait(|| Ok(self.status()?["state"] == state))
+            .with_context(|| format!("status never became {state}"))?;
+        self.status()
+    }
+}
+
+#[test]
+fn the_title_a_program_sets_is_saved_with_the_session() -> Result<()> {
+    let live = Live::start(r"printf '\033]2;Fix the tests\007'; echo titled; sleep 30")?;
+    live.wait_text("titled")?;
+    wait(|| {
+        Ok(live
+            .view()?
+            .last_process
+            .is_some_and(|runtime| runtime["title"] == "Fix the tests"))
+    })
+    .context("title never saved")
+}
+
+#[test]
+fn a_reporting_agent_is_answered_and_its_status_saved() -> Result<()> {
+    let agent = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-agent.sh");
+    let live = Live::start(&format!("{agent} 0.4"))?;
+    live.wait_text("status: supported")?;
+    let working = live.wait_state("working")?;
+    assert_eq!(working["progress"], 30);
+    assert_eq!(working["app"], "fake-agent");
+    let blocked = live.wait_state("blocked")?;
+    assert_eq!(blocked["kind"], "permission");
+    assert_eq!(blocked["msg"], "Run the test suite?");
+    // The progress of the earlier report does not carry over.
+    assert!(live.wait_state("working")?.get("progress").is_none());
+    live.wait_exit()?;
+    // Done outlives the program that reported it.
+    let done = live.status()?;
+    assert_eq!(done["state"], "done");
+    assert_eq!(done["msg"], "Wrote 3 files");
+    assert!(done["at"].as_u64().is_some());
+    Ok(())
+}
+
+#[test]
+fn a_live_status_ends_with_its_program_without_a_prompt() -> Result<()> {
+    // Job control gives the reporting program its own process group, as an
+    // interactive shell would. Nothing marks a prompt when it exits.
+    let live = Live::start(
+        r#"set -m; sh -c "printf '\033]7501;state=working\007'; sleep 0.3"; printf 'back\n'; sleep 5"#,
+    )?;
+    live.wait_state("working")?;
+    live.wait_text("back")?;
+    wait(|| Ok(live.status()?.is_null()))?;
+    assert_eq!(live.view()?.last_process.unwrap()["phase"], "running");
+    Ok(())
+}
+
+#[test]
+fn one_program_ending_leaves_another_programs_status() -> Result<()> {
+    let live = Live::start(concat!(
+        "set -m; ",
+        r#"sh -c "printf '\033]7501;state=working:id=a\007'; sleep 0.6"; "#,
+        r#"sh -c "printf '\033]7501;state=working:id=b\007'; printf 'second\n'; sleep 30""#,
+    ))?;
+    let record = |id: &str| -> Result<Value> {
+        Ok(live
+            .view()?
+            .last_process
+            .map_or(Value::Null, |runtime| runtime["status"][id].clone()))
+    };
+    live.wait_text("second")?;
+    wait(|| Ok(record("a")?.is_null() && record("b")?["state"] == "working"))
+        .context("the first program's status should end with it, the second's stay")?;
+    // The second program is still running, so its status holds.
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(record("b")?["state"], "working");
+    Ok(())
+}
+
+#[test]
+fn a_status_ends_when_its_program_exits_before_the_worker_reads_it() -> Result<()> {
+    // The report and the exit can land before the worker looks at the
+    // terminal; the program was seen in front earlier, so it is credited.
+    let live = Live::start(concat!(
+        "set -m; ",
+        r#"sh -c "printf 'start\n'; sleep 0.4; printf '\033]7501;state=working\007'"; "#,
+        // `read` waits in the shell itself, so the shell stays in front.
+        "printf 'back\\n'; read wait",
+    ))?;
+    live.wait_text("back")?;
+    // The report may be saved after `back` shows (saves are paced) or never
+    // (when the worker reads it after the exit). Either way it is gone once
+    // a reporter check has run.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        live.status()?.is_null(),
+        "status stayed after its program exited"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_last_of_a_burst_of_reports_is_saved() -> Result<()> {
+    // Paced saving must still land the final report while the program runs.
+    let live = Live::start(
+        r#"i=0; while [ $i -le 100 ]; do printf '\033]7501;state=working:progress=%d\007' $i; i=$((i+1)); done; printf 'sent\n'; sleep 5"#,
+    )?;
+    live.wait_text("sent")?;
+    wait(|| Ok(live.status()?["progress"] == 100))?;
+    Ok(())
+}

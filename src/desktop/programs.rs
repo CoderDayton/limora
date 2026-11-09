@@ -20,8 +20,7 @@ const PROGRAMS: &[(&[&str], &[u8])] = &[
     // Agents
     (&["claude"], icon!("claude.svg")),
     (&["codex"], icon!("codex.svg")),
-    (&["opencode"], icon!("opencode.svg")),
-    (&["opencode2"], icon!("opencode2.svg")),
+    (&["opencode", "opencode2"], icon!("opencode2.svg")),
     (&["hermes"], icon!("hermes.svg")),
     (&["pi"], icon!("pi.svg")),
     (&["omp"], icon!("omp.svg")),

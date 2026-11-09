@@ -2,6 +2,7 @@
 
 #[cfg(unix)]
 pub(crate) mod presentation;
+pub mod status;
 #[cfg(unix)]
 pub mod surface;
 
@@ -80,6 +81,18 @@ pub fn codec_id() -> String {
 pub struct Engine {
     terminal: Terminal,
     reported_size: Size,
+    /// Live output only; replay never answers or reports.
+    status: status::Scanner,
+}
+
+/// What live output asks of the worker.
+#[derive(Debug, Default)]
+pub(crate) struct Live {
+    /// Bytes for the program, in the order its queries came.
+    pub replies: Vec<Vec<u8>>,
+    pub signals: Vec<status::Signal>,
+    /// The window title after the event; empty when none is set.
+    pub title: String,
 }
 
 impl Engine {
@@ -95,6 +108,7 @@ impl Engine {
         Ok(Self {
             terminal,
             reported_size,
+            status: status::Scanner::default(),
         })
     }
 
@@ -109,6 +123,7 @@ impl Engine {
         Ok(Self {
             terminal,
             reported_size,
+            status: status::Scanner::default(),
         })
     }
 
@@ -116,24 +131,33 @@ impl Engine {
         self.apply_with_replies(event, false).map(|_| ())
     }
 
-    pub(crate) fn apply_live(&mut self, event: &Event) -> Result<Vec<Vec<u8>>> {
+    pub(crate) fn apply_live(&mut self, event: &Event) -> Result<Live> {
         self.apply_with_replies(event, true)
     }
 
-    fn apply_with_replies(&mut self, event: &Event, live: bool) -> Result<Vec<Vec<u8>>> {
+    fn apply_with_replies(&mut self, event: &Event, live: bool) -> Result<Live> {
         event.validate()?;
+        let mut effects = Live::default();
         match event {
             Event::Output(bytes) => {
-                // The pinned engine changes columns on SM/RM and mode restore
-                // (CSI h/l/r). Split at those action boundaries so a query later
-                // in this same batch sees the new geometry. This also handles
-                // sequences split across events without introducing a VT parser.
-                for chunk in bytes.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
-                    self.terminal.vt_write(chunk);
-                    if self.size()? != self.reported_size {
-                        self.reported_size = refresh_geometry(&mut self.terminal)?;
+                let found = if live {
+                    self.status.scan(bytes)
+                } else {
+                    Vec::new()
+                };
+                // Feed up to each status sequence, so a status reply follows
+                // the replies to queries before it and precedes later ones.
+                let mut start = 0;
+                for (end, signal) in found {
+                    self.write(&bytes[start..end])?;
+                    effects.replies.extend(self.replies(live));
+                    if signal == status::Signal::Query {
+                        effects.replies.push(status::REPLY.to_vec());
                     }
+                    effects.signals.push(signal);
+                    start = end;
                 }
+                self.write(&bytes[start..])?;
             }
             Event::Resize(size) => {
                 if size.cols != self.terminal.cols()? {
@@ -143,16 +167,7 @@ impl Engine {
                 self.reported_size = *size;
             }
         }
-        // Query replies, clipboard writes, bells, and notifications must never
-        // escape offline replay. Live PTY effects need a separate execution path.
-        let replies = self
-            .terminal
-            .events()
-            .filter_map(|event| match event {
-                ghostty_vt::Event::PtyWrite(bytes) if live => Some(bytes),
-                _ => None,
-            })
-            .collect();
+        effects.replies.extend(self.replies(live));
         ensure!(
             !self.terminal.has_vt_processing_error()?,
             "terminal processing failed; reopen from the durable journal"
@@ -160,7 +175,36 @@ impl Engine {
         // Also enforce the invariant during journal replay, so verification
         // cannot report success for a terminal that inspection would reject.
         self.size()?;
-        Ok(replies)
+        if live {
+            effects.title = self.terminal.title()?.to_owned();
+        }
+        Ok(effects)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        // The pinned engine changes columns on SM/RM and mode restore
+        // (CSI h/l/r). Split at those action boundaries so a query later
+        // in this same batch sees the new geometry. This also handles
+        // sequences split across events without introducing a VT parser.
+        for chunk in bytes.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
+            self.terminal.vt_write(chunk);
+            if self.size()? != self.reported_size {
+                self.reported_size = refresh_geometry(&mut self.terminal)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drain queued effects. Query replies, clipboard writes, bells, and
+    /// notifications must never escape offline replay.
+    fn replies(&mut self, live: bool) -> Vec<Vec<u8>> {
+        self.terminal
+            .events()
+            .filter_map(|event| match event {
+                ghostty_vt::Event::PtyWrite(bytes) if live => Some(bytes),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Blank the shell prompt under the cursor before a width change, as kitty
@@ -315,15 +359,44 @@ mod tests {
     fn size_reports_work_on_creation_and_after_restore_without_resetting_modes() -> Result<()> {
         let mut engine = Engine::new(Size::new(80, 24)?)?;
         let query = Event::Output(b"\x1b[18t".to_vec());
-        assert_eq!(engine.apply_live(&query)?.concat(), b"\x1b[8;24;80t");
+        assert_eq!(
+            engine.apply_live(&query)?.replies.concat(),
+            b"\x1b[8;24;80t"
+        );
         engine.apply(&Event::Output(b"\x1b[?2026h\x1b[18".to_vec()))?;
         let mut restored = Engine::restore(&engine.snapshot()?)?;
         assert!(restored.terminal.mode(Mode::SYNC_OUTPUT)?);
         assert_eq!(
-            restored.apply_live(&Event::Output(b"t".to_vec()))?.concat(),
+            restored
+                .apply_live(&Event::Output(b"t".to_vec()))?
+                .replies
+                .concat(),
             b"\x1b[8;24;80t"
         );
         assert!(restored.terminal.mode(Mode::SYNC_OUTPUT)?);
+        Ok(())
+    }
+
+    #[test]
+    fn status_queries_are_answered_in_order_and_only_live() -> Result<()> {
+        // Claude Code sends the status query, then a cursor report as a
+        // sentinel: the status reply has to arrive first.
+        let probe = b"\x1b[6n\x1b]7501;?\x1b\\\x1b[6n\x1b]7501;state=working:app=claude-code\x07";
+        let mut engine = Engine::new(Size::new(80, 24)?)?;
+        let live = engine.apply_live(&Event::Output(probe.to_vec()))?;
+        assert_eq!(
+            live.replies.concat(),
+            [&b"\x1b[1;1R"[..], status::REPLY, b"\x1b[1;1R"].concat()
+        );
+        assert!(matches!(
+            live.signals.as_slice(),
+            [status::Signal::Query, status::Signal::Report(report)]
+                if report.state == Some(status::State::Working)
+        ));
+        // Replay neither answers nor reports.
+        let mut replay = Engine::new(Size::new(80, 24)?)?;
+        replay.apply(&Event::Output(probe.to_vec()))?;
+        assert_eq!(replay.view()?, engine.view()?);
         Ok(())
     }
 
@@ -336,7 +409,12 @@ mod tests {
             let mut replies = Vec::new();
             for bytes in [&stream[..cut], &stream[cut..]] {
                 if !bytes.is_empty() {
-                    replies.extend(engine.apply_live(&Event::Output(bytes.to_vec()))?.concat());
+                    replies.extend(
+                        engine
+                            .apply_live(&Event::Output(bytes.to_vec()))?
+                            .replies
+                            .concat(),
+                    );
                 }
             }
             assert_eq!(
@@ -411,6 +489,7 @@ mod tests {
         ] {
             let replies = engine
                 .apply_live(&Event::Output(transaction.as_bytes().to_vec()))?
+                .replies
                 .concat();
             assert_eq!(
                 replies,
@@ -420,6 +499,7 @@ mod tests {
             assert_eq!(
                 engine
                     .apply_live(&Event::Output(b"\x1b[6n".to_vec()))?
+                    .replies
                     .concat(),
                 b"\x1b[1;1R"
             );

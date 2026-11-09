@@ -62,9 +62,28 @@ pub(super) fn edit(draft: &mut String, key: &str, typed: Option<&str>) -> bool {
     }
 }
 
+/// A title without the ` | folder` Codex appends for the session's folder.
+pub(super) fn without_folder<'a>(title: &'a str, cwd: &Path) -> &'a str {
+    cwd.file_name()
+        .and_then(|folder| folder.to_str())
+        .and_then(|folder| title.strip_suffix(folder)?.strip_suffix(" | "))
+        .unwrap_or(title)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_is_cut_from_agent_titles() {
+        let cwd = Path::new("/src/limora");
+        assert_eq!(without_folder("Fix tests | limora", cwd), "Fix tests");
+        assert_eq!(
+            without_folder("Fix tests | other", cwd),
+            "Fix tests | other"
+        );
+        assert_eq!(without_folder("limora", cwd), "limora");
+    }
 
     #[test]
     fn custom_name_wins_then_title_then_program() {

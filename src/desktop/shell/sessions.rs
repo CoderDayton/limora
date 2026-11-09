@@ -280,6 +280,7 @@ impl Shell {
         self.terminal = Some(terminal);
         self.launcher = false;
         self.error = None;
+        self.see_focus(window, cx);
         self.reveal_pane();
         self.refresh(cx);
         // A kept pane may already show its shell's exit.
@@ -301,6 +302,7 @@ impl Shell {
                     Self::attach(&self.root, selector, &self.settings, window, cx);
                 let pane = Pane {
                     view: view.clone(),
+                    status: Default::default(),
                     _subscriptions: subscriptions,
                 };
                 self.panes.insert(selector.to_owned(), pane);
