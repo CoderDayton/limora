@@ -177,13 +177,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The space's last tab, else its newest running session not closed.
-        let tab = self
-            .tabs
-            .iter()
-            .rev()
-            .find(|tab| tab.space.as_ref() == Some(&path))
-            .map(|tab| tab.focus.clone());
+        // The pane last focused there, else the space's last tab, else its
+        // newest running session not closed.
+        let last = self.space_focus.get(&path).map(String::as_str);
+        let tab = super::handoff::pick(&path, last, &self.tabs, |_| true);
         let pick = tab.or_else(|| {
             self.snapshot
                 .spaces

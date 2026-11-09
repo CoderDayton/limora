@@ -4,19 +4,22 @@
 //! A tab shows its panes one of two ways over the same tree: tiled, splitting
 //! the area in nested rows and columns, or scrolling, as full-height columns
 //! in reading order on a strip that scrolls sideways.
+use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Mode {
     #[default]
     Tiled,
     Scrolling,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Axis {
     /// Side by side.
     Row,
@@ -24,11 +27,26 @@ pub(super) enum Axis {
     Column,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Layout {
     Pane(String),
     /// Always two or more parts, none of them a split along the same axis.
-    Split(Axis, Vec<Layout>),
+    Split(Axis, Vec<Part>),
+}
+
+/// A split's part. Its share of the split is its weight over the sum of
+/// its siblings' weights.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Part {
+    pub weight: f32,
+    pub layout: Layout,
+}
+
+impl Part {
+    fn new(layout: Layout) -> Self {
+        Self { weight: 1., layout }
+    }
 }
 
 /// A pane's place in its tab, as fractions of the tab's area.
@@ -40,15 +58,22 @@ pub(super) struct Rect {
     pub h: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Tab {
-    /// Stays with the tab as others open and close around it.
+    /// Stays with the tab as others open and close around it; per run.
+    #[serde(skip, default = "next_id")]
     pub id: u64,
     pub layout: Layout,
     pub focus: String,
+    #[serde(default)]
     pub mode: Mode,
     /// The space it belongs to; unknown until its first session is seen.
     pub space: Option<PathBuf>,
+}
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Layout {
@@ -56,35 +81,44 @@ impl Layout {
     pub fn panes(&self) -> Vec<&str> {
         match self {
             Layout::Pane(selector) => vec![selector],
-            Layout::Split(_, parts) => parts.iter().flat_map(Layout::panes).collect(),
+            Layout::Split(_, parts) => parts.iter().flat_map(|part| part.layout.panes()).collect(),
         }
     }
 
     pub fn contains(&self, selector: &str) -> bool {
         match self {
             Layout::Pane(pane) => pane == selector,
-            Layout::Split(_, parts) => parts.iter().any(|part| part.contains(selector)),
+            Layout::Split(_, parts) => parts.iter().any(|part| part.layout.contains(selector)),
         }
     }
 
-    /// Put `new` right after the pane `at`, along `axis`.
+    /// Put `new` right after the pane `at`, along `axis`, in half its room.
     fn split(&mut self, at: &str, new: String, axis: Axis) -> bool {
         match self {
             Layout::Pane(pane) if pane == at => {
                 let old = Layout::Pane(std::mem::take(pane));
-                *self = Layout::Split(axis, vec![old, Layout::Pane(new)]);
+                *self = Layout::Split(axis, vec![Part::new(old), Part::new(Layout::Pane(new))]);
                 true
             }
             Layout::Pane(_) => false,
             Layout::Split(own, parts) => {
-                let Some(index) = parts.iter().position(|part| part.contains(at)) else {
+                let Some(index) = parts.iter().position(|part| part.layout.contains(at)) else {
                     return false;
                 };
-                if *own == axis && parts[index] == Layout::Pane(at.to_owned()) {
-                    parts.insert(index + 1, Layout::Pane(new));
+                if *own == axis && parts[index].layout == Layout::Pane(at.to_owned()) {
+                    let half = parts[index].weight / 2.;
+                    parts[index].weight = half;
+                    let layout = Layout::Pane(new);
+                    parts.insert(
+                        index + 1,
+                        Part {
+                            weight: half,
+                            layout,
+                        },
+                    );
                     true
                 } else {
-                    parts[index].split(at, new, axis)
+                    parts[index].layout.split(at, new, axis)
                 }
             }
         }
@@ -97,32 +131,49 @@ impl Layout {
         };
         let found = match parts
             .iter()
-            .position(|part| *part == Layout::Pane(selector.to_owned()))
+            .position(|part| part.layout == Layout::Pane(selector.to_owned()))
         {
             Some(index) => {
-                parts.remove(index);
+                // The part taking its place, as focus does, takes its room.
+                let gone = parts.remove(index);
+                let heir = index.min(parts.len() - 1);
+                parts[heir].weight += gone.weight;
                 true
             }
-            None => parts.iter_mut().any(|part| part.remove(selector)),
+            None => parts.iter_mut().any(|part| part.layout.remove(selector)),
         };
         if found {
-            // A part that collapsed into a split along this axis joins it.
+            // A part that collapsed into a split along this axis joins it,
+            // each of its parts keeping its share of the whole.
             let axis = *axis;
             *parts = std::mem::take(parts)
                 .into_iter()
-                .flat_map(|part| match part {
-                    Layout::Split(inner, inner_parts) if inner == axis => inner_parts,
-                    part => vec![part],
+                .flat_map(|part| match part.layout {
+                    Layout::Split(inner, inner_parts) if inner == axis => {
+                        let inner_shares = shares(&inner_parts);
+                        inner_parts
+                            .into_iter()
+                            .zip(inner_shares)
+                            .map(|(inner, share)| Part {
+                                weight: share * part.weight,
+                                layout: inner.layout,
+                            })
+                            .collect()
+                    }
+                    layout => vec![Part {
+                        weight: part.weight,
+                        layout,
+                    }],
                 })
                 .collect();
             if parts.len() == 1 {
-                *self = parts.remove(0);
+                *self = parts.remove(0).layout;
             }
         }
         found
     }
 
-    /// Each pane's area, with a split's parts sharing it equally.
+    /// Each pane's area, with a split's parts sharing it by weight.
     pub fn rects(&self) -> Vec<(&str, Rect)> {
         let mut out = Vec::new();
         self.place(Rect::WHOLE, &mut out);
@@ -133,9 +184,10 @@ impl Layout {
         match self {
             Layout::Pane(selector) => out.push((selector, area)),
             Layout::Split(axis, parts) => {
-                let share = 1. / parts.len() as f32;
-                for (index, part) in parts.iter().enumerate() {
-                    part.place(area.part(*axis, index as f32 * share, share), out);
+                let mut at = 0.;
+                for (part, share) in parts.iter().zip(shares(parts)) {
+                    part.layout.place(area.part(*axis, at, share), out);
+                    at += share;
                 }
             }
         }
@@ -149,7 +201,7 @@ impl Layout {
                     *pane = next;
                 }
             }
-            Layout::Split(_, parts) => parts.iter_mut().for_each(|part| part.refill(panes)),
+            Layout::Split(_, parts) => parts.iter_mut().for_each(|part| part.layout.refill(panes)),
         }
     }
 
@@ -158,9 +210,82 @@ impl Layout {
         match self {
             Layout::Pane(pane) if pane == from => *pane = to.to_owned(),
             Layout::Pane(_) => {}
-            Layout::Split(_, parts) => parts.iter_mut().for_each(|part| part.rename(from, to)),
+            Layout::Split(_, parts) => parts
+                .iter_mut()
+                .for_each(|part| part.layout.rename(from, to)),
         }
     }
+
+    /// Move divider `index`, between parts `index` and `index + 1` of the
+    /// split at `path`, to `at`: a fraction of that split along its axis.
+    /// Both parts keep at least `min` of it.
+    pub fn resize(&mut self, path: &[usize], index: usize, at: f32, min: f32) -> bool {
+        let Some(parts) = self.parts_at(path) else {
+            return false;
+        };
+        if index + 1 >= parts.len() || !at.is_finite() {
+            return false;
+        }
+        let shares = shares(parts);
+        let before: f32 = shares[..index].iter().sum();
+        let pair = shares[index] + shares[index + 1];
+        // Too little room for two minimums: the pair splits within it.
+        let min = min.min(pair / 2.);
+        let first = (at - before).clamp(min, pair - min);
+        for (part, share) in parts.iter_mut().zip(shares) {
+            part.weight = share;
+        }
+        parts[index].weight = first;
+        parts[index + 1].weight = pair - first;
+        true
+    }
+
+    /// Share the split at `path` equally again.
+    pub fn even(&mut self, path: &[usize]) -> bool {
+        let Some(parts) = self.parts_at(path) else {
+            return false;
+        };
+        parts.iter_mut().for_each(|part| part.weight = 1.);
+        true
+    }
+
+    /// Whether every split has two or more parts, as editing assumes.
+    fn sound(&self) -> bool {
+        match self {
+            Layout::Pane(_) => true,
+            Layout::Split(_, parts) => {
+                parts.len() >= 2 && parts.iter().all(|part| part.layout.sound())
+            }
+        }
+    }
+
+    /// The parts of the split reached by taking part `path[0]`, then
+    /// `path[1]` within it, and so on.
+    fn parts_at(&mut self, path: &[usize]) -> Option<&mut Vec<Part>> {
+        let mut node = self;
+        for &step in path {
+            node = match node {
+                Layout::Split(_, parts) => &mut parts.get_mut(step)?.layout,
+                Layout::Pane(_) => return None,
+            };
+        }
+        match node {
+            Layout::Split(_, parts) => Some(parts),
+            Layout::Pane(_) => None,
+        }
+    }
+}
+
+/// Each part's fraction of its split; equal when the weights are unusable.
+pub(super) fn shares(parts: &[Part]) -> Vec<f32> {
+    let total: f32 = parts.iter().map(|part| part.weight.max(0.)).sum();
+    if !(total.is_finite() && total > 0.) {
+        return vec![1. / parts.len() as f32; parts.len()];
+    }
+    parts
+        .iter()
+        .map(|part| part.weight.max(0.) / total)
+        .collect()
 }
 
 impl Rect {
@@ -191,9 +316,8 @@ impl Rect {
 
 impl Tab {
     pub fn new(selector: String, space: Option<PathBuf>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             layout: Layout::Pane(selector.clone()),
             focus: selector,
             mode: Mode::default(),
@@ -203,6 +327,11 @@ impl Tab {
 
     pub fn panes(&self) -> Vec<&str> {
         self.layout.panes()
+    }
+
+    /// Whether a tab read from disk keeps the shape the rest relies on.
+    pub fn sound(&self) -> bool {
+        self.layout.sound() && self.contains(&self.focus)
     }
 
     pub fn contains(&self, selector: &str) -> bool {
@@ -253,6 +382,17 @@ impl Tab {
             self.focus = after[index.min(after.len() - 1)].to_owned();
         }
         true
+    }
+
+    /// Keep only the panes `keep` accepts. Returns whether any is left.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let gone: Vec<String> = self
+            .panes()
+            .into_iter()
+            .filter(|pane| !keep(pane))
+            .map(str::to_owned)
+            .collect();
+        gone.iter().all(|pane| self.remove(pane))
     }
 
     /// The pane `step` places after the focused one, wrapping around.
@@ -310,26 +450,42 @@ mod tests {
         Layout::Pane(selector.into())
     }
 
+    fn split(axis: Axis, parts: Vec<(f32, Layout)>) -> Layout {
+        Layout::Split(
+            axis,
+            parts
+                .into_iter()
+                .map(|(weight, layout)| Part { weight, layout })
+                .collect(),
+        )
+    }
+
     #[test]
-    fn splitting_the_same_way_adds_siblings_and_another_way_nests() {
+    fn splitting_halves_the_pane_and_another_way_nests() {
         let mut tab = Tab::new("a".into(), None);
         tab.split("b".into(), Axis::Row);
         assert_eq!(tab.focus, "b");
         tab.split("c".into(), Axis::Row);
         assert_eq!(
             tab.layout,
-            Layout::Split(Axis::Row, vec![pane("a"), pane("b"), pane("c")])
+            split(
+                Axis::Row,
+                vec![(1., pane("a")), (0.5, pane("b")), (0.5, pane("c"))]
+            )
         );
         tab.focus = "b".into();
         tab.split("d".into(), Axis::Column);
         assert_eq!(
             tab.layout,
-            Layout::Split(
+            split(
                 Axis::Row,
                 vec![
-                    pane("a"),
-                    Layout::Split(Axis::Column, vec![pane("b"), pane("d")]),
-                    pane("c"),
+                    (1., pane("a")),
+                    (
+                        0.5,
+                        split(Axis::Column, vec![(1., pane("b")), (1., pane("d"))])
+                    ),
+                    (0.5, pane("c")),
                 ]
             )
         );
@@ -344,11 +500,21 @@ mod tests {
         tab.split("d".into(), Axis::Row);
         // Row[a, Column[b, Row[c, d]]]
         assert!(tab.remove("b"));
-        // The column collapsed into Row[c, d], which merges into the outer row.
+        // The column collapsed into Row[c, d], which merges into the outer row
+        // keeping each pane's width.
         assert_eq!(
             tab.layout,
-            Layout::Split(Axis::Row, vec![pane("a"), pane("c"), pane("d")])
+            split(
+                Axis::Row,
+                vec![(1., pane("a")), (0.5, pane("c")), (0.5, pane("d"))]
+            )
         );
+        assert!(tab.remove("d"));
+        assert_eq!(
+            tab.layout,
+            split(Axis::Row, vec![(1., pane("a")), (1., pane("c"))])
+        );
+        tab.split("d".into(), Axis::Row);
         assert_eq!(tab.focus, "d");
         assert!(tab.remove("d"));
         assert_eq!(tab.focus, "c");
@@ -358,16 +524,62 @@ mod tests {
     }
 
     #[test]
-    fn rects_share_each_split_equally() {
+    fn rects_follow_the_weights() {
         let mut tab = Tab::new("a".into(), None);
         tab.split("b".into(), Axis::Row);
         tab.split("c".into(), Axis::Column);
-        let rects = tab.layout.rects();
-        let at = |name: &str| rects.iter().find(|(pane, _)| *pane == name).unwrap().1;
         let rect = |x, y, w, h| Rect { x, y, w, h };
-        assert_eq!(at("a"), rect(0., 0., 0.5, 1.));
-        assert_eq!(at("b"), rect(0.5, 0., 0.5, 0.5));
-        assert_eq!(at("c"), rect(0.5, 0.5, 0.5, 0.5));
+        let at = |tab: &Tab, name: &str| {
+            let rects = tab.layout.rects();
+            rects.iter().find(|(pane, _)| *pane == name).unwrap().1
+        };
+        assert_eq!(at(&tab, "a"), rect(0., 0., 0.5, 1.));
+        assert_eq!(at(&tab, "b"), rect(0.5, 0., 0.5, 0.5));
+        assert_eq!(at(&tab, "c"), rect(0.5, 0.5, 0.5, 0.5));
+        assert!(tab.layout.resize(&[], 0, 0.25, 0.1));
+        assert_eq!(at(&tab, "a"), rect(0., 0., 0.25, 1.));
+        assert_eq!(at(&tab, "b"), rect(0.25, 0., 0.75, 0.5));
+    }
+
+    #[test]
+    fn resizing_moves_one_divider_and_keeps_a_minimum() {
+        let mut layout = split(
+            Axis::Row,
+            vec![(1., pane("a")), (1., pane("b")), (2., pane("c"))],
+        );
+        // Divider 1 sits between b and c, at 0.5; c is half the row.
+        assert!(layout.resize(&[], 1, 0.6, 0.1));
+        let shares = |layout: &Layout| match layout {
+            Layout::Split(_, parts) => parts.iter().map(|part| part.weight).collect::<Vec<_>>(),
+            Layout::Pane(_) => Vec::new(),
+        };
+        let close = |got: Vec<f32>, want: [f32; 3]| {
+            got.iter()
+                .zip(want)
+                .all(|(got, want)| (got - want).abs() < 1e-5)
+        };
+        assert!(close(shares(&layout), [0.25, 0.35, 0.4]));
+        // Past the next divider it stops at the minimum.
+        assert!(layout.resize(&[], 1, 0.99, 0.1));
+        assert!(close(shares(&layout), [0.25, 0.65, 0.1]));
+        // Too little room for two minimums: the pair splits within it.
+        assert!(layout.resize(&[], 1, 0.5, 0.45));
+        assert!(close(shares(&layout), [0.25, 0.375, 0.375]));
+        assert!(!layout.resize(&[], 2, 0.5, 0.1));
+        assert!(!layout.resize(&[0], 0, 0.5, 0.1));
+    }
+
+    #[test]
+    fn a_restored_tab_is_sound_only_with_whole_splits() {
+        let mut tab = Tab::new("a".into(), None);
+        tab.split("b".into(), Axis::Row);
+        assert!(tab.sound());
+        tab.layout = split(Axis::Row, vec![(1., pane("b"))]);
+        assert!(!tab.sound());
+        tab.layout = split(Axis::Row, Vec::new());
+        assert!(!tab.sound());
+        tab.layout = pane("a");
+        assert!(!tab.sound());
     }
 
     #[test]
@@ -393,11 +605,14 @@ mod tests {
         assert!(tab.move_pane("c", "a"));
         assert_eq!(
             tab.layout,
-            Layout::Split(
+            split(
                 Axis::Row,
                 vec![
-                    pane("c"),
-                    Layout::Split(Axis::Column, vec![pane("a"), pane("b")])
+                    (1., pane("c")),
+                    (
+                        1.,
+                        split(Axis::Column, vec![(1., pane("a")), (1., pane("b"))])
+                    )
                 ]
             )
         );

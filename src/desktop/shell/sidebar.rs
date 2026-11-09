@@ -180,7 +180,7 @@ impl Shell {
                         this.drop_space(dragged, cx)
                     })),
             );
-        body.w(zpx(size::SIDEBAR)).flex_none()
+        body.w(zpx(self.sidebar_width)).flex_none()
     }
 
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {

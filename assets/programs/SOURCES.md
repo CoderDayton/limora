@@ -15,10 +15,4 @@ Based on official marks, recoloured and padded:
 - `bash`, `zsh`, `nu`: from [Simple Icons](https://simpleicons.org)
   (15.0.0, CC0-1.0).
 
-Redrawn after the official mark in its own green and blue, with strokes thick
-enough for icon size: `fish`.
-
-Drawn for Limora: `claude`, `hermes`, `pi`, `omp`, `aider`,
-`crush`, `droid`, `pwsh`, `terminal`.
-
 The marks belong to their owners and identify their programs only.

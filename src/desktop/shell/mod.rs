@@ -9,6 +9,7 @@ mod display;
 mod empty_pane;
 mod files;
 mod format;
+mod handoff;
 mod layout;
 mod panes;
 mod rename;
@@ -16,6 +17,7 @@ mod sessions;
 mod sidebar;
 mod space_drag;
 mod space_menu;
+mod state;
 mod status_bar;
 mod tabs;
 mod terminal_card;
@@ -45,6 +47,8 @@ const REFRESH: Duration = Duration::from_secs(3);
 const CWD_POLL: Duration = Duration::from_millis(250);
 /// How often to look for a monitor change that came with no bounds change.
 const DISPLAY_POLL: Duration = Duration::from_secs(1);
+/// The longest a change waits before `state.json` is written.
+const SAVE_DELAY: Duration = Duration::from_millis(300);
 
 /// The open dialog; one at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +98,9 @@ pub(super) struct Shell {
     expanded: HashSet<PathBuf>,
     sidebar: bool,
     files: bool,
+    /// Side panel widths in design pixels.
+    sidebar_width: f32,
+    files_width: f32,
     refreshes: u64,
     /// The focused space's folder at the last refresh. A just-opened session
     /// is not in the snapshot yet; its space stays shown meanwhile.
@@ -136,15 +143,47 @@ pub(super) struct Shell {
     screen_check: Task<()>,
     /// GPUI's display id at the last check.
     display_seen: Option<gpui::DisplayId>,
+    /// Each space's last focused pane.
+    space_focus: HashMap<PathBuf, String>,
+    /// The window's size and place, kept for the saved state.
+    window_state: Option<state::WindowState>,
+    /// The saved state's version and fields this build does not know.
+    state_other: serde_json::Map<String, serde_json::Value>,
+    /// The bytes last handed to `writer`, and whether a write is due.
+    saved: Vec<u8>,
+    writer: state::Writer,
+    save_pending: bool,
+    _persist: [Subscription; 3],
+}
+
+pub(super) use handoff::{Message, folder_session, send as hand_off};
+
+/// The root's saved state, read once at start for the window and its shell.
+pub(super) struct Saved(state::State);
+
+impl Saved {
+    pub(super) fn load(root: &Path) -> Self {
+        Self(state::load(root))
+    }
+
+    /// Where the window was last.
+    pub(super) fn bounds(&self, cx: &gpui::App) -> Option<gpui::WindowBounds> {
+        self.0.window.map(|window| window.bounds(cx))
+    }
 }
 
 impl Shell {
     pub(super) fn new(
         root: PathBuf,
         focus: String,
+        saved: Saved,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut saved = saved.0;
+        // Nothing restored may point at a session that is gone.
+        state::prune(&mut saved, &root, &focus);
+        let writer = state::Writer::new(root.clone());
         let mut monitors = Probe::new();
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
@@ -158,7 +197,32 @@ impl Shell {
         let names = names::load(&root);
         Self::watch(window, cx);
         let display_seen = window.display(cx).map(|display| display.id());
-        let tabs = vec![tabs::Tab::new(focus.clone(), None)];
+        let mut tabs = saved.tabs;
+        if !tabs.iter().any(|tab| tab.contains(&focus)) {
+            tabs.push(tabs::Tab::new(focus.clone(), None));
+        }
+        let tab_mates: Vec<String> = tabs
+            .iter()
+            .find(|tab| tab.contains(&focus))
+            .map(|tab| tab.panes().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        // A pane maximized beside the focused one would hide it.
+        let maximized = saved
+            .maximized
+            .filter(|pane| *pane == focus || !tab_mates.contains(pane));
+        let persist = [
+            cx.observe_self(|this, cx| this.persist_soon(cx)),
+            cx.on_app_quit(|this, _| {
+                this.persist();
+                this.writer.flush();
+                async {}
+            }),
+            // Closing the window releases the shell before the app quits.
+            cx.on_release(|this, _| {
+                this.persist();
+                this.writer.flush();
+            }),
+        ];
         let panes = HashMap::from([(
             focus.clone(),
             Pane {
@@ -166,7 +230,7 @@ impl Shell {
                 _subscriptions: subscriptions,
             },
         )]);
-        Self {
+        let mut shell = Self {
             root,
             focus,
             terminal: Some(terminal),
@@ -176,13 +240,15 @@ impl Shell {
             pane_scroll: ScrollHandle::new(),
             pane_reveal: Default::default(),
             pane_drop: None,
-            maximized: None,
-            closed: HashSet::new(),
+            maximized,
+            closed: saved.closed.into_iter().collect(),
             pane_size: None,
             snapshot: Snapshot::default(),
-            expanded: HashSet::new(),
-            sidebar: true,
-            files: true,
+            expanded: saved.expanded.into_iter().collect(),
+            sidebar: saved.sidebar,
+            files: saved.files,
+            sidebar_width: state::panel_width(saved.sidebar_width, theme::size::SIDEBAR),
+            files_width: state::panel_width(saved.files_width, theme::size::FILES),
             refreshes: 0,
             space_path: None,
             tab_scroll: ScrollHandle::new(),
@@ -203,12 +269,76 @@ impl Shell {
             _rename_blur: rename_blur,
             settings,
             chrome_focus: cx.focus_handle(),
-            _screen: cx
-                .observe_window_bounds(window, |this, window, cx| this.settle_screen(window, cx)),
+            _screen: cx.observe_window_bounds(window, |this, window, cx| {
+                this.window_state = Some(state::WindowState::of(window.window_bounds()));
+                this.persist_soon(cx);
+                this.settle_screen(window, cx)
+            }),
             monitors,
             screen_check: Task::ready(()),
             display_seen,
+            space_focus: saved.space_focus.into_iter().collect(),
+            window_state: Some(state::WindowState::of(window.window_bounds())),
+            state_other: saved.other,
+            saved: Vec::new(),
+            writer,
+            save_pending: false,
+            _persist: persist,
+        };
+        // A tiled tab shows all its panes at once.
+        for pane in tab_mates {
+            shell.attached(&pane, window, cx);
         }
+        shell.listen(window, cx);
+        shell
+    }
+
+    /// The window's state as saved in `state.json`.
+    fn state(&self) -> state::State {
+        state::State {
+            version: state::VERSION,
+            window: self.window_state,
+            focus: Some(self.focus.clone()).filter(|focus| !focus.is_empty()),
+            tabs: self.tabs.clone(),
+            space_focus: self.space_focus.clone().into_iter().collect(),
+            maximized: self.maximized.clone(),
+            closed: self.closed.iter().cloned().collect(),
+            sidebar: self.sidebar,
+            files: self.files,
+            sidebar_width: self.sidebar_width,
+            files_width: self.files_width,
+            expanded: self.expanded.iter().cloned().collect(),
+            other: self.state_other.clone(),
+        }
+    }
+
+    /// Save within [`SAVE_DELAY`] of a change. A burst of changes saves once,
+    /// and a steady stream still saves every [`SAVE_DELAY`].
+    fn persist_soon(&mut self, cx: &mut Context<Self>) {
+        if self.save_pending {
+            return;
+        }
+        self.save_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |this, _| this.persist());
+        })
+        .detach();
+    }
+
+    /// Write the state now if it changed since the last write.
+    fn persist(&mut self) {
+        self.save_pending = false;
+        if let Some(space) = self.space_now().filter(|_| !self.focus.is_empty()) {
+            self.space_focus.insert(space, self.focus.clone());
+        }
+        let bytes = match state::encode(&self.state()) {
+            Ok(bytes) if bytes != self.saved => bytes,
+            Ok(_) => return,
+            Err(error) => return eprintln!("limora: state not saved: {error:#}"),
+        };
+        self.writer.submit(bytes.clone());
+        self.saved = bytes;
     }
 
     /// Refresh the workspace periodically, and follow the window's monitor.

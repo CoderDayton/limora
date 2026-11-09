@@ -238,10 +238,13 @@ impl Shell {
                 index
             }
             None => {
+                // A just-started session is not in the snapshot yet; it
+                // belongs to the space being shown, not the focused pane's.
                 let space = self
                     .snapshot
                     .session(&selector)
                     .map(|(space, _)| space.path.clone())
+                    .or_else(|| self.space_path.clone())
                     .or_else(|| self.space_now());
                 self.tabs.push(Tab::new(selector.clone(), space));
                 self.tabs.len() - 1
@@ -257,6 +260,18 @@ impl Shell {
             self.maximized = None;
         }
         self.closed.remove(&selector);
+        if let Some(space) = self.tabs[index].space.clone() {
+            self.space_focus.insert(space, selector.clone());
+        }
+        // A restored tab's panes attach when it is first shown.
+        let mates: Vec<String> = self.tabs[index]
+            .panes()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for pane in mates.iter().filter(|pane| **pane != selector) {
+            self.attached(pane, window, cx);
+        }
         let terminal = self.attached(&selector, window, cx);
         terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         self.focus = selector;
@@ -355,6 +370,16 @@ impl Shell {
         self.new_session(None, window, cx);
     }
 
+    /// Start a shell in `folder`, in a new tab.
+    pub(super) fn start_in(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_session(Some(folder), None, window, cx);
+    }
+
     /// Start a session in the focused space: in a new tab, or beside the
     /// focused pane along `split`.
     fn new_session(&mut self, split: Option<Axis>, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,6 +387,16 @@ impl Shell {
             .current_space()
             .map(|space| space.path.clone())
             .or_else(|| self.snapshot.cwd.clone());
+        self.start_session(cwd, split, window, cx);
+    }
+
+    fn start_session(
+        &mut self,
+        cwd: Option<PathBuf>,
+        split: Option<Axis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.root.clone();
         let size = self.pane_size;
         // The tab to split, fixed now: focus may move while the session starts.

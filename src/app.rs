@@ -422,11 +422,24 @@ fn open_folder(folder: &Path) -> Result<()> {
     }
     ensure_core(&root)?;
     let folder = crate::desktop::add_space(&root, folder)?;
-    let started = start_session(&root, Some(folder), Size::new(80, 24)?, None, Vec::new())?;
+    if crate::desktop::show_folder(&root, &folder) {
+        return Ok(());
+    }
+    // A live shell already there is reused; else one starts.
+    let selector = match crate::desktop::folder_session(&root, &folder) {
+        Some(selector) => selector,
+        None => session_selector(&start_session(
+            &root,
+            Some(folder),
+            Size::new(80, 24)?,
+            None,
+            Vec::new(),
+        )?)?,
+    };
     std::process::Command::new(std::env::current_exe()?)
         .arg("gui")
         .arg(&root)
-        .arg(session_selector(&started)?)
+        .arg(selector)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

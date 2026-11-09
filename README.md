@@ -97,11 +97,15 @@ at `core.sock`.
 limora .
 ```
 
-`limora FOLDER` saves the folder as a space, starts `$SHELL` there, and opens
-the window detached, so the terminal gets its prompt back. It uses the root
-`$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700) and
-starts a core there when none is running. A name that matches a subcommand is
-read as the subcommand; write `./core` for a folder called `core`.
+`limora FOLDER` saves the folder as a space and shows it: the shell last used
+there if it still runs, else a new `$SHELL`. There is one window per root;
+when it is open it takes the folder and comes forward, otherwise a window
+opens detached, so the terminal gets its prompt back. The root is
+`$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700); a
+core starts there when none is running, and the window keeps its tabs,
+splits, panel sizes and position in its `state.json`. A name that matches a
+subcommand is read as the subcommand; write `./core` for a folder called
+`core`.
 
 To keep the core running from login, and to put Limora in the app launcher
 with its icon:
@@ -414,8 +418,7 @@ identity changes, corrupt or incomplete snapshots, and invalid stream boundaries
 - The CLI view supports basic keyboard input, colors, Unicode, resizing, and
   bracketed paste; selection, scrollback navigation, and mouse reporting are
   native-window only.
-- The coordinator caps concurrent connections at 16 and recordings per root at
-  256. Requests are limited to 32 KiB, response/update frames to 512 KiB, and
+- The coordinator caps concurrent connections at 16 and recordings per root at 256. Requests are limited to 32 KiB, response/update frames to 512 KiB, and
   attachment snapshots to 64 MiB. A larger terminal snapshot fails explicitly.
   Slow connections time out and reconnect from applied state. These bounds are
   prototype limits, not performance or resource-isolation guarantees.

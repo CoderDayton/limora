@@ -1,13 +1,27 @@
-//! The window layout: cards in a row above the status bar.
-use super::Shell;
+//! The window layout: cards in a row above the status bar. The sidebar and
+//! Files are dragged wider or narrower by their inner edge.
+use super::{Shell, state};
 use crate::desktop::{
     components::{icon_button, zpx},
     theme::{self, color, size},
 };
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement,
-    Styled, Window, deferred, div, prelude::FluentBuilder,
+    AnyElement, AppContext, Context, DragMoveEvent, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder,
 };
+
+/// A side panel edge being dragged. Nothing follows the pointer.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DraggedEdge {
+    Sidebar,
+    Files,
+}
+
+impl Render for DraggedEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 
 impl Shell {
     /// An [`icon_button`] that runs `action` on the shell when clicked.
@@ -20,6 +34,72 @@ impl Shell {
     ) -> impl IntoElement {
         icon_button(id, icon)
             .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
+    }
+
+    /// A side panel with a grip over the gap at its inner edge. A double
+    /// click on the grip restores the default width.
+    fn with_edge(
+        &self,
+        panel: impl IntoElement,
+        edge: DraggedEdge,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let grip = div()
+            .id(match edge {
+                DraggedEdge::Sidebar => "sidebar-edge",
+                DraggedEdge::Files => "files-edge",
+            })
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(zpx(size::GAP))
+            .map(|grip| match edge {
+                DraggedEdge::Sidebar => grip.right(zpx(-size::GAP)),
+                DraggedEdge::Files => grip.left(zpx(-size::GAP)),
+            })
+            .cursor_col_resize()
+            .on_drag(edge, |edge, _, _, cx| cx.new(|_| *edge))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    match edge {
+                        DraggedEdge::Sidebar => this.sidebar_width = size::SIDEBAR,
+                        DraggedEdge::Files => this.files_width = size::FILES,
+                    }
+                    cx.notify();
+                }
+            }));
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .child(panel)
+            .child(grip)
+            .into_any_element()
+    }
+
+    /// Follow a dragged panel edge; `event.bounds` is the row of cards.
+    fn drag_edge(
+        &mut self,
+        event: &DragMoveEvent<DraggedEdge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
+        let (bounds, x) = (event.bounds, event.event.position.x);
+        let pad = size::GAP * scale;
+        let (width, default) = match *event.drag(cx) {
+            DraggedEdge::Sidebar => (&mut self.sidebar_width, size::SIDEBAR),
+            DraggedEdge::Files => (&mut self.files_width, size::FILES),
+        };
+        let pixels = match *event.drag(cx) {
+            DraggedEdge::Sidebar => f32::from(x - bounds.left()) - pad,
+            DraggedEdge::Files => f32::from(bounds.right() - x) - pad,
+        };
+        let next = state::panel_width(pixels / scale, default);
+        if next != *width {
+            *width = next;
+            cx.notify();
+        }
     }
 }
 
@@ -45,9 +125,18 @@ impl Render for Shell {
                     .p(zpx(size::GAP))
                     .flex()
                     .gap(zpx(size::GAP))
-                    .when(self.sidebar, |cards| cards.child(self.sidebar(cx)))
+                    .when(self.sidebar, |cards| {
+                        let sidebar = self.sidebar(cx).into_any_element();
+                        cards.child(self.with_edge(sidebar, DraggedEdge::Sidebar, cx))
+                    })
                     .child(self.terminal_card(window, cx))
-                    .when(self.files, |cards| cards.child(self.files_card(cx))),
+                    .when(self.files, |cards| {
+                        let files = self.files_card(cx).into_any_element();
+                        cards.child(self.with_edge(files, DraggedEdge::Files, cx))
+                    })
+                    .on_drag_move(
+                        cx.listener(|this, event, window, cx| this.drag_edge(event, window, cx)),
+                    ),
             )
             .child(self.status_bar())
             // Under any menu, a click elsewhere closes it.

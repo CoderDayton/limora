@@ -3,7 +3,7 @@
 use super::{
     Shell,
     format::{program_badge, state_tint},
-    tabs::{Layout, Mode, Tab},
+    tabs::{self, Axis, Layout, Mode, Tab},
 };
 use crate::desktop::{
     PaneCommand,
@@ -13,9 +13,9 @@ use crate::desktop::{
     workspace::State,
 };
 use gpui::{
-    AnyElement, AppContext, Context, Div, DragMoveEvent, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, relative,
+    AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, relative,
 };
 
 /// Space around and between panes.
@@ -26,6 +26,25 @@ const PATH: f32 = 12.;
 const PATH_LINE: f32 = 16.;
 /// A scrolling tab's column width, as a share of the strip.
 const COLUMN: f32 = 0.5;
+/// A split divider's grab area, across the gap between panes.
+const GRIP: f32 = 8.;
+/// The least a pane shrinks to while a divider is dragged.
+const MIN_PANE: f32 = 160.;
+
+/// A split divider being dragged. Nothing follows the pointer; the panes move.
+#[derive(Clone)]
+pub(super) struct DraggedDivider {
+    tab: u64,
+    path: Vec<usize>,
+    index: usize,
+    axis: Axis,
+}
+
+impl Render for DraggedDivider {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 
 /// The pane being dragged by its header; GPUI draws it under the pointer.
 #[derive(Clone)]
@@ -69,7 +88,7 @@ impl Shell {
         match tab.mode {
             Mode::Tiled => area
                 .flex()
-                .child(self.tiled(&tab.layout, cx))
+                .child(self.tiled(tab.id, &tab.layout, Vec::new(), cx))
                 .into_any_element(),
             Mode::Scrolling => area
                 .child(
@@ -129,17 +148,140 @@ impl Shell {
         }
     }
 
-    fn tiled(&self, layout: &Layout, cx: &mut Context<Self>) -> AnyElement {
-        match layout {
-            Layout::Pane(selector) => self.pane_cell(selector, cx).flex_1().into_any_element(),
-            Layout::Split(axis, parts) => div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .flex()
-                .when(*axis == super::tabs::Axis::Column, |split| split.flex_col())
-                .children(parts.iter().map(|part| self.tiled(part, cx)))
-                .into_any_element(),
+    /// A tiled layout: each split's parts sized by weight, with a divider on
+    /// every boundary. `path` locates the split within the tab's layout.
+    fn tiled(
+        &self,
+        tab: u64,
+        layout: &Layout,
+        path: Vec<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (axis, parts) = match layout {
+            Layout::Pane(selector) => {
+                return self.pane_cell(selector, cx).flex_1().into_any_element();
+            }
+            Layout::Split(axis, parts) => (*axis, parts),
+        };
+        let row = axis == Axis::Row;
+        let shares = tabs::shares(parts);
+        let mut cells = Vec::new();
+        let mut dividers = Vec::new();
+        let mut at = 0.;
+        for (index, (part, share)) in parts.iter().zip(&shares).enumerate() {
+            let mut inner = path.clone();
+            inner.push(index);
+            let cell = div().flex_none().min_w_0().min_h_0().flex();
+            let cell = match row {
+                true => cell.w(relative(*share)).h_full(),
+                false => cell.h(relative(*share)).w_full(),
+            };
+            cells.push(cell.child(self.tiled(tab, &part.layout, inner, cx)));
+            at += share;
+            if index + 1 < parts.len() {
+                dividers.push(self.divider(tab, path.clone(), index, axis, at, cx));
+            }
+        }
+        div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .when(!row, |split| split.flex_col())
+            .children(cells)
+            .children(dividers)
+            .on_drag_move(cx.listener(move |this, event, window, cx| {
+                this.drag_divider(tab, &path, event, window, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// The grab strip on a split boundary at `at` of the split. Dragging it
+    /// moves the boundary; a double click shares the split equally again.
+    fn divider(
+        &self,
+        tab: u64,
+        path: Vec<usize>,
+        index: usize,
+        axis: Axis,
+        at: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = SharedString::from(format!("divider-{tab}-{path:?}-{index}"));
+        let dragged = DraggedDivider {
+            tab,
+            path: path.clone(),
+            index,
+            axis,
+        };
+        div()
+            .id(id)
+            .absolute()
+            .map(|grip| match axis {
+                Axis::Row => grip
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(at))
+                    .ml(zpx(-GRIP / 2.))
+                    .w(zpx(GRIP))
+                    .cursor_col_resize(),
+                Axis::Column => grip
+                    .left_0()
+                    .right_0()
+                    .top(relative(at))
+                    .mt(zpx(-GRIP / 2.))
+                    .h(zpx(GRIP))
+                    .cursor_row_resize(),
+            })
+            .rounded(zpx(GRIP / 2.))
+            .hover(|grip| grip.bg(color(theme::ACCENT).opacity(0.25)))
+            .on_drag(dragged, |dragged, _, _, cx| {
+                let dragged = dragged.clone();
+                cx.new(|_| dragged)
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.click_count() >= 2
+                    && let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab)
+                    && tab.layout.even(&path)
+                {
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Follow a dragged divider of the split at `path` in tab `tab`; every
+    /// split hears every divider drag, and only the owner answers.
+    fn drag_divider(
+        &mut self,
+        tab: u64,
+        path: &[usize],
+        event: &DragMoveEvent<DraggedDivider>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dragged = event.drag(cx);
+        if dragged.tab != tab || dragged.path != path {
+            return;
+        }
+        let (index, axis) = (dragged.index, dragged.axis);
+        let (bounds, pointer) = (event.bounds, event.event.position);
+        let (offset, extent) = match axis {
+            Axis::Row => (pointer.x - bounds.left(), bounds.size.width),
+            Axis::Column => (pointer.y - bounds.top(), bounds.size.height),
+        };
+        let extent = f32::from(extent);
+        if extent <= 0. {
+            return;
+        }
+        let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
+        let min = (MIN_PANE * scale / extent).min(0.45);
+        let at = f32::from(offset) / extent;
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab)
+            && tab.layout.resize(path, index, at, min)
+        {
+            cx.notify();
         }
     }
 

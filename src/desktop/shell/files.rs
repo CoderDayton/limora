@@ -61,7 +61,7 @@ impl Shell {
                         tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
                     }),
             );
-        body.w(zpx(size::FILES)).flex_none()
+        body.w(zpx(self.files_width)).flex_none()
     }
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {

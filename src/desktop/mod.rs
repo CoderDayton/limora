@@ -749,8 +749,24 @@ pub fn add_space(root: &Path, folder: &Path) -> Result<std::path::PathBuf> {
     spaces::add(root, folder)
 }
 
+/// Show the space `folder` in the root's open window. False when no window
+/// answers.
+pub fn show_folder(root: &Path, folder: &Path) -> bool {
+    shell::hand_off(root, &shell::Message::Folder(folder.to_owned()))
+}
+
+/// The live session a new window should open for `folder`; `None` when a
+/// shell has to start there.
+pub fn folder_session(root: &Path, folder: &Path) -> Option<String> {
+    shell::folder_session(root, folder)
+}
+
 pub fn run(root: &Path, selector: &str) -> Result<()> {
     let root = root.canonicalize()?;
+    // One window per root: an open one shows the session instead.
+    if shell::hand_off(&root, &shell::Message::Session(selector.to_owned())) {
+        return Ok(());
+    }
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
@@ -758,10 +774,13 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
         if let Err(error) = cx.text_system().add_fonts(fonts::all()) {
             eprintln!("limora: bundled fonts not loaded: {error:#}");
         }
-        let bounds = Bounds::centered(None, size(px(1440.), px(880.)), cx);
+        let saved = shell::Saved::load(&root);
+        let bounds = saved.bounds(cx).unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
+        });
         if let Err(error) = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Limora".into()),
                     ..Default::default()
@@ -770,7 +789,9 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
                 app_id: Some("limora".into()),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| shell::Shell::new(root.clone(), selector.clone(), window, cx)),
+            |window, cx| {
+                cx.new(|cx| shell::Shell::new(root.clone(), selector.clone(), saved, window, cx))
+            },
         ) {
             *failed.borrow_mut() = Some(error);
             cx.quit();
