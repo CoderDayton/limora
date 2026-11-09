@@ -18,9 +18,14 @@ use crate::terminal::{Event, MAX_OUTPUT_BYTES, Size};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Limora — durable terminal workspaces (headless prototype)"
+    about = "Limora — durable terminal workspaces (headless prototype)",
+    args_conflicts_with_subcommands = true
 )]
 struct Cli {
+    /// Open FOLDER as a space in the desktop window, e.g. `limora .`.
+    /// Starts the core in the data folder if it is not running.
+    #[cfg(all(unix, feature = "desktop"))]
+    folder: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -146,7 +151,12 @@ enum Command {
 
 /// Runs the CLI. The desktop will use the same core library.
 pub fn run() -> Result<()> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    #[cfg(all(unix, feature = "desktop"))]
+    if let Some(folder) = cli.folder {
+        return open_folder(&folder);
+    }
+    match cli.command {
         #[cfg(all(unix, feature = "desktop"))]
         Some(Command::Gui { root, session }) => {
             let session = match session {
@@ -154,13 +164,7 @@ pub fn run() -> Result<()> {
                 None => {
                     let value = start_session(&root, None, Size::new(80, 24)?, None, Vec::new())?;
                     print_json(&value)?;
-                    // The directory name stays unique even if recordings share a UUID.
-                    value["directory"]
-                        .as_str()
-                        .and_then(|directory| Path::new(directory).file_name())
-                        .and_then(|name| name.to_str())
-                        .context("start response has no session directory")?
-                        .to_owned()
+                    session_selector(&value)?
                 }
             };
             crate::desktop::run(&root, &session)?
@@ -371,10 +375,142 @@ pub(crate) fn start_session(
     .with_context(|| format!("start request {id}; reuse this request ID after uncertainty"))
 }
 
+/// The session's directory name, which stays unique even if recordings share a UUID.
+#[cfg(all(unix, feature = "desktop"))]
+fn session_selector(started: &serde_json::Value) -> Result<String> {
+    Ok(started["directory"]
+        .as_str()
+        .and_then(|directory| Path::new(directory).file_name())
+        .and_then(|name| name.to_str())
+        .context("start response has no session directory")?
+        .to_owned())
+}
+
+/// `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`.
+#[cfg(all(unix, feature = "desktop"))]
+fn data_root(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf> {
+    let base = match xdg.filter(|path| path.is_absolute()) {
+        Some(path) => path,
+        None => home
+            .filter(|path| path.is_absolute())
+            .context("HOME is not set")?
+            .join(".local/share"),
+    };
+    Ok(base.join("limora"))
+}
+
+/// `limora FOLDER`: save it as a space, start a shell there, and open the
+/// window detached so the terminal gets its prompt back.
+#[cfg(all(unix, feature = "desktop"))]
+fn open_folder(folder: &Path) -> Result<()> {
+    use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
+    use std::process::Stdio;
+
+    let root = data_root(
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )?;
+    if !root.is_dir() {
+        if let Some(parent) = root.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // The core refuses a root others can read.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .with_context(|| format!("create {}", root.display()))?;
+    }
+    ensure_core(&root)?;
+    let folder = crate::desktop::add_space(&root, folder)?;
+    let started = start_session(&root, Some(folder), Size::new(80, 24)?, None, Vec::new())?;
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("gui")
+        .arg(&root)
+        .arg(session_selector(&started)?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .context("open the window")?;
+    Ok(())
+}
+
+/// Start `limora core ROOT` in the background unless one already answers,
+/// such as the systemd service. A second core exits on the root's lock.
+#[cfg(all(unix, feature = "desktop"))]
+fn ensure_core(root: &Path) -> Result<()> {
+    use std::os::unix::{net::UnixStream, process::CommandExt};
+    use std::process::Stdio;
+
+    let socket = root.join("core.sock");
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(());
+    }
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("core")
+        .arg(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .context("start the core")?;
+    // Up to 5s.
+    for _ in 0..100 {
+        if UnixStream::connect(&socket).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    anyhow::bail!(
+        "the core did not start; run `limora core {}` to see why",
+        root.display()
+    )
+}
+
 fn print_json(value: &impl Serialize) -> Result<()> {
     let mut output = io::stdout().lock();
     serde_json::to_writer(&mut output, value)?;
     writeln!(output)?;
     output.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(all(unix, feature = "desktop"))]
+    #[test]
+    fn a_bare_path_opens_the_window() {
+        let cli = Cli::try_parse_from(["limora", "."]).unwrap();
+        assert_eq!(cli.folder, Some(PathBuf::from(".")));
+        assert!(cli.command.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subcommands_still_win_over_a_path() {
+        let cli = Cli::try_parse_from(["limora", "sessions", "/tmp/x"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Sessions { .. })));
+    }
+
+    #[cfg(all(unix, feature = "desktop"))]
+    #[test]
+    fn data_root_follows_xdg_then_home() {
+        let root = |xdg: Option<&str>, home: Option<&str>| {
+            data_root(xdg.map(Into::into), home.map(Into::into)).ok()
+        };
+        assert_eq!(
+            root(Some("/data"), Some("/home/u")),
+            Some(PathBuf::from("/data/limora"))
+        );
+        // The XDG spec ignores relative values.
+        assert_eq!(
+            root(Some("rel"), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.local/share/limora"))
+        );
+        assert_eq!(root(None, None), None);
+    }
 }

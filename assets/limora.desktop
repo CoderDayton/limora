@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limora
+Comment=Terminal workspace for coding agents
+Icon=limora
+# `limora FOLDER` starts the core if needed and opens the window.
+Exec=sh -c "exec limora \\"\\$HOME\\""
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=limora

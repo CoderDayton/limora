@@ -93,7 +93,33 @@ at `core.sock`.
 
 ## Desktop window
 
-With a coordinator running:
+```sh
+limora .
+```
+
+`limora FOLDER` saves the folder as a space, starts `$SHELL` there, and opens
+the window detached, so the terminal gets its prompt back. It uses the root
+`$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700) and
+starts a core there when none is running. A name that matches a subcommand is
+read as the subcommand; write `./core` for a folder called `core`.
+
+To keep the core running from login, and to put Limora in the app launcher
+with its icon:
+
+```sh
+cargo install --locked --path . --features desktop
+mkdir -p ~/.config/systemd/user ~/.local/share/applications ~/.local/share/icons
+cp assets/limora-core.service ~/.config/systemd/user/
+systemctl --user enable --now limora-core
+cp assets/limora.desktop ~/.local/share/applications/
+cp -r assets/icons/hicolor ~/.local/share/icons/
+```
+
+The service stops only the core (`KillMode=process`), so shells keep running
+across restarts. The launcher opens your home folder. App icons for macOS
+(`.icns`) and Windows (`.ico`) are in `assets/icons/`.
+
+With a coordinator running, `gui` opens a root directly:
 
 ```sh
 cargo run --features desktop -- gui /tmp/limora-demo            # new $SHELL session

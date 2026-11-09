@@ -744,6 +744,11 @@ impl Render for TerminalView {
     }
 }
 
+/// Save `folder` as a space under `root`; returns its canonical path.
+pub fn add_space(root: &Path, folder: &Path) -> Result<std::path::PathBuf> {
+    spaces::add(root, folder)
+}
+
 pub fn run(root: &Path, selector: &str) -> Result<()> {
     let root = root.canonicalize()?;
     let selector = selector.to_owned();
@@ -761,6 +766,8 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
                     title: Some("Limora".into()),
                     ..Default::default()
                 }),
+                // Matches `assets/limora.desktop`, so docks show the app icon.
+                app_id: Some("limora".into()),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| shell::Shell::new(root.clone(), selector.clone(), window, cx)),
