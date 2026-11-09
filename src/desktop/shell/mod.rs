@@ -149,6 +149,8 @@ pub(super) struct Shell {
     window_state: Option<state::WindowState>,
     /// The saved state's version and fields this build does not know.
     state_other: serde_json::Map<String, serde_json::Value>,
+    /// Where each live shell has settled, kept across refreshes.
+    cwds: std::sync::Arc<std::sync::Mutex<super::workspace::Cwds>>,
     /// The bytes last handed to `writer`, and whether a write is due.
     saved: Vec<u8>,
     writer: state::Writer,
@@ -282,6 +284,7 @@ impl Shell {
             state_other: saved.other,
             saved: Vec::new(),
             writer,
+            cwds: Default::default(),
             save_pending: false,
             _persist: persist,
         };
@@ -509,6 +512,13 @@ impl Shell {
         if now.is_some() && now != self.snapshot.cwd && now != self.cwd_seen {
             self.cwd_seen = now;
             self.refresh(cx);
+            // A folder shows once it has held; look again when it would have.
+            cx.spawn(async move |this, cx| {
+                let settle = super::workspace::SETTLE + Duration::from_millis(50);
+                cx.background_executor().timer(settle).await;
+                let _ = this.update(cx, |this, cx| this.refresh(cx));
+            })
+            .detach();
         }
     }
 

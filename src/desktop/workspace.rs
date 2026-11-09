@@ -30,6 +30,8 @@ pub struct Session {
     pub id: String,
     pub program: String,
     pub cwd: PathBuf,
+    /// Where the session started.
+    start: PathBuf,
     pub state: State,
     /// An interactive shell rather than a program or script run through one.
     shell: bool,
@@ -172,6 +174,59 @@ impl Snapshot {
     }
 }
 
+/// Where each live shell is shown to be. A shell passes through other
+/// folders while it starts or runs a script (zinit `cd`s into each plugin),
+/// so a folder shows once the shell has stayed there for [`SETTLE`]. Shared
+/// across refreshes.
+#[derive(Default)]
+pub struct Cwds {
+    seen: HashMap<String, Seen>,
+}
+
+struct Seen {
+    shown: PathBuf,
+    next: PathBuf,
+    since: SystemTime,
+}
+
+pub const SETTLE: Duration = Duration::from_millis(500);
+/// A shell this young may still be starting up.
+const YOUNG: Duration = Duration::from_secs(10);
+
+impl Cwds {
+    /// The folder to show for session `selector`, now in `cwd`.
+    pub fn observe(
+        &mut self,
+        selector: &str,
+        start: &Path,
+        cwd: &Path,
+        created: SystemTime,
+        now: SystemTime,
+    ) -> PathBuf {
+        let seen = self.seen.entry(selector.to_owned()).or_insert_with(|| {
+            let young = now.duration_since(created).map_or(true, |age| age < YOUNG);
+            Seen {
+                shown: if young { start } else { cwd }.to_owned(),
+                next: cwd.to_owned(),
+                since: now,
+            }
+        });
+        if seen.next != cwd {
+            seen.next = cwd.to_owned();
+            seen.since = now;
+        }
+        let held = now.duration_since(seen.since).unwrap_or_default();
+        if seen.next != seen.shown && held >= SETTLE {
+            seen.shown = seen.next.clone();
+        }
+        seen.shown.clone()
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.seen.retain(|selector, _| keep(selector));
+    }
+}
+
 pub struct Query {
     pub root: PathBuf,
     pub focus: String,
@@ -180,6 +235,29 @@ pub struct Query {
     /// The focused space's folder, shown when no tab is open.
     pub space: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
+    pub cwds: std::sync::Arc<std::sync::Mutex<Cwds>>,
+}
+
+/// Show each live session's settled folder rather than where it is passing.
+fn settle(spaces: &mut [Space], cwds: &std::sync::Mutex<Cwds>) {
+    let mut cwds = cwds
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = SystemTime::now();
+    let mut live = HashSet::new();
+    for session in spaces.iter_mut().flat_map(|space| &mut space.sessions) {
+        if session.state == State::Live {
+            session.cwd = cwds.observe(
+                &session.selector,
+                &session.start,
+                &session.cwd,
+                session.created,
+                now,
+            );
+            live.insert(session.selector.clone());
+        }
+    }
+    cwds.retain(|selector| live.contains(selector));
 }
 
 pub fn gather(request: Query) -> Snapshot {
@@ -192,6 +270,7 @@ pub fn gather(request: Query) -> Snapshot {
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }
+    settle(&mut snapshot.spaces, &request.cwds);
     let open = snapshot
         .session(&request.focus)
         .map(|(space, _)| space.path.clone())
@@ -308,7 +387,7 @@ fn session(entry: &Value) -> Option<Session> {
         .as_u64()
         .filter(|_| state == State::Live)
         .and_then(|pid| u32::try_from(pid).ok());
-    let cwd = pid.and_then(process_cwd).unwrap_or(start);
+    let cwd = pid.and_then(process_cwd).unwrap_or_else(|| start.clone());
     let foreground = pid.and_then(foreground);
     let program = process["command"][0]
         .as_str()
@@ -336,6 +415,7 @@ fn session(entry: &Value) -> Option<Session> {
         id: entry["session_id"].as_str().unwrap_or_default().to_owned(),
         program,
         cwd,
+        start,
         state,
         shell,
         pid,
@@ -602,6 +682,24 @@ fn files(cwd: &Path, git: &Git, expanded: &HashSet<PathBuf>) -> Vec<Entry> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_folder_shows_once_the_shell_stays_in_it() {
+        let at = |ms: u64| SystemTime::UNIX_EPOCH + Duration::from_millis(1_000_000 + ms);
+        let (start, plugin, src) = (Path::new("/a"), Path::new("/zinit/p"), Path::new("/src"));
+        let mut cwds = Cwds::default();
+        // A new shell passing through a plugin folder keeps its start folder.
+        assert_eq!(cwds.observe("s", start, plugin, at(0), at(100)), start);
+        assert_eq!(cwds.observe("s", start, start, at(0), at(300)), start);
+        assert_eq!(cwds.observe("s", start, start, at(0), at(3_000)), start);
+        // A cd shows once it has held.
+        assert_eq!(cwds.observe("s", start, src, at(0), at(4_000)), start);
+        assert_eq!(cwds.observe("s", start, src, at(0), at(4_600)), src);
+        // A shell first seen long after it started shows where it is.
+        assert_eq!(cwds.observe("old", start, src, at(0), at(60_000)), src);
+        cwds.retain(|selector| selector == "old");
+        assert_eq!(cwds.observe("s", start, plugin, at(0), at(5_000)), start);
+    }
 
     /// A repository on `head` in a fresh folder, with `files` committed
     /// when there are any.

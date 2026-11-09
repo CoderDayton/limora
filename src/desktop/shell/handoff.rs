@@ -2,7 +2,7 @@
 //! `limora PATH` or `limora gui` sends it what to show and exits when it
 //! answers. Each message is one JSON line, answered by `ok`.
 use super::{Shell, state, tabs::Tab};
-use crate::desktop::workspace::{self, Snapshot, State};
+use crate::desktop::workspace::{self, Cwds, Snapshot, State};
 use async_channel::{Receiver, Sender};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use std::{
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -143,13 +144,14 @@ fn choose(
     })
 }
 
-fn gather(root: &Path, focus: String, path: &Path) -> Snapshot {
+fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Snapshot {
     workspace::gather(workspace::Query {
         root: root.to_owned(),
         focus,
         reported: None,
         space: Some(path.to_owned()),
         expanded: Default::default(),
+        cwds,
     })
 }
 
@@ -157,7 +159,8 @@ fn gather(root: &Path, focus: String, path: &Path) -> Snapshot {
 /// `None` when a shell has to start there.
 pub(crate) fn folder_session(root: &Path, folder: &Path) -> Option<String> {
     let saved = state::load(root);
-    let snapshot = gather(root, saved.focus.clone().unwrap_or_default(), folder);
+    let focus = saved.focus.clone().unwrap_or_default();
+    let snapshot = gather(root, focus, folder, Default::default());
     let last = saved.space_focus.get(folder).map(String::as_str);
     let closed = |pane: &str| saved.closed.contains(pane);
     choose(folder, last, &saved.tabs, &snapshot, &closed)
@@ -188,13 +191,13 @@ impl Shell {
             Message::Session(selector) => return self.open(selector, window, cx),
             Message::Folder(path) => path,
         };
-        let (root, focus) = (self.root.clone(), self.focus.clone());
+        let (root, focus, cwds) = (self.root.clone(), self.focus.clone(), self.cwds.clone());
         cx.spawn_in(window, async move |this, cx| {
             let snapshot = cx
                 .background_executor()
                 .spawn({
                     let path = path.clone();
-                    async move { gather(&root, focus, &path) }
+                    async move { gather(&root, focus, &path, cwds) }
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {

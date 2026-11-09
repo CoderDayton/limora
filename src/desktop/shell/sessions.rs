@@ -139,6 +139,7 @@ impl Shell {
             reported: self.status.reported.clone(),
             space: self.space_path.clone(),
             expanded: self.expanded.clone(),
+            cwds: self.cwds.clone(),
         };
         cx.spawn(async move |this, cx| {
             let snapshot = cx
