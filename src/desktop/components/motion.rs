@@ -3,10 +3,13 @@
 use super::zpx;
 use crate::desktop::theme::{self, color, icon, size};
 use gpui::{
-    AnimationExt, Hsla, IntoElement, ParentElement, SpringAnimation, SpringConfig, Styled,
-    Transformation, div, radians, svg,
+    Animation, AnimationExt, Hsla, IntoElement, ParentElement, SpringAnimation, SpringConfig,
+    Styled, Transformation, div, radians, svg,
 };
-use std::f32::consts::FRAC_PI_2;
+use std::{
+    f32::consts::{FRAC_PI_2, TAU},
+    time::Duration,
+};
 
 /// Quick and slightly bouncy: hover, press and toggles.
 pub(crate) const SNAPPY: SpringConfig = SpringConfig::new(520., 32., 1.);
@@ -41,6 +44,20 @@ pub(crate) fn chevron(id: impl Into<gpui::ElementId>, open: bool, tint: Hsla) ->
                 },
             ),
     )
+}
+
+/// An arc that turns while something is going on.
+pub(crate) fn spinner(id: impl Into<gpui::ElementId>, side: f32, tint: Hsla) -> impl IntoElement {
+    svg()
+        .path(icon::SPINNER)
+        .size(zpx(side))
+        .flex_none()
+        .text_color(tint)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(900)).repeat(),
+            |arc, turn| arc.with_transformation(Transformation::rotate(radians(turn * TAU))),
+        )
 }
 
 /// The faint fill a button or chip takes on while lit.

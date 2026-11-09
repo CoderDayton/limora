@@ -19,6 +19,25 @@ macro_rules! icons {
 }
 
 icons!(
+    "home-01",
+    "rocket-01",
+    "source-code",
+    "code-folder",
+    "laptop-programming",
+    "bug-01",
+    "flash",
+    "globe",
+    "cloud",
+    "database",
+    "server-stack-01",
+    "shield-01",
+    "book-open-01",
+    "paint-board",
+    "camera-01",
+    "music-note-01",
+    "game-controller-01",
+    "star",
+    "favourite",
     "settings-01",
     "help-circle",
     "keyboard",
@@ -49,12 +68,22 @@ icons!(
     "square",
 );
 
+/// Drawn for the app rather than taken from Hugeicons: a ring with a turning arc.
+const SPINNER: (&str, &[u8]) = (
+    "ui/spinner.svg",
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/ui/spinner.svg"
+    )),
+);
+
 pub(super) struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
+            .chain([&SPINNER])
             .find(|(name, _)| *name == path)
             .map(|(_, svg)| Cow::Borrowed(*svg)))
     }
@@ -62,6 +91,7 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(ICONS
             .iter()
+            .chain([&SPINNER])
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| SharedString::from(*name))
             .collect())

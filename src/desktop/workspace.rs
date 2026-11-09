@@ -51,6 +51,8 @@ pub struct Session {
 #[derive(Clone, Debug)]
 pub struct Space {
     pub name: String,
+    /// The saved icon's name, when the user picked one.
+    pub icon: Option<String>,
     pub path: PathBuf,
     pub sessions: Vec<Session>,
 }
@@ -358,6 +360,7 @@ fn spaces(root: &Path, list: &Value) -> Vec<Space> {
                 .name
                 .clone()
                 .unwrap_or_else(|| folder_name(&space.path)),
+            icon: space.icon.clone(),
             path: space.path.clone(),
             sessions: Vec::new(),
         })
@@ -900,7 +903,7 @@ mod tests {
         let found = spaces(root.path(), &list);
         assert!(found.iter().all(|space| space.path != other));
         // A custom name replaces the folder's.
-        store::rename(root.path(), &project, Some("api".into()))?;
+        store::edit(root.path(), &project, Some("api".into()), None)?;
         let found = spaces(root.path(), &list);
         assert_eq!(found[1].name, "api");
         Ok(())

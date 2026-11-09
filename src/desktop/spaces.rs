@@ -30,6 +30,9 @@ pub(super) struct Saved {
     /// A custom name; the folder's name otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// An icon's name (see `theme::SPACE_ICONS`); the name's initial otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -39,6 +42,7 @@ impl Saved {
         Self {
             path,
             name: None,
+            icon: None,
             rest: Map::new(),
         }
     }
@@ -143,11 +147,17 @@ pub(super) fn add(root: &Path, folder: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// Give a space a custom name, or restore its folder's name with `None`.
-pub(super) fn rename(root: &Path, path: &Path, name: Option<String>) -> Result<()> {
+/// Set a space's custom name and icon; `None` restores the defaults.
+pub(super) fn edit(
+    root: &Path,
+    path: &Path,
+    name: Option<String>,
+    icon: Option<String>,
+) -> Result<()> {
     update(root, |spaces| {
         if let Some(space) = spaces.spaces.iter_mut().find(|space| space.path == path) {
             space.name = name;
+            space.icon = icon;
         }
     })?;
     Ok(())
@@ -243,12 +253,12 @@ mod tests {
         fs::create_dir(&a)?;
         fs::create_dir(&b)?;
         let (a, b) = (add(root.path(), &a)?, add(root.path(), &b)?);
-        rename(root.path(), &a, Some("api".into()))?;
+        edit(root.path(), &a, Some("api".into()), None)?;
         assert_eq!(
             load(root.path()).get(&a).and_then(|s| s.name.clone()),
             Some("api".into())
         );
-        rename(root.path(), &a, None)?;
+        edit(root.path(), &a, None, None)?;
         assert_eq!(load(root.path()).get(&a).and_then(|s| s.name.clone()), None);
         remove(root.path(), &a)?;
         let spaces = load(root.path());
@@ -301,7 +311,7 @@ mod tests {
             spaces.get(Path::new("/p")).and_then(|s| s.name.as_deref()),
             Some("P")
         );
-        rename(root.path(), Path::new("/p"), Some("Q".into()))?;
+        edit(root.path(), Path::new("/p"), Some("Q".into()), None)?;
         let saved: Value = serde_json::from_slice(&fs::read(root.path().join(FILE))?)?;
         assert_eq!(saved["spaces"][0]["color"], "red");
         assert_eq!(saved["spaces"][0]["name"], "Q");

@@ -19,6 +19,7 @@ mod rename;
 mod sessions;
 mod sidebar;
 mod space_drag;
+mod space_edit;
 mod space_menu;
 mod state;
 mod status_bar;
@@ -38,7 +39,8 @@ use super::{
 };
 use crate::terminal::Size;
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, ScrollHandle, Subscription, Task, Window, px,
+    AppContext, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
+    Window, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -63,13 +65,14 @@ enum Dialog {
     RemoveSpace(PathBuf),
     Settings,
     Shortcuts,
+    /// Edit the name and icon of the space at this folder.
+    EditSpace(PathBuf),
 }
 
 /// What an inline rename edits.
 #[derive(Clone, Debug, PartialEq)]
 enum Rename {
     Tab(String),
-    Space(PathBuf),
 }
 
 /// A tab's terminal, kept attached while hidden so switching back is instant.
@@ -139,6 +142,7 @@ pub(super) struct Shell {
     /// [`Self::follow_cwd`] repeating it while that refresh runs.
     cwd_seen: Option<PathBuf>,
     dialog: Option<Dialog>,
+    space_edit: Option<space_edit::SpaceEdit>,
     dialog_focus: FocusHandle,
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
@@ -189,6 +193,8 @@ pub(super) struct Shell {
     usage_open: bool,
     /// The sidebar's help menu is open.
     help_menu: bool,
+    /// The sidebar row under the pointer, by element id, for its fill.
+    row_hover: Option<SharedString>,
     /// The provider whose limits the usage popover lists in full.
     usage_detail: Option<crate::desktop::usage::Provider>,
     usage_focus: gpui::FocusHandle,
@@ -338,6 +344,8 @@ impl Shell {
             usage_loading: false,
             usage_open: false,
             help_menu: false,
+            row_hover: None,
+            space_edit: None,
             usage_detail: None,
             usage_focus: cx.focus_handle(),
         };

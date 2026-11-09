@@ -7,7 +7,7 @@ use super::{
 };
 use crate::desktop::{
     PaneCommand,
-    components::{dot, glyph, line, zpx},
+    components::{dot, glyph, line, spinner, zpx},
     paths,
     theme::{self, color, icon, size},
     workspace::State,
@@ -21,6 +21,21 @@ use gpui::{
 /// Space around and between panes.
 const INSET: f32 = 3.;
 const HEADER: f32 = 34.;
+/// The scroll bar under scrolling panes: its row's height.
+const BAR: f32 = 16.;
+
+/// The scroll bar's thumb being dragged. Nothing follows the pointer.
+#[derive(Clone, Copy)]
+pub(super) struct DraggedStrip {
+    /// Where on the thumb it was grabbed, in pixels from its left edge.
+    grab: Option<f32>,
+}
+
+impl Render for DraggedStrip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 /// The least room a split may leave a pane, header included, in design px.
 const MIN_PANE_WIDTH: f32 = 320.;
 const MIN_PANE_HEIGHT: f32 = 150.;
@@ -242,11 +257,15 @@ impl Shell {
                     .into_any_element()
             }
             Mode::Scrolling => area
+                .flex()
+                .flex_col()
                 .child(
                     div()
                         .on_children_prepainted(self.reveal_column(tab))
                         .id("pane-strip")
-                        .size_full()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
                         .flex()
                         .overflow_x_scroll()
                         .track_scroll(&self.pane_scroll)
@@ -257,6 +276,7 @@ impl Shell {
                                 .h_full()
                         })),
                 )
+                .child(self.strip_bar(cx))
                 .into_any_element(),
         }
     }
@@ -489,6 +509,9 @@ impl Shell {
             lifted: None,
         };
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
+        let working = session
+            .and_then(|session| self.agent(session, cx))
+            .is_some_and(|agent| agent.working());
         let group = SharedString::from(format!("pane-head-{selector}"));
         div()
             .id(group.clone())
@@ -523,6 +546,13 @@ impl Shell {
                 session.filter(|s| s.state != State::Live),
                 |head, session| head.child(dot(state_tint(session.state))),
             )
+            .when(working, |head| {
+                head.child(spinner(
+                    SharedString::from(format!("working-{selector}")),
+                    16.,
+                    color(theme::WARM),
+                ))
+            })
             .child(
                 self.head_buttons(selector, cx)
                     .opacity(0.)
@@ -673,6 +703,95 @@ impl Shell {
             self.pane_drop = spot;
             cx.notify();
         }
+    }
+
+    /// The scroll bar under the strip of panes; nothing while they all fit.
+    fn strip_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let max = f32::from(self.pane_scroll.max_offset().x);
+        let view = f32::from(self.pane_scroll.bounds().size.width);
+        let bar = div().id("strip-bar").flex_none().h(zpx(BAR));
+        if max < 1. || view < 1. {
+            return bar;
+        }
+        let shown = view / (view + max);
+        let at = (-f32::from(self.pane_scroll.offset().x) / max).clamp(0., 1.);
+        let dragging = cx.has_active_drag();
+        bar.px(zpx(INSET + 2.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            // The wheel works over the bar too.
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                let by = if delta.x == gpui::px(0.) {
+                    delta.y
+                } else {
+                    delta.x
+                };
+                let mut offset = this.pane_scroll.offset();
+                let max = this.pane_scroll.max_offset().x;
+                offset.x = (offset.x + by).clamp(-max, gpui::px(0.));
+                this.pane_scroll.set_offset(offset);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("strip-track")
+                    .w_full()
+                    .h(zpx(BAR - 6.))
+                    .flex()
+                    .on_drag(DraggedStrip { grab: None }, |strip, _, _, cx| {
+                        cx.new(|_| *strip)
+                    })
+                    .on_drag_move(cx.listener(Self::drag_strip))
+                    // Share the space left by the effective thumb width so its
+                    // minimum width and the track padding also apply at either end.
+                    .child(div().w(px(0.)).flex_grow(at))
+                    .child(
+                        div()
+                            .id("strip-thumb")
+                            // Grabbed on the thumb, it keeps the spot it was held by.
+                            .on_drag(DraggedStrip { grab: None }, |_, grab, _, cx| {
+                                cx.new(|_| DraggedStrip {
+                                    grab: Some(f32::from(grab.x)),
+                                })
+                            })
+                            .h_full()
+                            .flex_none()
+                            .w(relative(shown))
+                            .min_w(px(32.))
+                            .max_w(relative(1.))
+                            .rounded_full()
+                            .bg(color(theme::TEXT).opacity(if dragging { 0.38 } else { 0.2 }))
+                            .hover(|thumb| thumb.bg(color(theme::TEXT).opacity(0.32))),
+                    )
+                    .child(div().w(px(0.)).flex_grow(1. - at)),
+            )
+    }
+
+    /// Dragging the bar moves the strip: the thumb follows the pointer.
+    fn drag_strip(
+        &mut self,
+        event: &DragMoveEvent<DraggedStrip>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let max = f32::from(self.pane_scroll.max_offset().x);
+        let view = f32::from(self.pane_scroll.bounds().size.width);
+        if max < 1. || view < 1. {
+            return;
+        }
+        let track = f32::from(event.bounds.size.width).max(1.);
+        let thumb = (track * view / (view + max)).max(32.).min(track);
+        let pointer = f32::from(event.event.position.x - event.bounds.left());
+        // Held by the thumb: where it was grabbed. Else the pointer centres it.
+        let grab = event.drag(cx).grab.unwrap_or(thumb / 2.);
+        let ratio = ((pointer - grab) / (track - thumb).max(1.)).clamp(0., 1.);
+        let mut offset = self.pane_scroll.offset();
+        offset.x = gpui::px(-ratio * max);
+        self.pane_scroll.set_offset(offset);
+        cx.notify();
     }
 
     /// Whether a pane given `rect` of the tab's area would still be usable:

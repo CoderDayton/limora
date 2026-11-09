@@ -33,7 +33,7 @@ pub(super) use menu::{menu, menu_item, menu_separator};
 pub(super) use meta::meta;
 pub(super) use meter::meter;
 pub(super) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, modal_title};
-pub(super) use motion::{SNAPPY, chevron, lit, mix};
+pub(super) use motion::{SNAPPY, chevron, lit, mix, spinner};
 pub(super) use status_item::status_item;
 pub(super) use tooltip::{Tooltip, tip};
 pub(super) use units::{line, zpx};

@@ -47,6 +47,11 @@ impl Agent {
         }
     }
 
+    /// Whether the agent is in the middle of a turn.
+    pub fn working(&self) -> bool {
+        self.state == State::Working && !self.unread
+    }
+
     /// Whether the user should look: blocked, or an unread result.
     pub fn wants_you(&self) -> bool {
         self.rank() >= 3

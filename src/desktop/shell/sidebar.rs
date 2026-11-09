@@ -2,7 +2,7 @@
 //! space is a card with its branch, sessions, and a new-session row; the rest
 //! are one-line rows.
 use super::{
-    Rename, Shell,
+    Shell,
     agents::Agent,
     format::{program_badge, short_age, state_tint},
     space_drag::DraggedSpace,
@@ -10,16 +10,17 @@ use super::{
 };
 use crate::desktop::{
     components::{
-        card_header, dot, glyph, hover_button, keep_focus, label, line, meta, panel, zpx,
+        SNAPPY, card_header, dot, glyph, hover_button, keep_focus, line, meta, mix, panel, spinner,
+        zpx,
     },
     paths, programs,
     theme::{self, color, icon, size},
     workspace::{self, Session, Space, State},
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div, img,
-    prelude::FluentBuilder,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, deferred, div, img, prelude::FluentBuilder,
 };
 use std::path::Path;
 
@@ -28,7 +29,7 @@ pub(super) const TILE: f32 = 24.;
 const CARD_TILE: f32 = 28.;
 
 /// A space's tile: its colour faintly behind its first letter in full.
-pub(super) fn space_badge(name: &str, tile: f32) -> impl IntoElement {
+pub(super) fn space_badge(name: &str, icon: Option<&str>, tile: f32) -> impl IntoElement {
     let initial = name
         .chars()
         .next()
@@ -36,6 +37,7 @@ pub(super) fn space_badge(name: &str, tile: f32) -> impl IntoElement {
         .to_uppercase()
         .to_string();
     let tint = theme::badge(name);
+    let mark = icon.and_then(theme::space_icon);
     div()
         .size(zpx(tile))
         .flex_none()
@@ -47,7 +49,31 @@ pub(super) fn space_badge(name: &str, tile: f32) -> impl IntoElement {
         .text_size(zpx(tile * 0.54))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint)
-        .child(initial)
+        .map(|badge| match mark {
+            Some(path) => badge.child(glyph(path, tile * 0.62, tint)),
+            None => badge.child(initial),
+        })
+}
+
+/// What a row under the pointer turns: a step up from the panel, short of
+/// the lit fill the selected row uses.
+fn row_tint() -> Hsla {
+    mix(color(theme::CHROME), color(theme::RAISED), 0.62)
+}
+
+/// Marks the row `key` as under the pointer, so its fill can ease in.
+fn row_hover_listener(
+    key: SharedString,
+    cx: &mut Context<Shell>,
+) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
+    cx.listener(move |this, over: &bool, _, cx| {
+        if *over {
+            this.row_hover = Some(key.clone());
+        } else if this.row_hover.as_ref() == Some(&key) {
+            this.row_hover = None;
+        }
+        cx.notify();
+    })
 }
 
 /// Fine mono text under a session's name.
@@ -89,7 +115,7 @@ fn place(space: &Space, cwd: &Path) -> String {
 /// A session's program tile with its state light on the corner; faded for
 /// a session in no tab.
 fn session_badge(session: &Session, detached: bool) -> Div {
-    program_badge(session, 24.)
+    program_badge(session, 21.)
         .when(detached, |badge| badge.opacity(0.6))
         .child(
             dot(state_tint(session.state))
@@ -103,6 +129,20 @@ fn session_badge(session: &Session, detached: bool) -> Div {
 }
 
 impl Shell {
+    /// The fill under a row, easing in while the pointer is over it.
+    fn hover_layer(&self, key: &SharedString, tint: Hsla) -> impl IntoElement {
+        let on = self.row_hover.as_ref() == Some(key);
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .with_spring(
+                SharedString::from(format!("{key}-fill")),
+                SpringAnimation::new(SNAPPY).to(on),
+                move |fill, phase| fill.bg(tint.opacity(phase.0.clamp(0., 1.))),
+            )
+    }
+
     /// How many sessions run a reporting agent, lit by the most urgent.
     /// Clicking opens the one that most wants the user.
     fn agents_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -124,15 +164,21 @@ impl Shell {
         let target = first.map(|(session, _)| session.selector.clone());
         div()
             .id("agents")
-            .mx(zpx(8.))
-            .mt(zpx(8.))
-            .h(zpx(size::ROW))
-            .px(zpx(10.))
+            .mx(zpx(12.))
+            .mb(zpx(10.))
+            .h(zpx(size::ROW + 10.))
+            .px(zpx(16.))
             .flex()
             .items_center()
             .gap(zpx(8.))
             .rounded(zpx(size::CONTROL_RADIUS))
             .text_color(color(theme::SUBTLE))
+            // The fill goes in first, so the contents paint over it.
+            .when(target.is_some(), |row| {
+                row.relative()
+                    .child(self.hover_layer(&SharedString::from("agents"), row_tint()))
+                    .on_hover(row_hover_listener("agents".into(), cx))
+            })
             .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
             .child(div().flex_1().child("Agents"))
             .when_some(waiting, |row, waiting| {
@@ -141,13 +187,9 @@ impl Shell {
             .child(dot(tint))
             .child(meta(agents.len().to_string()).flex_none())
             .when_some(target, |row, target| {
-                row.cursor_pointer()
-                    .hover(|row| row.bg(color(theme::RAISED)))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.open(target.clone(), window, cx)
-                        }),
-                    )
+                row.cursor_pointer().on_click(
+                    cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
+                )
             })
     }
 
@@ -178,20 +220,44 @@ impl Shell {
             .bg(color(theme::CHROME))
             .id("sidebar-panel")
             .child(self.brand(cx))
-            .child(self.agents_row(cx))
             .child(
                 div()
                     .id("spaces-head")
-                    .mt(zpx(10.))
-                    .pl(zpx(18.))
-                    .pr(zpx(8.))
+                    .mt(zpx(14.))
+                    .mb(zpx(6.))
+                    .h(zpx(36.))
+                    .pl(zpx(22.))
+                    .pr(zpx(12.))
                     .flex()
                     .items_center()
                     .justify_between()
                     .on_drag_move(
                         cx.listener(|this, event, _, cx| this.drag_above_spaces(event, cx)),
                     )
-                    .child(label("SPACES"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(zpx(8.))
+                            .child(
+                                div()
+                                    .text_size(zpx(size::SMALL - 1.5))
+                                    .text_color(color(theme::SUBTLE))
+                                    .child("Spaces"),
+                            )
+                            .child(
+                                div()
+                                    .px(zpx(7.))
+                                    .h(zpx(18.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded_full()
+                                    .bg(color(theme::RAISED))
+                                    .text_size(zpx(size::LABEL - 1.))
+                                    .text_color(color(theme::MUTED))
+                                    .child(self.snapshot.spaces.len().to_string()),
+                            ),
+                    )
                     .child(self.action_button(
                         "add-space",
                         icon::PLUS,
@@ -205,12 +271,12 @@ impl Shell {
                     .id("spaces")
                     .flex_1()
                     .min_h_0()
-                    .px(zpx(8.))
+                    .px(zpx(12.))
                     .pt(zpx(2.))
-                    .pb(zpx(8.))
+                    .pb(zpx(10.))
                     .flex()
                     .flex_col()
-                    .gap(zpx(2.))
+                    .gap(zpx(4.))
                     .overflow_y_scroll()
                     .children(rows)
                     .when(self.snapshot.spaces.is_empty(), |list| {
@@ -227,6 +293,7 @@ impl Shell {
                             ),
                     ),
             )
+            .child(self.agents_row(cx))
             .child(self.sidebar_footer(cx))
             // A drop anywhere on the panel counts, even above the first row.
             .on_drop(
@@ -238,9 +305,9 @@ impl Shell {
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
             .bg(color(theme::CHROME))
-            .pl(zpx(18.))
-            .pr(zpx(8.))
-            .gap(zpx(11.))
+            .pl(zpx(20.))
+            .pr(zpx(12.))
+            .gap(zpx(12.))
             .child(img(programs::logo()).w(zpx(46.)).h(zpx(34.)).flex_none())
             .child(drag_region(
                 div()
@@ -273,13 +340,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let group = SharedString::from(format!("space-{index}"));
-        let name = match self.rename_field(&Rename::Space(space.path.clone()), cx) {
-            Some(field) => field,
-            None => div()
-                .truncate()
-                .text_color(color(if selected { theme::TEXT } else { theme::SUBTLE }))
-                .child(space.name.clone()),
-        };
+        let name = div()
+            .truncate()
+            .text_color(color(if selected { theme::TEXT } else { theme::SUBTLE }))
+            .child(space.name.clone());
         let row = div()
             .id(group.clone())
             .group(group.clone())
@@ -293,11 +357,41 @@ impl Shell {
             .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
             .when(selected, |row| row.bg(color(theme::RAISED)))
-            .hover(|row| row.bg(color(theme::RAISED)))
-            .child(space_badge(&space.name, TILE))
+            .child(self.hover_layer(
+                &group,
+                // The open row is already lit, so it only steps up a little.
+                if selected {
+                    color(0x2c2d32)
+                } else {
+                    row_tint()
+                },
+            ))
+            .on_hover(row_hover_listener(group.clone(), cx))
+            .child(space_badge(&space.name, space.icon.as_deref(), TILE))
             .child(div().flex_1().min_w_0().child(name))
-            .children(space_status(space, self.space_attention(space, cx)))
-            .child(self.space_more(index, space, group, cx));
+            // The running count and the ⋯ button share one slot: the count
+            // rests in it and gives way to the button under the pointer.
+            .child({
+                let hide = self.space_menu.as_ref() == Some(&space.path);
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(zpx(36.))
+                    .h(zpx(size::ICON_SMALL + 4.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .children(
+                        space_status(space, self.space_attention(space, cx)).map(|status| {
+                            status
+                                .absolute()
+                                .right(zpx(2.))
+                                .when(hide, |status| status.opacity(0.))
+                                .group_hover(group.clone(), |status| status.opacity(0.))
+                        }),
+                    )
+                    .child(self.space_more(index, space, group, cx))
+            });
         let row = self.space_actions(row, space, true, cx);
         let row = self.drag_source(row, space, cx);
         self.drop_target(row, index, space, cx).into_any_element()
@@ -307,18 +401,12 @@ impl Shell {
     /// order, and a row that starts a new one.
     fn space_card(&self, index: usize, space: &Space, cx: &mut Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("space-{index}"));
-        let field = self.rename_field(&Rename::Space(space.path.clone()), cx);
-        let (name, under) = match field {
-            Some(field) => (field, fine("Enter save · Esc cancel").into_any_element()),
-            None => (
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(theme::TEXT))
-                    .child(space.name.clone()),
-                self.space_where(space).into_any_element(),
-            ),
-        };
+        let name = div()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(theme::TEXT))
+            .child(space.name.clone());
+        let under = self.space_where(space).into_any_element();
         let header = div()
             .id(group.clone())
             .group(group.clone())
@@ -330,7 +418,7 @@ impl Shell {
             .items_center()
             .gap(zpx(12.))
             .rounded(zpx(size::CONTROL_RADIUS))
-            .child(space_badge(&space.name, CARD_TILE))
+            .child(space_badge(&space.name, space.icon.as_deref(), CARD_TILE))
             .child(
                 div()
                     .flex_1()
@@ -578,6 +666,7 @@ impl Shell {
     ) -> AnyElement {
         let active = session.selector == self.focus || session.id == self.focus;
         let selector = session.selector.clone();
+        let working = self.agent(session, cx).is_some_and(|agent| agent.working());
         let group = SharedString::from(format!("session-{selector}"));
         let (under, light, under_tint) = self.session_under(space, session, cx);
         let tint = if active {
@@ -605,7 +694,9 @@ impl Shell {
                 row.bg(color(theme::TEXT).opacity(0.09))
             })
             .when(tab.is_none(), |row| row.opacity(0.6))
-            .hover(|row| row.bg(color(theme::TEXT).opacity(0.06)))
+            // A plain grey a step above the open space's card, not a white wash.
+            .child(self.hover_layer(&group, color(0x2c2d32)))
+            .on_hover(row_hover_listener(group.clone(), cx))
             .child(session_badge(session, tab.is_none()))
             .child(
                 div()
@@ -627,22 +718,50 @@ impl Shell {
                             .when_some(under_tint, |line, tint| line.text_color(tint)),
                     ),
             )
-            .children(light.map(|tint| dot(tint).size(zpx(8.))))
-            .children(tab.map(|number| fine(number.to_string()).flex_none()))
-            .when(session.state != State::Ended, |row| {
-                row.child(
-                    hover_button(
-                        SharedString::from(format!("end-{selector}")),
-                        group,
-                        icon::CLOSE,
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.end_session(end.clone(), window, cx);
-                    })),
-                )
-            })
+            .children(light.map(|tint| {
+                if working {
+                    spinner(SharedString::from(format!("working-{selector}")), 14., tint)
+                        .into_any_element()
+                } else {
+                    dot(tint).size(zpx(8.)).into_any_element()
+                }
+            }))
+            // The tab number and the end button share one slot: the number
+            // rests in it and gives way to the button under the pointer.
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(zpx(size::ICON_SMALL + 4.))
+                    .h(zpx(size::ICON_SMALL + 4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(tab.map(|number| {
+                        let hidden = session.state != State::Ended;
+                        fine(number.to_string())
+                            .absolute()
+                            .when(hidden, |number_box| {
+                                number_box.group_hover(group.clone(), |n| n.opacity(0.))
+                            })
+                    }))
+                    .when(session.state != State::Ended, |slot| {
+                        slot.child(
+                            hover_button(
+                                SharedString::from(format!("end-{selector}")),
+                                group.clone(),
+                                icon::CLOSE,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.end_session(end.clone(), window, cx);
+                                },
+                            )),
+                        )
+                    }),
+            )
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
             )

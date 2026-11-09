@@ -583,6 +583,23 @@ impl TerminalView {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Shift always scrolls the strip of panes. Otherwise the terminal
+        // takes the wheel only while it has somewhere to scroll to (or a
+        // program asked for it); with nothing to move, the strip gets it.
+        if event.modifiers.shift {
+            return;
+        }
+        let dy = f32::from(event.delta.pixel_delta(px(self.line_height)).y);
+        let takes = dy != 0.
+            && (self.tracking()
+                || self
+                    .client
+                    .engine()
+                    .is_some_and(|engine| engine.can_scroll(if dy < 0. { 1 } else { -1 })));
+        if !takes {
+            return;
+        }
+        cx.stop_propagation();
         self.wheel_remainder -=
             f32::from(event.delta.pixel_delta(px(self.line_height)).y) / self.line_height;
         let rows = self.wheel_remainder.trunc() as isize;
@@ -590,7 +607,7 @@ impl TerminalView {
         if rows == 0 {
             return;
         }
-        if self.tracking() && !event.modifiers.shift {
+        if self.tracking() {
             let button = if rows < 0 {
                 mouse::Button::Four
             } else {

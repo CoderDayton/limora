@@ -108,6 +108,37 @@ pub fn color(value: u32) -> Hsla {
     rgb(value).into()
 }
 
+/// The icons a space can show instead of its initial: name saved, then path.
+pub const SPACE_ICONS: &[(&str, &str)] = &[
+    ("home-01", "hugeicons/home-01.svg"),
+    ("rocket-01", "hugeicons/rocket-01.svg"),
+    ("source-code", "hugeicons/source-code.svg"),
+    ("code-folder", "hugeicons/code-folder.svg"),
+    ("laptop-programming", "hugeicons/laptop-programming.svg"),
+    ("bug-01", "hugeicons/bug-01.svg"),
+    ("flash", "hugeicons/flash.svg"),
+    ("globe", "hugeicons/globe.svg"),
+    ("cloud", "hugeicons/cloud.svg"),
+    ("database", "hugeicons/database.svg"),
+    ("server-stack-01", "hugeicons/server-stack-01.svg"),
+    ("shield-01", "hugeicons/shield-01.svg"),
+    ("book-open-01", "hugeicons/book-open-01.svg"),
+    ("paint-board", "hugeicons/paint-board.svg"),
+    ("camera-01", "hugeicons/camera-01.svg"),
+    ("music-note-01", "hugeicons/music-note-01.svg"),
+    ("game-controller-01", "hugeicons/game-controller-01.svg"),
+    ("star", "hugeicons/star.svg"),
+    ("favourite", "hugeicons/favourite.svg"),
+];
+
+/// The path of the space icon saved as `name`, if it is one.
+pub fn space_icon(name: &str) -> Option<&'static str> {
+    SPACE_ICONS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, path)| *path)
+}
+
 pub fn badge(name: &str) -> Hsla {
     let hash = name.bytes().fold(0u32, |hash, byte| {
         hash.wrapping_mul(31).wrapping_add(byte.into())
@@ -179,6 +210,7 @@ pub mod icon {
     pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
     pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
     pub const WINDOW_RESTORE: &str = "hugeicons/copy-01.svg";
+    pub const SPINNER: &str = "ui/spinner.svg";
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";

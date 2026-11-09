@@ -250,6 +250,18 @@ impl Engine {
         self.terminal
             .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Delta(rows));
     }
+    /// Whether the view can move `rows` further (positive is down, toward the
+    /// newest output) without hitting an end.
+    pub fn can_scroll(&self, rows: isize) -> bool {
+        let Ok(bar) = self.terminal.scrollbar() else {
+            return false;
+        };
+        if rows < 0 {
+            bar.offset > 0
+        } else {
+            bar.offset + bar.len < bar.total
+        }
+    }
     pub fn follow_output(&mut self) {
         self.terminal
             .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Bottom);

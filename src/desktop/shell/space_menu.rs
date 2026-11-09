@@ -40,8 +40,8 @@ impl Shell {
         let can_down = index.is_some_and(|index| index < last);
         menu("space-menu", MENU_WIDTH)
             .child(
-                menu_item("space-rename", icon::PENCIL, "Rename", false).on_click(cx.listener(
-                    move |this, _, window, cx| this.start_space_rename(rename.clone(), window, cx),
+                menu_item("space-edit", icon::PENCIL, "Edit", false).on_click(cx.listener(
+                    move |this, _, window, cx| this.start_space_edit(rename.clone(), window, cx),
                 )),
             )
             .child(

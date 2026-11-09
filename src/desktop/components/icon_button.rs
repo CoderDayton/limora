@@ -214,7 +214,7 @@ impl RenderOnce for IconButton {
             SpringAnimation::new(SNAPPY).to(on),
             move |button, phase| {
                 button
-                    .bg(glow.opacity(glow.a * phase.0.clamp(0., 1.)))
+                    .bg(glow.opacity(phase.0.clamp(0., 1.)))
                     .text_color(mix(rest, lit_tint, phase.0))
             },
         )

@@ -118,6 +118,7 @@ impl Shell {
             Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
             Dialog::Settings => self.settings_dialog(cx).into_any_element(),
             Dialog::Shortcuts => self.shortcuts_dialog(cx).into_any_element(),
+            Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

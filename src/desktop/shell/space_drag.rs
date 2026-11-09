@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct DraggedSpace {
     pub path: PathBuf,
     name: String,
+    icon: Option<String>,
 }
 
 /// Where a dragged space would land: before the space at `index`, or after
@@ -56,6 +57,7 @@ impl Render for DraggedSpace {
             .text_color(color(theme::TEXT))
             .child(super::sidebar::space_badge(
                 &self.name,
+                self.icon.as_deref(),
                 super::sidebar::TILE,
             ))
             .child(
@@ -80,7 +82,7 @@ impl Shell {
         let shell = cx.entity().downgrade();
         row.when(self.renaming.is_none(), |row| {
             row.on_drag(
-                Self::dragged_space(&space.path, &space.name),
+                Self::dragged_space(&space.path, &space.name, space.icon.clone()),
                 move |dragged, _, _, cx| Self::drag_preview(shell.clone(), dragged, cx),
             )
         })
@@ -155,10 +157,11 @@ impl Shell {
         cx.new(|_| dragged)
     }
 
-    pub(super) fn dragged_space(path: &Path, name: &str) -> DraggedSpace {
+    pub(super) fn dragged_space(path: &Path, name: &str, icon: Option<String>) -> DraggedSpace {
         DraggedSpace {
             path: path.to_path_buf(),
             name: name.to_owned(),
+            icon,
         }
     }
 
