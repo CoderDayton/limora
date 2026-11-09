@@ -55,6 +55,7 @@ impl Shell {
             PaneCommand::ZoomIn | PaneCommand::ZoomOut | PaneCommand::ZoomReset => {
                 self.zoom(command, window, cx)
             }
+            PaneCommand::ZoomTerminal(step) => self.zoom_terminal(step, window, cx),
             // The shell handles clicks where it knows which pane was hit.
             PaneCommand::Activate | PaneCommand::Bell => {}
         }
@@ -248,6 +249,20 @@ impl Shell {
 
     /// Ended shells leave their tabs; the focused one leaves through
     /// [`Self::close_ended_shell`], which can move focus.
+    /// Open commit diff tabs: key, folder and commit.
+    pub(super) fn commit_diffs(&self) -> Vec<(String, PathBuf, String)> {
+        self.tabs
+            .iter()
+            .flat_map(Tab::panes)
+            .filter_map(|pane| match crate::desktop::diff_view::parse_key(pane)? {
+                (cwd, crate::desktop::git_diff::Source::Commit(id)) => {
+                    Some((pane.to_owned(), cwd.to_owned(), id))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     fn drop_ended_shells(&mut self) {
         let ended: Vec<String> = self
             .tabs
@@ -320,7 +335,7 @@ impl Shell {
         }
         if let Some(file) = self.file_tab(&selector, window, cx) {
             // A file has no program: the bar and Files follow the space.
-            file.update(cx, |file, cx| file.focus(window, cx));
+            file.focus(window, cx);
             self.focus = selector;
             self.status.notice = None;
             self.status.title = None;
@@ -605,8 +620,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A closed file has no session to keep running.
-        if file_tabs::file_path(selector).is_none() {
+        // A closed file or diff has no session to keep running.
+        if !file_tabs::is_document(selector) {
             self.closed.insert(selector.to_owned());
         }
         let Some(index) = self.tabs.iter().position(|tab| tab.contains(selector)) else {
@@ -635,7 +650,7 @@ impl Shell {
         self.closed.extend(
             tab.panes()
                 .into_iter()
-                .filter(|pane| file_tabs::file_path(pane).is_none())
+                .filter(|pane| !file_tabs::is_document(pane))
                 .map(str::to_owned),
         );
         if tab.contains(&self.focus) {

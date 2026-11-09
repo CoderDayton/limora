@@ -66,6 +66,21 @@ impl Shell {
         self.set_zoom(zoom, window, cx);
     }
 
+    /// Zoom only the terminal text, a point at a time, or back to its
+    /// default; the chrome stays as it is.
+    pub(super) fn zoom_terminal(
+        &mut self,
+        step: Option<i8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.settings.clone();
+        self.settings.step_terminal_font(step.map(f32::from));
+        if self.settings != before {
+            self.apply_fonts(window, cx);
+        }
+    }
+
     fn set_zoom(&mut self, value: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.settings.clone();
         self.settings.set_ui_zoom(value);
@@ -73,7 +88,12 @@ impl Shell {
             return;
         }
         window.set_rem_size(px(zoom::rem(self.settings.ui_zoom())));
-        // Terminal text follows the zoom, in every pane, shown or not.
+        self.apply_fonts(window, cx);
+    }
+
+    /// Give every terminal and file tab the new text size, and save it.
+    fn apply_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Every pane, shown or not.
         for pane in self.panes.values() {
             pane.view.update(cx, |terminal, cx| {
                 terminal.set_font(&self.settings, window, cx)

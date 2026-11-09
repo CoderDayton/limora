@@ -1,7 +1,7 @@
 use lru::LruCache;
 use ropey::{LineType, Rope};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     num::NonZeroUsize,
     ops::Range,
     sync::{Arc, OnceLock},
@@ -245,6 +245,9 @@ struct Work {
     inflight: Option<(u64, Range<usize>)>,
     output: LruCache<usize, Arc<Vec<Run>>>,
     output_bytes: usize,
+    /// Colours from before the last edits, moved to where their lines are
+    /// now: drawn until fresh ones arrive, so typing never flashes plain.
+    stale: HashMap<usize, Arc<Vec<Run>>>,
     stop: bool,
     error: Option<String>,
     stats: Stats,
@@ -341,6 +344,7 @@ fn run_job(shared: &Arc<Shared>) {
                             runs
                         };
                         let bytes = runs.len() * std::mem::size_of::<Run>();
+                        w.stale.remove(&row);
                         if let Some((_, old)) = w.output.push(row, runs) {
                             w.output_bytes -= old.len() * std::mem::size_of::<Run>();
                         }
@@ -384,6 +388,7 @@ impl SyntaxService {
                 inflight: None,
                 output: LruCache::new(NonZeroUsize::new(limits.cached_lines.max(1)).unwrap()),
                 output_bytes: 0,
+                stale: HashMap::new(),
                 stop: false,
                 error: None,
                 stats: Stats::default(),
@@ -404,8 +409,24 @@ impl SyntaxService {
         let row = first_changed_row.unwrap_or(0);
         w.revision += 1;
         self.shared.epoch.fetch_add(1, Ordering::Relaxed);
+        let lines = text.len_lines(LineType::LF);
+        let delta = lines as isize - w.text.len_lines(LineType::LF) as isize;
         w.text = text;
         w.invalid_from = Some(w.invalid_from.map_or(row, |old| old.min(row)));
+        // Lines after the edited one move by the change in line count; one
+        // that lands on or above the edit was deleted.
+        let moved = |r: usize| match r {
+            r if r <= row => Some(r),
+            r => usize::try_from(r as isize + delta)
+                .ok()
+                .filter(|&to| to > row && to < lines),
+        };
+        let mut stale = HashMap::new();
+        for (r, runs) in std::mem::take(&mut w.stale) {
+            if let Some(to) = moved(r) {
+                stale.insert(to, runs);
+            }
+        }
         let keys = w
             .output
             .iter()
@@ -414,8 +435,16 @@ impl SyntaxService {
         for r in keys {
             if let Some(old) = w.output.pop(&r) {
                 w.output_bytes -= old.len() * std::mem::size_of::<Run>();
+                if let Some(to) = moved(r) {
+                    stale.insert(to, old);
+                }
             }
         }
+        // Never more than the fresh cache holds.
+        if stale.len() > self.shared.limits.cached_lines {
+            stale.clear();
+        }
+        w.stale = stale;
         w.request = None;
         w.error = None;
     }
@@ -443,6 +472,12 @@ impl SyntaxService {
     }
     pub fn stats(&self) -> Stats {
         self.shared.work.lock().unwrap().stats
+    }
+    /// Colours to draw `row` with: fresh ones, or else the last ones it had
+    /// while fresh ones are parsed.
+    pub fn colours(&self, row: usize) -> Option<Arc<Vec<Run>>> {
+        self.line(row)
+            .or_else(|| self.shared.work.lock().unwrap().stale.get(&row).cloned())
     }
     pub fn line(&self, row: usize) -> Option<Arc<Vec<Run>>> {
         let mut w = self.shared.work.lock().unwrap();

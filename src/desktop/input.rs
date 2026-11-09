@@ -131,15 +131,23 @@ impl TerminalView {
     }
 }
 
-/// Ctrl+= (or Ctrl++), Ctrl+- and Ctrl+0: zoom in, out and reset. Shifted
-/// keys can arrive as `+` and `_`.
+/// Ctrl+=, Ctrl+- and Ctrl+0 zoom the window in, out and back. With Shift
+/// they zoom only the terminal text; shifted keys can arrive as `+`, `_`
+/// and `)`.
 pub(super) fn zoom_command(key: &gpui::Keystroke) -> Option<PaneCommand> {
     if !key.modifiers.control || key.modifiers.alt {
         return None;
     }
+    let shift = key.modifiers.shift;
     Some(match key.key.as_str() {
-        "=" | "+" => PaneCommand::ZoomIn,
-        "-" | "_" => PaneCommand::ZoomOut,
+        "+" => PaneCommand::ZoomTerminal(Some(1)),
+        "_" => PaneCommand::ZoomTerminal(Some(-1)),
+        ")" => PaneCommand::ZoomTerminal(None),
+        "=" if shift => PaneCommand::ZoomTerminal(Some(1)),
+        "-" if shift => PaneCommand::ZoomTerminal(Some(-1)),
+        "0" if shift => PaneCommand::ZoomTerminal(None),
+        "=" => PaneCommand::ZoomIn,
+        "-" => PaneCommand::ZoomOut,
         "0" => PaneCommand::ZoomReset,
         _ => return None,
     })

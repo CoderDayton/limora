@@ -1,16 +1,20 @@
-//! Files open in tabs beside the terminals. A file's pane key is `file:`
-//! and its absolute path; its tab belongs to the space being shown.
+//! Files and diffs open in tabs beside the terminals. A file's pane key is
+//! `file:` and its absolute path, a diff's comes from [`diff_view::key`];
+//! the tab belongs to the space being shown.
 use super::{Dialog, Shell};
 use crate::desktop::{
     OpenFile, PaneCommand,
     components::{glyph, line, meta, modal_button, modal_panel, zpx},
+    diff_view::{self, DiffView},
     file_view::{Dirtied, FileView},
+    git_diff::Source,
     open, paths,
+    settings::Settings,
     theme::{self, color, icon, size},
 };
 use gpui::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AnyView, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use std::path::{Path, PathBuf};
 
@@ -29,10 +33,66 @@ pub(super) fn file_path(key: &str) -> Option<&Path> {
         .filter(|path| path.is_absolute())
 }
 
-/// A file tab's view, kept while any tab holds it.
+/// Whether a pane key names a file or a diff rather than a session.
+pub(super) fn is_document(key: &str) -> bool {
+    file_path(key).is_some() || diff_view::parse_key(key).is_some()
+}
+
+/// A file or diff tab's view, kept while any tab holds it.
 pub(super) struct FileTab {
-    pub(super) view: Entity<FileView>,
+    pub(super) view: Doc,
     _subscriptions: [Subscription; 2],
+}
+
+#[derive(Clone)]
+pub(super) enum Doc {
+    File(Entity<FileView>),
+    Diff(Entity<DiffView>),
+}
+
+impl Doc {
+    pub(super) fn any(&self) -> AnyView {
+        match self {
+            Doc::File(view) => view.clone().into(),
+            Doc::Diff(view) => view.clone().into(),
+        }
+    }
+
+    pub(super) fn file(&self) -> Option<&Entity<FileView>> {
+        match self {
+            Doc::File(view) => Some(view),
+            Doc::Diff(_) => None,
+        }
+    }
+
+    /// Unsaved edits; a diff never has any.
+    pub(super) fn dirty(&self, cx: &App) -> bool {
+        self.file().is_some_and(|view| view.read(cx).dirty(cx))
+    }
+
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            Doc::File(view) => view.read(cx).focused(window, cx),
+            Doc::Diff(view) => view.read(cx).focused(window, cx),
+        }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Doc::File(view) => view.update(cx, |view, cx| view.focus(window, cx)),
+            Doc::Diff(view) => {
+                let focus = view.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+        }
+    }
+
+    fn restyle(&self, settings: &Settings, window: &Window, cx: &mut App) {
+        match self {
+            Doc::File(view) => view.update(cx, |view, cx| view.restyle(settings, window, cx)),
+            Doc::Diff(view) => view.update(cx, |view, cx| view.restyle(settings, cx)),
+        }
+    }
 }
 
 /// What closes once unsaved files are dealt with.
@@ -46,53 +106,99 @@ pub(super) enum Closing {
 }
 
 impl Shell {
-    /// The view for a file pane, opened on first use. `None` for a key that
-    /// names no file.
+    /// The view for a file or diff pane, opened on first use. `None` for a
+    /// key that names neither.
     pub(super) fn file_tab(
         &mut self,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<FileView>> {
+    ) -> Option<Doc> {
         if let Some(tab) = self.editors.get(key) {
             return Some(tab.view.clone());
         }
-        let path = file_path(key)?.to_owned();
-        let view = cx.new(|cx| FileView::new(path, &self.settings, window, cx));
-        let commands =
-            cx.subscribe_in(
-                &view,
-                window,
-                |this, view, command, window, cx| match command {
-                    PaneCommand::Activate => {
-                        let key = this
-                            .editors
-                            .iter()
-                            .find(|(_, tab)| &tab.view == view)
-                            .map(|(key, _)| key.clone());
-                        if let Some(key) = key.filter(|key| *key != this.focus) {
-                            this.open(key, window, cx);
-                            this.pane_reveal.set(false);
-                        }
-                    }
-                    command => this.command(*command, window, cx),
-                },
-            );
-        // Only the unsaved marker in the chrome follows the file.
-        let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
+        let (view, subscriptions) = if let Some(path) = file_path(key) {
+            let path = path.to_owned();
+            let view = cx.new(|cx| FileView::new(path, &self.settings, window, cx));
+            // Only the unsaved marker in the chrome follows the file.
+            let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
+            let commands = self.follow_commands(key, &view, window, cx);
+            (Doc::File(view), [commands, dirtied])
+        } else {
+            let (cwd, source) = diff_view::parse_key(key)?;
+            let cwd = cwd.to_owned();
+            let view = cx.new(|cx| DiffView::new(cwd, source, &self.settings, cx));
+            let opens = cx.subscribe_in(&view, window, |this, _, link: &OpenFile, window, cx| {
+                this.edit_file(link.clone(), window, cx)
+            });
+            let commands = self.follow_commands(key, &view, window, cx);
+            (Doc::Diff(view), [commands, opens])
+        };
         self.editors.insert(
             key.to_owned(),
             FileTab {
                 view: view.clone(),
-                _subscriptions: [commands, dirtied],
+                _subscriptions: subscriptions,
             },
         );
         Some(view)
     }
 
-    /// Attach a pane's view, a terminal or a file, on first use.
+    /// Run the workspace commands a file or diff tab sends; a click in it
+    /// makes it the focused pane.
+    fn follow_commands<V: gpui::EventEmitter<PaneCommand>>(
+        &self,
+        key: &str,
+        view: &Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let key = key.to_owned();
+        cx.subscribe_in(
+            view,
+            window,
+            move |this, _, command, window, cx| match command {
+                PaneCommand::Activate => {
+                    if key != this.focus && this.editors.contains_key(&key) {
+                        this.open(key.clone(), window, cx);
+                        this.pane_reveal.set(false);
+                    }
+                }
+                command => this.command(*command, window, cx),
+            },
+        )
+    }
+
+    /// Open a diff of the folder shown in a tab, or the tab that has it,
+    /// read again; scrolled to `reveal` when given.
+    pub(super) fn open_diff(
+        &mut self,
+        source: Source,
+        reveal: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cwd) = self.cwd() else {
+            return;
+        };
+        let key = diff_view::key(&cwd, &source);
+        let existed = self.editors.contains_key(&key);
+        self.open(key.clone(), window, cx);
+        if let Some(Doc::Diff(view)) = self.editors.get(&key).map(|tab| &tab.view) {
+            view.update(cx, |view, cx| {
+                if existed {
+                    view.reload(cx);
+                }
+                if let Some(path) = reveal {
+                    view.reveal(path, cx);
+                }
+            });
+        }
+    }
+
+    /// Attach a pane's view, a terminal, a file or a diff, on first use.
     pub(super) fn mount(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if file_path(key).is_some() {
+        if is_document(key) {
             self.file_tab(key, window, cx);
         } else {
             self.attached(key, window, cx);
@@ -133,17 +239,16 @@ impl Shell {
         let path: PathBuf = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let key = file_key(&path);
         self.open(key.clone(), window, cx);
-        if let (Some(line), Some(tab)) = (line, self.editors.get(&key)) {
-            tab.view
-                .update(cx, |view, cx| view.go_to(line, column, window, cx));
+        if let (Some(line), Some(view)) =
+            (line, self.editors.get(&key).and_then(|tab| tab.view.file()))
+        {
+            view.update(cx, |view, cx| view.go_to(line, column, window, cx));
         }
     }
 
     /// Whether a file pane has unsaved edits.
     pub(super) fn unsaved(&self, key: &str, cx: &App) -> bool {
-        self.editors
-            .get(key)
-            .is_some_and(|tab| tab.view.read(cx).dirty(cx))
+        self.editors.get(key).is_some_and(|tab| tab.view.dirty(cx))
     }
 
     /// Focus the visible pane, or the chrome when there is none.
@@ -151,7 +256,7 @@ impl Shell {
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         } else if let Some(tab) = self.editors.get(&self.focus) {
-            tab.view.update(cx, |view, cx| view.focus(window, cx));
+            tab.view.focus(window, cx);
         } else {
             window.focus(&self.chrome_focus, cx);
         }
@@ -161,7 +266,7 @@ impl Shell {
     pub(super) fn file_focused(&self, window: &Window, cx: &App) -> bool {
         self.editors
             .get(&self.focus)
-            .is_some_and(|tab| tab.view.read(cx).focused(window, cx))
+            .is_some_and(|tab| tab.view.focused(window, cx))
     }
 
     /// Ask first when closing would drop unsaved edits; true when it asked.
@@ -174,11 +279,7 @@ impl Shell {
     ) -> bool {
         let unsaved: Vec<String> = panes
             .iter()
-            .filter(|pane| {
-                self.editors
-                    .get(*pane)
-                    .is_some_and(|tab| tab.view.read(cx).dirty(cx))
-            })
+            .filter(|pane| self.unsaved(pane, cx))
             .cloned()
             .collect();
         if unsaved.is_empty() {
@@ -205,10 +306,10 @@ impl Shell {
         self.close_dialog(window, cx);
         if save {
             for key in &files {
-                let Some(tab) = self.editors.get(key) else {
+                let Some(view) = self.editors.get(key).and_then(|tab| tab.view.file()) else {
                     continue;
                 };
-                if !tab.view.update(cx, |view, cx| view.save_now(cx)) {
+                if !view.update(cx, |view, cx| view.save_now(cx)) {
                     self.open(key.clone(), window, cx);
                     return;
                 }
@@ -310,8 +411,7 @@ impl Shell {
     /// Follow new font and theme settings in every file tab.
     pub(super) fn restyle_files(&self, window: &Window, cx: &mut Context<Self>) {
         for tab in self.editors.values() {
-            tab.view
-                .update(cx, |view, cx| view.restyle(&self.settings, window, cx));
+            tab.view.restyle(&self.settings, window, cx);
         }
     }
 }

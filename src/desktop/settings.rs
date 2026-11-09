@@ -403,6 +403,31 @@ impl Settings {
         size.round().clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX)
     }
 
+    /// Make terminal text `step` points bigger or smaller as it shows now,
+    /// or the default size again for `None`; the window zoom stays.
+    pub fn step_terminal_font(&mut self, step: Option<f32>) {
+        let Some(step) = step else {
+            self.terminal_font_size = None;
+            return;
+        };
+        let shown = self.terminal_font_size();
+        let kept = self.terminal_font_size;
+        let mut size = self
+            .terminal_font_size
+            .unwrap_or(TERMINAL_FONT * zoom::clamp(self.screen))
+            .round();
+        // A stored point can round away at some zooms: step until it shows.
+        while (TERMINAL_FONT_MIN..=TERMINAL_FONT_MAX).contains(&(size + step)) {
+            size += step;
+            self.terminal_font_size = Some(size);
+            if self.terminal_font_size() != shown {
+                return;
+            }
+        }
+        // Already at the shown limit: keep the stored size as it was.
+        self.terminal_font_size = kept;
+    }
+
     /// Terminal row height: the font size times the line height setting,
     /// 1.3 by default, about JetBrains Mono's own (1.32em).
     pub fn line_height(&self) -> f32 {
@@ -446,6 +471,36 @@ pub(super) fn save(settings: &Settings) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_zoom_moves_the_text_a_point_at_a_time_and_resets() {
+        // At a zoom that rounds, each step still shows.
+        for zoom in [1., 0.85, 1.25] {
+            let mut settings = Settings::default();
+            settings.set_ui_zoom(Some(zoom));
+            let start = settings.terminal_font_size();
+            settings.step_terminal_font(Some(1.));
+            assert!(settings.terminal_font_size() > start, "zoom {zoom}");
+            settings.step_terminal_font(Some(-1.));
+            settings.step_terminal_font(Some(-1.));
+            assert!(settings.terminal_font_size() < start, "zoom {zoom}");
+            assert_eq!(settings.ui_zoom(), zoom::clamp(zoom));
+            settings.step_terminal_font(None);
+            assert_eq!(settings.terminal_font_size(), start);
+        }
+        // It stops at the smallest size.
+        let mut settings = Settings::default();
+        for _ in 0..100 {
+            settings.step_terminal_font(Some(-1.));
+        }
+        assert_eq!(settings.terminal_font_size(), TERMINAL_FONT_MIN);
+        // A step that cannot show changes nothing kept.
+        let mut settings = Settings::default();
+        settings.set_ui_zoom(Some(2.5));
+        let before = settings.clone();
+        settings.step_terminal_font(Some(1.));
+        assert!(settings == before);
+    }
 
     #[test]
     fn density_matches_the_sizing_report() {

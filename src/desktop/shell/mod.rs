@@ -228,6 +228,7 @@ pub(super) struct Shell {
     usage_focus: gpui::FocusHandle,
 }
 
+pub(super) use files::badge_tint;
 pub(super) use handoff::{Message, folder_session, send as hand_off};
 
 /// The root's saved state, read once at start for the window and its shell.
@@ -446,6 +447,37 @@ impl Shell {
                     break;
                 }
                 cx.background_executor().timer(REFRESH).await;
+            }
+        })
+        .detach();
+        // A commit's diff closes once a rebase or amend drops the commit.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(REFRESH).await;
+                let Ok(diffs) = this.update(cx, |this, _| this.commit_diffs()) else {
+                    break;
+                };
+                if diffs.is_empty() {
+                    continue;
+                }
+                let gone: Vec<String> = cx
+                    .background_executor()
+                    .spawn(async move {
+                        diffs
+                            .into_iter()
+                            .filter(|(_, cwd, id)| !crate::desktop::git_diff::in_history(cwd, id))
+                            .map(|(key, ..)| key)
+                            .collect()
+                    })
+                    .await;
+                let closed = this.update_in(cx, |this, window, cx| {
+                    for key in gone {
+                        this.close_pane(&key, window, cx);
+                    }
+                });
+                if closed.is_err() {
+                    break;
+                }
             }
         })
         .detach();

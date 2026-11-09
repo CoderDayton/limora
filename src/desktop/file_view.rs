@@ -492,7 +492,7 @@ impl Render for FileView {
 }
 
 /// The editor's colours from the app's theme, in dark or light.
-fn editor_theme() -> EditorTheme {
+pub(super) fn editor_theme() -> EditorTheme {
     let light = theme::look::light();
     let hue = |dark: u32, bright: u32| color(if light { bright } else { dark });
     EditorTheme {
@@ -522,7 +522,7 @@ fn editor_theme() -> EditorTheme {
 
 /// The grammar for a file: by extension, else by name (Makefile,
 /// Dockerfile); unknown names show plain text.
-fn language(path: &Path) -> String {
+pub(super) fn language(path: &Path) -> String {
     path.extension()
         .or_else(|| path.file_name())
         .map(|name| name.to_string_lossy().into_owned())

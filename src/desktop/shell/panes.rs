@@ -8,6 +8,8 @@ use super::{
 use crate::desktop::{
     PaneCommand,
     components::{dot, glyph, line, spinner, zpx},
+    diff_view,
+    git_diff::Source,
     paths,
     theme::{self, color, icon, size},
     workspace::State,
@@ -492,10 +494,7 @@ impl Shell {
         let focused = selector == self.focus;
         let view: Option<gpui::AnyView> = match self.panes.get(selector) {
             Some(pane) => Some(pane.view.clone().into()),
-            None => self
-                .editors
-                .get(selector)
-                .map(|tab| tab.view.clone().into()),
+            None => self.editors.get(selector).map(|tab| tab.view.any()),
         };
         // A swap marks the pane it takes; a split is marked over the tab.
         let drop = self
@@ -539,7 +538,10 @@ impl Shell {
             lifted: None,
         };
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
-        let file = self.editors.get(selector).map(|tab| tab.view.clone());
+        let file = self
+            .editors
+            .get(selector)
+            .and_then(|tab| tab.view.file().cloned());
         let working = session
             .and_then(|session| self.agent(session, cx))
             .is_some_and(|agent| agent.working());
@@ -582,7 +584,9 @@ impl Shell {
                 let folder = match (session, file_tabs::file_path(selector)) {
                     (Some(session), _) => places(&session.cwd),
                     (None, Some(file)) => file.parent().map(places).unwrap_or_default(),
-                    (None, None) => Default::default(),
+                    (None, None) => diff_view::parse_key(selector)
+                        .map(|(cwd, _)| places(cwd))
+                        .unwrap_or_default(),
                 };
                 head.child(fitted(folder, color(theme::MUTED).opacity(0.75)))
             })
@@ -707,6 +711,12 @@ impl Shell {
     pub(super) fn pane_title(&self, selector: &str) -> String {
         if let Some(name) = file_tabs::file_path(selector).and_then(std::path::Path::file_name) {
             return name.to_string_lossy().into_owned();
+        }
+        if let Some((_, source)) = diff_view::parse_key(selector) {
+            return match source {
+                Source::Uncommitted => "Uncommitted diff".to_owned(),
+                Source::Commit(id) => format!("Diff {}", &id[..id.len().min(7)]),
+            };
         }
         match self.snapshot.session(selector) {
             Some((_, session)) => self.tab_label(session),
@@ -865,6 +875,7 @@ impl Shell {
                     .editors
                     .get(pane)?
                     .view
+                    .file()?
                     .read(cx)
                     .editor()?
                     .read(cx)

@@ -197,7 +197,9 @@ bar fixed along the bottom edge.
 - **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+-
   when focus is outside the terminal (click the sidebar or a panel first;
   inside the terminal those keys go to the program). Zoom is remembered per
-  monitor; Ctrl+0 returns that monitor to its default.
+  monitor; Ctrl+0 returns that monitor to its default. Ctrl+Shift+= /
+  Ctrl+Shift+- change only the terminal text size, a point at a time, and
+  Ctrl+Shift+0 puts it back.
 - **Default size** follows the monitor's physical density on Wayland and X11,
   so text keeps the same apparent size: 100% at about 110 logical pixels per
   inch on a desktop monitor (135 on a laptop panel, 30.5 on a TV), between 80%

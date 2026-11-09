@@ -1,11 +1,13 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod assets;
 mod components;
+mod diff_view;
 pub mod editor;
 mod file_drag;
 mod file_search;
 mod file_view;
 mod fonts;
+mod git_diff;
 mod git_log;
 mod glyphs;
 mod images;
@@ -878,6 +880,9 @@ pub(super) enum PaneCommand {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    /// Make terminal text a point bigger or smaller, or back to the
+    /// default (`None`); the rest of the window stays as it is.
+    ZoomTerminal(Option<i8>),
     /// The pane was clicked.
     Activate,
     /// The program rang the bell.

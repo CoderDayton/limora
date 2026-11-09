@@ -315,7 +315,7 @@ impl CodeEditor {
                 let mut runs = vec![(format!("{:>digits$}  ", row + 1), theme.muted)];
                 let line = self.text().line(row, LineType::LF).to_string();
                 let line = line.trim_end_matches(['\n', '\r']);
-                let syntax = self.syntax.line(row);
+                let syntax = self.syntax.colours(row);
                 let mut at = 0;
                 for run in syntax.iter().flat_map(|runs| runs.iter()) {
                     let (start, end) = (

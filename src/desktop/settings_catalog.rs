@@ -1139,6 +1139,21 @@ pub(super) const CATEGORIES: &[Category] = &[
                     shortcut("keys.zoom_in", "Zoom in", "Ctrl+="),
                     shortcut("keys.zoom_out", "Zoom out", "Ctrl+-"),
                     shortcut("keys.zoom_reset", "Reset zoom", "Ctrl+0"),
+                    shortcut(
+                        "keys.terminal_zoom_in",
+                        "Bigger terminal text",
+                        "Ctrl+Shift+=",
+                    ),
+                    shortcut(
+                        "keys.terminal_zoom_out",
+                        "Smaller terminal text",
+                        "Ctrl+Shift+-",
+                    ),
+                    shortcut(
+                        "keys.terminal_zoom_reset",
+                        "Default terminal text size",
+                        "Ctrl+Shift+0",
+                    ),
                     shortcut("keys.settings", "Open settings", "Ctrl+,"),
                 ],
             ),

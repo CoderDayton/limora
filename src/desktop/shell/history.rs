@@ -1,10 +1,11 @@
 //! The Changes tab's two groups: the uncommitted files, folding under their
 //! header, and the commit history pinned to the card's bottom, which folds
-//! down to its header. Each commit opens to the files it changed.
+//! down to its header. Each commit opens to the files it changed; a file, or
+//! a commit's diff button, opens the diff.
 use super::{Shell, files::badge_tint, format::short_age};
 use crate::desktop::{
-    OpenFile,
-    components::{chevron, glyph, label, meta, zpx},
+    components::{chevron, glyph, icon_button, label, meta, zpx},
+    git_diff::Source,
     git_log::{self, Commit, MAX_COMMITS},
     theme::{self, color, icon, size},
     workspace::Badge,
@@ -63,7 +64,7 @@ impl Shell {
             ));
         let mut rows = vec![header.into_any_element()];
         if open {
-            rows.extend(self.change_rows());
+            rows.extend(self.change_rows(cx));
         }
         rows
     }
@@ -125,7 +126,10 @@ impl Shell {
         let open = self.history.expanded.contains(&commit.id);
         let id = commit.id.clone();
         let age = short_age(now.duration_since(commit.time).unwrap_or_default());
+        let whole = commit.id.clone();
+        let group = SharedString::from(format!("commit-{index}"));
         let row = row(("commit", index))
+            .group(group.clone())
             .cursor_pointer()
             .child(slot(chevron(
                 ("commit-fold", index),
@@ -141,7 +145,7 @@ impl Shell {
                     .text_color(color(theme::SUBTLE))
                     .child(commit.summary.clone()),
             )
-            .child(meta(age).flex_none().text_color(color(theme::FAINT)))
+            .child(age_or_diff(index, age, whole, group, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_commit(&id, cx)));
         let mut rows = vec![row.into_any_element()];
         if !open {
@@ -159,21 +163,30 @@ impl Shell {
                     .child(meta("reading…"))
                     .into_any_element(),
             ),
-            Some(files) => {
-                rows.extend(files.iter().enumerate().map(|(at, (path, badge))| {
-                    self.commit_file(index, at, path, *badge, !last, cx)
-                }))
-            }
+            Some(files) => rows.extend(files.iter().enumerate().map(|(at, (path, badge))| {
+                let file = CommitFile {
+                    commit: &commit.id,
+                    index,
+                    at,
+                    path,
+                    badge: *badge,
+                };
+                self.commit_file(file, !last, cx)
+            })),
         }
         rows
     }
 
+    /// A file under an open commit; it opens the commit's diff at itself.
     fn commit_file(
         &self,
-        index: usize,
-        at: usize,
-        path: &Path,
-        badge: Badge,
+        CommitFile {
+            commit,
+            index,
+            at,
+            path,
+            badge,
+        }: CommitFile,
         line_below: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -190,7 +203,7 @@ impl Shell {
                     .map(|f| f.to_string_lossy().into_owned())
             })
             .unwrap_or_default();
-        let open = path.to_path_buf();
+        let (open, source) = (path.to_path_buf(), Source::Commit(commit.to_owned()));
         detail(
             SharedString::from(format!("commit-file-{index}-{at}")),
             line_below,
@@ -218,14 +231,7 @@ impl Shell {
                 .text_color(color(badge_tint(badge))),
         )
         .on_click(cx.listener(move |this, _, window: &mut Window, cx| {
-            if open.is_file() {
-                let link = OpenFile {
-                    path: open.clone(),
-                    line: None,
-                    column: None,
-                };
-                this.edit_file(link, window, cx);
-            }
+            this.open_diff(source.clone(), Some(open.clone()), window, cx)
         }))
         .into_any_element()
     }
@@ -264,6 +270,53 @@ impl Shell {
         })
         .detach();
     }
+}
+
+/// A commit's age, giving way to its diff button while the row is hovered.
+fn age_or_diff(
+    index: usize,
+    age: String,
+    commit: String,
+    group: SharedString,
+    cx: &mut Context<Shell>,
+) -> Div {
+    let button = icon_button(("commit-diff", index), icon::CODE)
+        .tooltip("Show the commit's diff")
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open_diff(Source::Commit(commit.clone()), None, window, cx);
+        }));
+    div()
+        .relative()
+        .h_full()
+        .min_w(zpx(size::ROW))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(
+            meta(age)
+                .text_color(color(theme::FAINT))
+                .group_hover(group.clone(), |age| age.opacity(0.)),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right(zpx(-6.))
+                .opacity(0.)
+                .group_hover(group, |slot| slot.opacity(1.))
+                .child(button),
+        )
+}
+
+/// A file a commit changed, and where its row sits.
+struct CommitFile<'a> {
+    commit: &'a str,
+    index: usize,
+    at: usize,
+    path: &'a Path,
+    badge: Badge,
 }
 
 /// A group's header: chevron, caps title and count.

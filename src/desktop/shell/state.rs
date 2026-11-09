@@ -184,11 +184,12 @@ pub(super) fn write(root: &Path, bytes: &[u8]) -> Result<()> {
 /// on, stays even unrecorded: it may be a session id rather than a folder.
 /// Damaged tabs go first.
 pub(super) fn prune(state: &mut State, root: &Path, keep: &str) {
-    // A file tab stays while its file does.
+    // A file tab stays while its file does, a diff while its folder does.
     let exists = |pane: &str| {
         pane == keep
             || recorded(root, pane)
             || super::file_tabs::file_path(pane).is_some_and(Path::is_file)
+            || crate::desktop::diff_view::parse_key(pane).is_some_and(|(cwd, _)| cwd.is_dir())
     };
     state.tabs.retain(Tab::sound);
     state.tabs.retain_mut(|tab| tab.retain(exists));

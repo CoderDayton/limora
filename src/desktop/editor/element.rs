@@ -101,7 +101,7 @@ impl Element for EditorElement {
                     let source = source.trim_end_matches(['\r', '\n']);
                     let source_len = source.len();
                     let display = Arc::new(DisplayLine::new(source, editor.options.tab_size));
-                    let syntax = editor.syntax.line(row);
+                    let syntax = editor.syntax.colours(row);
                     let diagnostics = editor.diagnostics.query(start..start + source_len.max(1));
                     let mut boundaries = vec![0, source_len];
                     if let Some(runs) = &syntax {
@@ -124,6 +124,8 @@ impl Element for EditorElement {
                     }
                     boundaries.sort_unstable();
                     boundaries.dedup();
+                    // Colours kept from before an edit can split a character.
+                    boundaries.retain(|&at| source.is_char_boundary(at));
                     let mut runs = vec![];
                     let mut token_index = 0;
                     for pair in boundaries.windows(2) {

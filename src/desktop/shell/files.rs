@@ -3,6 +3,7 @@ use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{SNAPPY, card_header, chevron, glyph, line, meta, mix, panel, tip, zpx},
     file_drag::DraggedFile,
+    git_diff::Source,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -13,7 +14,7 @@ use gpui::{
 };
 
 /// The colour of a file's git letter.
-pub(super) fn badge_tint(badge: Badge) -> u32 {
+pub(in crate::desktop) fn badge_tint(badge: Badge) -> u32 {
     match badge {
         Badge::Modified => theme::WARM,
         Badge::Added | Badge::Untracked => theme::OK,
@@ -259,8 +260,9 @@ impl Shell {
             ))
     }
 
-    /// The changed files, as paths from the folder shown.
-    pub(super) fn change_rows(&self) -> Vec<AnyElement> {
+    /// The changed files, as paths from the folder shown; each opens the
+    /// uncommitted diff at itself.
+    pub(super) fn change_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let changes = self.snapshot.git.changes();
         if changes.is_empty() {
             return vec![
@@ -273,7 +275,8 @@ impl Shell {
         let base = self.cwd().unwrap_or_default();
         changes
             .into_iter()
-            .map(|(path, badge)| {
+            .enumerate()
+            .map(|(index, (path, badge))| {
                 let shown = path.strip_prefix(&base).unwrap_or(&path);
                 let name = shown
                     .file_name()
@@ -284,7 +287,13 @@ impl Shell {
                     .map(|folder| folder.to_string_lossy().into_owned())
                     .filter(|folder| !folder.is_empty());
                 let tint = badge_tint(badge);
+                let open = path.clone();
                 div()
+                    .id(("change", index))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_diff(Source::Uncommitted, Some(open.clone()), window, cx)
+                    }))
                     .mx(zpx(6.))
                     .px(zpx(10.))
                     .h(zpx(size::ROW))

@@ -1,8 +1,11 @@
 use crate::desktop::editor::core::{
     Rope,
-    syntax::{Limits, SyntaxCache, SyntaxService, Token, languages},
+    syntax::{Limits, Run, SyntaxCache, SyntaxService, Token, languages},
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 #[test]
 fn broad_grammar_pack_and_real_rust_tokens() {
     assert!(languages().len() > 100);
@@ -98,6 +101,36 @@ fn service_replaces_stale_results_and_invalidates_suffix() {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Fresh colours for `row`, waiting on the worker.
+fn fresh(service: &SyntaxService, row: usize) -> Arc<Vec<Run>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(runs) = service.line(row) {
+            return runs;
+        }
+        let error = service.error();
+        assert!(Instant::now() < deadline, "worker failed: {error:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn edited_lines_keep_old_colours_until_new_ones_arrive() {
+    let service = SyntaxService::new("rust".into(), Limits::default()).unwrap();
+    service.update(Rope::from("let a = 1;\n// note\n"), None);
+    let (first, comment) = (fresh(&service, 0), fresh(&service, 1));
+    // A line added after the edited one: the comment moves down a row, and
+    // the edited line keeps its own.
+    service.update(Rope::from("let a = 1;\n\n// note\n"), Some(0));
+    assert_eq!(service.colours(0), Some(first));
+    assert_eq!(service.colours(2), Some(comment));
+    // Removing it moves the comment back.
+    service.update(Rope::from("let a = 1;\n// note\n"), Some(0));
+    let comment = |runs: Arc<Vec<Run>>| runs.iter().any(|r| r.token == Token::Comment);
+    assert!(service.colours(1).is_some_and(comment));
+    assert!(comment(fresh(&service, 1)));
 }
 
 #[test]

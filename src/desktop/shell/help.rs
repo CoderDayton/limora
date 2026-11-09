@@ -29,6 +29,8 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+E", "Show or hide the files panel"),
     ("Ctrl+=  Ctrl+-", "Zoom in or out"),
     ("Ctrl+0", "Reset the zoom"),
+    ("Ctrl+Shift+=  Ctrl+Shift+-", "Terminal text size"),
+    ("Ctrl+Shift+0", "Terminal text back to its size"),
 ];
 
 impl Shell {
