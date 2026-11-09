@@ -369,6 +369,21 @@ impl Tab {
         }
     }
 
+    /// Where a pane split off the focused one along `axis` would sit, as
+    /// shares of the tab's area.
+    pub fn split_rect(&self, axis: Axis) -> Option<Rect> {
+        const PROBE: &str = "\0probe";
+        let mut layout = self.layout.clone();
+        if !layout.split(&self.focus, PROBE.to_owned(), axis, false) {
+            return None;
+        }
+        layout
+            .rects()
+            .into_iter()
+            .find(|(pane, _)| *pane == PROBE)
+            .map(|(_, rect)| rect)
+    }
+
     /// The layout with the pane `moved` taken out and put beside `target`
     /// along `axis`, before it when `before`. `None` when that is no split:
     /// the layout would keep its shape and only the panes change places.
@@ -581,6 +596,17 @@ mod tests {
         assert!(tab.remove("c"));
         assert_eq!(tab.layout, pane("a"));
         assert!(!tab.remove("a"));
+    }
+
+    #[test]
+    fn a_probe_split_halves_the_focused_pane_without_changing_the_tab() {
+        let mut tab = Tab::new("a".into(), None);
+        let rect = tab.split_rect(Axis::Column).unwrap();
+        assert_eq!((rect.w, rect.h), (1., 0.5));
+        tab.split("b".into(), Axis::Row);
+        let rect = tab.split_rect(Axis::Column).unwrap();
+        assert_eq!((rect.w, rect.h), (0.5, 0.5));
+        assert_eq!(tab.panes(), vec!["a", "b"]);
     }
 
     #[test]

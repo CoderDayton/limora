@@ -1,7 +1,7 @@
 //! Opening, creating, and cycling sessions, and refreshing the workspace.
 use super::{
     Pane, Shell,
-    tabs::{Axis, Tab},
+    tabs::{Axis, Mode, Tab},
 };
 use crate::{
     core::{
@@ -159,11 +159,35 @@ impl Shell {
         .detach();
     }
 
+    /// When a program leaves the front of its shell, the title it set no
+    /// longer names the session.
+    fn note_exited_programs(&mut self) {
+        for session in self
+            .snapshot
+            .spaces
+            .iter()
+            .flat_map(|space| &space.sessions)
+        {
+            let front = super::format::front_program(session);
+            let was = self
+                .fronts
+                .insert(session.selector.clone(), front.to_owned());
+            if front != session.program {
+                self.stale_titles.remove(&session.selector);
+            } else if was.is_some_and(|was| was != session.program) {
+                let title = self.titles.get(&session.selector).unwrap_or(&session.title);
+                self.stale_titles
+                    .insert(session.selector.clone(), title.clone());
+            }
+        }
+    }
+
     fn apply(&mut self, mut snapshot: workspace::Snapshot) {
         if let Some((path, git)) = snapshot.space_git.take() {
             self.space_git.insert(path, git);
         }
         self.snapshot = snapshot;
+        self.note_exited_programs();
         // A session id from the command line becomes its selector.
         if let Some((space, session)) = self.snapshot.session(&self.focus) {
             self.space_path = Some(space.path.clone());
@@ -415,6 +439,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(axis) = split
+            && let Some(index) = self.active_tab()
+        {
+            let tab = &self.tabs[index];
+            let room = tab.mode != Mode::Tiled
+                || tab
+                    .split_rect(axis)
+                    .is_none_or(|rect| self.pane_fits(tab, rect, window, cx));
+            if !room {
+                self.error = Some("No room for another pane there".into());
+                cx.notify();
+                return;
+            }
+        }
         let root = self.root.clone();
         let size = self.pane_size;
         // The tab to split, fixed now: focus may move while the session starts.

@@ -124,6 +124,11 @@ pub(super) struct Shell {
     error: Option<String>,
     /// Last title each session's program set while it was open.
     titles: HashMap<String, String>,
+    /// The program last in front of each session, to notice one exiting.
+    fronts: HashMap<String, String>,
+    /// A title left behind by a program that has exited; shells rarely clear
+    /// it, so it stops naming the session until something else is set.
+    stale_titles: HashMap<String, String>,
     /// Custom tab names, saved under the root.
     names: HashMap<String, String>,
     /// The empty pane's start menu is open.
@@ -291,6 +296,8 @@ impl Shell {
             scrolled_to: None,
             error: None,
             titles: HashMap::new(),
+            fronts: HashMap::new(),
+            stale_titles: HashMap::new(),
             names,
             launcher: false,
             closing_ended: false,

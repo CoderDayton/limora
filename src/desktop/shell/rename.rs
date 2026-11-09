@@ -22,6 +22,11 @@ impl Shell {
             .get(&session.selector)
             .map(String::as_str)
             .unwrap_or(&session.title);
+        // The title of a program that has exited names nothing.
+        let title = match self.stale_titles.get(&session.selector) {
+            Some(stale) if stale == title => "",
+            _ => title,
+        };
         let title = names::without_folder(title, &session.cwd);
         names::label(
             self.names.get(&session.selector).map(String::as_str),

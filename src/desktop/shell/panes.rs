@@ -21,6 +21,9 @@ use gpui::{
 /// Space around and between panes.
 const INSET: f32 = 3.;
 const HEADER: f32 = 34.;
+/// The least room a split may leave a pane, header included, in design px.
+const MIN_PANE_WIDTH: f32 = 320.;
+const MIN_PANE_HEIGHT: f32 = 150.;
 /// The folder in a pane header, a step under its name.
 const PATH: f32 = 12.;
 const PATH_LINE: f32 = 16.;
@@ -462,9 +465,9 @@ impl Shell {
                 .child(div().flex_1().min_h_0().children(view))
                 .when_some(drop, |cell, zone| cell.child(drop_mark(zone)))
                 .when(focused, |cell| cell.child(focus_ring()))
-                .on_drag_move(
-                    cx.listener(move |this, event, _, cx| this.drag_over_pane(&target, event, cx)),
-                )
+                .on_drag_move(cx.listener(move |this, event, window, cx| {
+                    this.drag_over_pane(&target, event, window, cx)
+                }))
                 .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                     this.drop_pane(dragged, &dropped_on, window, cx)
                 })),
@@ -632,6 +635,7 @@ impl Shell {
         &mut self,
         target: &str,
         event: &DragMoveEvent<DraggedPane>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if !event.bounds.contains(&event.event.position) {
@@ -650,6 +654,8 @@ impl Shell {
         let spot = match (tab, zone.split()) {
             (Some(tab), Some((axis, before))) => {
                 tab.place_rect(&moved, target, axis, before)
+                    // A split that leaves no room is no drop at all.
+                    .filter(|rect| self.pane_fits(tab, *rect, window, cx))
                     .map(|rect| PaneDrop {
                         target: target.to_owned(),
                         zone,
@@ -667,6 +673,29 @@ impl Shell {
             self.pane_drop = spot;
             cx.notify();
         }
+    }
+
+    /// Whether a pane given `rect` of the tab's area would still be usable:
+    /// the area is measured from a pane on screen.
+    pub(super) fn pane_fits(
+        &self,
+        tab: &Tab,
+        rect: tabs::Rect,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
+        let area = tab.layout.rects().into_iter().find_map(|(pane, share)| {
+            let size = self.panes.get(pane)?.view.read(cx).bounds.size;
+            let (width, height) = (f32::from(size.width), f32::from(size.height));
+            (width > 0. && share.w > 0. && share.h > 0.)
+                .then(|| (width / share.w, (height + HEADER * scale) / share.h))
+        });
+        // Nothing measured yet: nothing to judge by.
+        let Some((width, height)) = area else {
+            return true;
+        };
+        rect.w * width >= MIN_PANE_WIDTH * scale && rect.h * height >= MIN_PANE_HEIGHT * scale
     }
 
     fn drop_pane(
