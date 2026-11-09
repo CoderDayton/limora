@@ -199,6 +199,29 @@ fn discovery_and_retry_do_not_duplicate_workers_across_core_restarts() -> Result
 }
 
 #[test]
+fn many_attached_panes_leave_room_for_requests() -> Result<()> {
+    let harness = Harness::new()?;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        "stty -echo; IFS= read -r stop",
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    // More attachments than the core serves short requests at once.
+    let mut panes = Vec::new();
+    for _ in 0..24 {
+        let mut stream = harness.attach(&id, None, false, None)?;
+        ready(&mut stream, &mut Replica::default())?;
+        panes.push(stream);
+    }
+    assert!(coordinator::request(harness.root.path(), Request::List).is_ok());
+    let mut late = harness.attach(&id, None, false, None)?;
+    ready(&mut late, &mut Replica::default())?;
+    Ok(())
+}
+
+#[test]
 fn damaged_recordings_do_not_hide_healthy_sessions() -> Result<()> {
     let harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;

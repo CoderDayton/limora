@@ -24,6 +24,11 @@ use wire::{Cursor, Envelope, Packet, Request, VERSION};
 
 const STATUS_PROBE_BUDGET: Duration = Duration::from_millis(100);
 const LIST_PROBE_BUDGET: Duration = Duration::from_millis(500);
+/// Short requests served at once.
+const MAX_REQUESTS: usize = 16;
+/// Attachments held open at once: each pane of each window holds one, so
+/// they get their own room and never crowd out short requests.
+const MAX_ATTACHED: usize = 512;
 
 pub fn request(root: &Path, request: Request) -> Result<Value> {
     request_within(root, request, Duration::from_secs(3))
@@ -62,6 +67,27 @@ struct ContextState {
     root: PathBuf,
     controllers: Mutex<HashMap<String, String>>,
     starts: Mutex<()>,
+    requests: AtomicUsize,
+    attached: AtomicUsize,
+}
+
+/// A connection's place under its limit, given back when it ends.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(count: &'a AtomicUsize, limit: usize) -> Option<Self> {
+        if count.fetch_add(1, Ordering::SeqCst) >= limit {
+            count.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self(count))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn serve(root: &Path) -> Result<()> {
@@ -102,8 +128,9 @@ pub fn serve(root: &Path) -> Result<()> {
         root,
         controllers: Mutex::new(HashMap::new()),
         starts: Mutex::new(()),
+        requests: AtomicUsize::new(0),
+        attached: AtomicUsize::new(0),
     });
-    let active = Arc::new(AtomicUsize::new(0));
     println!(
         "{}",
         json!({ "coordinator_pid": std::process::id(), "socket": socket })
@@ -114,23 +141,19 @@ pub fn serve(root: &Path) -> Result<()> {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error.into()),
         };
-        if active.fetch_add(1, Ordering::SeqCst) >= 16 {
-            active.fetch_sub(1, Ordering::SeqCst);
-            let _ = stream.shutdown(Shutdown::Both);
-            continue;
+        match Slot::take(&state.requests, MAX_REQUESTS) {
+            // Its thread gives it back.
+            Some(slot) => std::mem::forget(slot),
+            None => {
+                let _ = stream.shutdown(Shutdown::Both);
+                continue;
+            }
         }
         let state = Arc::clone(&state);
-        let count = Arc::clone(&active);
         std::thread::spawn(move || {
-            struct Slot(Arc<AtomicUsize>);
-            impl Drop for Slot {
-                fn drop(&mut self) {
-                    self.0.fetch_sub(1, Ordering::SeqCst);
-                }
-            }
-            let _slot = Slot(count);
+            let mut slot = Slot(&state.requests);
             let mut stream = stream;
-            if let Err(error) = handle(&state, &mut stream) {
+            if let Err(error) = handle(&state, &mut stream, &mut slot) {
                 let _ = wire::write(
                     &mut stream,
                     &Packet::Error {
@@ -180,7 +203,11 @@ fn resolve(state: &ContextState, session: &str) -> Result<(PathBuf, String)> {
     found.context("session was not found under this coordinator root")
 }
 
-fn handle(state: &Arc<ContextState>, stream: &mut UnixStream) -> Result<()> {
+fn handle<'a>(
+    state: &'a Arc<ContextState>,
+    stream: &mut UnixStream,
+    slot: &mut Slot<'a>,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
@@ -285,6 +312,9 @@ fn handle(state: &Arc<ContextState>, stream: &mut UnixStream) -> Result<()> {
             control,
             previous_token,
         } => {
+            // Held open for the pane's life: trade the request slot for one
+            // of the attachments'.
+            *slot = Slot::take(&state.attached, MAX_ATTACHED).context("too many attached panes")?;
             let (path, id) = resolve(state, &session)?;
             if let Some(cursor) = &cursor {
                 ensure!(
