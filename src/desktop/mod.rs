@@ -2,6 +2,7 @@
 mod assets;
 mod components;
 pub mod editor;
+mod file_drag;
 mod file_search;
 mod file_view;
 mod fonts;
@@ -581,6 +582,13 @@ impl TerminalView {
         }
     }
 
+    /// Type dropped paths at the prompt, as a paste, and take focus.
+    fn drop_paths(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_text(&text, cx);
+        window.focus(&self.focus, cx);
+        cx.emit(PaneCommand::Activate);
+    }
+
     fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(engine) = self.client.engine() {
             match presentation::encode_paste(engine, text) {
@@ -998,6 +1006,18 @@ impl Render for TerminalView {
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
+            // Files dropped from the Files panel or the desktop type their paths.
+            .on_drop(
+                cx.listener(|this, file: &file_drag::DraggedFile, window, cx| {
+                    this.drop_paths(file_drag::typed([file.path.as_path()]), window, cx)
+                }),
+            )
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    let text = file_drag::typed(paths.paths().iter().map(|path| path.as_path()));
+                    this.drop_paths(text, window, cx)
+                }),
+            )
             .child(
                 canvas(
                     move |bounds, window, cx| {

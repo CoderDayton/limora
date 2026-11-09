@@ -2,6 +2,7 @@
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{SNAPPY, card_header, chevron, glyph, line, meta, mix, panel, tip, zpx},
+    file_drag::DraggedFile,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -362,6 +363,14 @@ impl Shell {
                     .child(entry.name.clone()),
             )
             .children(badge);
+        // Any row drags out its path, to drop on a terminal.
+        let row = row.on_drag(
+            DraggedFile {
+                path: entry.path.clone(),
+                directory: entry.directory,
+            },
+            |file, _, _, cx| gpui::AppContext::new(cx, |_| file.clone()),
+        );
         if entry.directory {
             let path = entry.path.clone();
             row.cursor_pointer()

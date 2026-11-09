@@ -1,0 +1,89 @@
+//! Dragging files onto a terminal: the chip that follows the pointer, and
+//! the text a drop types, each path quoted for the shell.
+use super::{
+    components::{glyph, zpx},
+    theme::{self, color, icon, size},
+};
+use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div};
+use std::path::{Path, PathBuf};
+
+/// A file or folder picked up from the Files panel.
+#[derive(Clone)]
+pub(crate) struct DraggedFile {
+    pub(crate) path: PathBuf,
+    pub(crate) directory: bool,
+}
+
+impl Render for DraggedFile {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let name = self
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        div()
+            .h(zpx(size::ROW + 8.))
+            .min_w(zpx(220.))
+            .px(zpx(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(zpx(8.))
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .bg(color(theme::RAISED))
+            .shadow_lg()
+            .opacity(0.95)
+            .font_family(theme::look::font())
+            .text_size(zpx(size::BODY))
+            .text_color(color(theme::TEXT))
+            .child(glyph(
+                if self.directory {
+                    icon::FOLDER
+                } else {
+                    icon::FILE
+                },
+                size::ICON,
+                color(theme::MUTED),
+            ))
+            .child(name)
+    }
+}
+
+/// What dropping `paths` types: each path, quoted where the shell needs it,
+/// then a space so the next word can follow.
+pub(crate) fn typed<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
+    let mut text = String::new();
+    for path in paths {
+        text.push_str(&quote(&path.to_string_lossy()));
+        text.push(' ');
+    }
+    text
+}
+
+/// `text` as one shell word: bare when it only has safe characters,
+/// otherwise in single quotes.
+fn quote(text: &str) -> String {
+    let safe = |ch: char| ch.is_alphanumeric() || "/._-+@%:,=~".contains(ch);
+    if !text.is_empty() && text.chars().all(safe) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typed;
+    use std::path::Path;
+
+    #[test]
+    fn drops_type_quoted_paths_and_a_space() {
+        let plain = Path::new("/home/vii/carryover/cmake/MocktailInput.cmake");
+        assert_eq!(
+            typed([plain]),
+            "/home/vii/carryover/cmake/MocktailInput.cmake "
+        );
+        let odd = Path::new("/tmp/my file's (1).txt");
+        assert_eq!(typed([odd]), r"'/tmp/my file'\''s (1).txt' ");
+        assert_eq!(typed([Path::new("/a"), Path::new("/b c")]), "/a '/b c' ");
+    }
+}
