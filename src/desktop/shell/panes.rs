@@ -1,7 +1,7 @@
 //! A tab's panes on screen, tiled or on a scrolling strip, each with a header
 //! that names its program and drags it to another place in the tab.
 use super::{
-    Shell,
+    Shell, file_tabs,
     format::{program_badge, state_tint},
     tabs::{self, Axis, Layout, Mode, Tab},
 };
@@ -162,6 +162,18 @@ impl Lifted {
             font_size: view.font_size,
             line_height: view.line_height,
             background: rgb_color(frame.background),
+        })
+    }
+
+    /// A file pane's editor, as [`Lifted::of`] does a terminal.
+    fn of_file(view: &crate::desktop::file_view::FileView, cx: &gpui::App) -> Option<Self> {
+        let picture = view.editor()?.read(cx).picture()?;
+        Some(Self {
+            size: picture.size,
+            rows: picture.rows,
+            font_size: picture.font_size,
+            line_height: picture.line_height,
+            background: picture.background,
         })
     }
 }
@@ -478,7 +490,13 @@ impl Shell {
     /// focused. A pane being dragged over shows where a drop lands.
     fn pane_cell(&self, selector: &str, cx: &mut Context<Self>) -> Div {
         let focused = selector == self.focus;
-        let view = self.panes.get(selector).map(|pane| pane.view.clone());
+        let view: Option<gpui::AnyView> = match self.panes.get(selector) {
+            Some(pane) => Some(pane.view.clone().into()),
+            None => self
+                .editors
+                .get(selector)
+                .map(|tab| tab.view.clone().into()),
+        };
         // A swap marks the pane it takes; a split is marked over the tab.
         let drop = self
             .pane_drop
@@ -521,6 +539,7 @@ impl Shell {
             lifted: None,
         };
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
+        let file = self.editors.get(selector).map(|tab| tab.view.clone());
         let working = session
             .and_then(|session| self.agent(session, cx))
             .is_some_and(|agent| agent.working());
@@ -556,11 +575,16 @@ impl Shell {
                         .child(title),
                 )
             })
+            .when(self.unsaved(selector, cx), |head| {
+                head.child(dot(color(theme::WARM)).size(zpx(7.)))
+            })
             .when(show_folder, |head| {
-                head.child(fitted(
-                    session.map(|s| places(&s.cwd)).unwrap_or_default(),
-                    color(theme::MUTED).opacity(0.75),
-                ))
+                let folder = match (session, file_tabs::file_path(selector)) {
+                    (Some(session), _) => places(&session.cwd),
+                    (None, Some(file)) => file.parent().map(places).unwrap_or_default(),
+                    (None, None) => Default::default(),
+                };
+                head.child(fitted(folder, color(theme::MUTED).opacity(0.75)))
             })
             .when(!show_folder, |head| head.child(div().flex_1()))
             .when_some(
@@ -584,7 +608,11 @@ impl Shell {
                 head.on_drag(dragged, move |dragged, _, _, cx| {
                     let mut dragged = dragged.clone();
                     if lift {
-                        dragged.lifted = view.as_ref().and_then(|view| Lifted::of(view.read(cx)));
+                        dragged.lifted = match (&view, &file) {
+                            (Some(view), _) => Lifted::of(view.read(cx)),
+                            (None, Some(file)) => Lifted::of_file(file.read(cx), cx),
+                            (None, None) => None,
+                        };
                     }
                     cx.new(|_| dragged)
                 })
@@ -677,6 +705,9 @@ impl Shell {
     /// A pane's name: its session's label, or its program's title before the
     /// snapshot knows it.
     pub(super) fn pane_title(&self, selector: &str) -> String {
+        if let Some(name) = file_tabs::file_path(selector).and_then(std::path::Path::file_name) {
+            return name.to_string_lossy().into_owned();
+        }
         match self.snapshot.session(selector) {
             Some((_, session)) => self.tab_label(session),
             None => self.titles.get(selector).cloned().unwrap_or_default(),
@@ -828,7 +859,17 @@ impl Shell {
     ) -> bool {
         let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
         let area = tab.layout.rects().into_iter().find_map(|(pane, share)| {
-            let size = self.panes.get(pane)?.view.read(cx).bounds.size;
+            let size = match self.panes.get(pane) {
+                Some(terminal) => terminal.view.read(cx).bounds.size,
+                None => self
+                    .editors
+                    .get(pane)?
+                    .view
+                    .read(cx)
+                    .editor()?
+                    .read(cx)
+                    .size()?,
+            };
             let (width, height) = (f32::from(size.width), f32::from(size.height));
             (width > 0. && share.w > 0. && share.h > 0.)
                 .then(|| (width / share.w, (height + HEADER * scale) / share.h))

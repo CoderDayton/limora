@@ -8,11 +8,13 @@ mod add_space;
 mod agents;
 mod display;
 mod empty_pane;
+mod file_tabs;
 mod files;
 mod find;
 mod format;
 mod handoff;
 mod help;
+mod history;
 mod layout;
 mod panes;
 mod rename;
@@ -69,6 +71,8 @@ enum Dialog {
     Shortcuts,
     /// Edit the name and icon of the space at this folder.
     EditSpace(PathBuf),
+    /// Save or drop these files' edits before their pane or tab closes.
+    Unsaved(Vec<String>, file_tabs::Closing),
 }
 
 /// What an inline rename edits.
@@ -84,11 +88,11 @@ struct Pane {
     status: crate::terminal::status::Records,
     /// When the pane opened, in Unix milliseconds: older records never chime.
     opened: u64,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Pane {
-    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 2]) -> Self {
+    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 3]) -> Self {
         let opened = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
@@ -108,6 +112,8 @@ pub(super) struct Shell {
     terminal: Option<Entity<TerminalView>>,
     status: Status,
     panes: HashMap<String, Pane>,
+    /// Files open in tabs, by pane key (`file_tabs::file_key`).
+    editors: HashMap<String, file_tabs::FileTab>,
     /// Every space's tabs, each a layout of sessions. A session in no tab
     /// runs on in the sidebar; an ended agent keeps its pane until closed.
     tabs: Vec<tabs::Tab>,
@@ -177,7 +183,8 @@ pub(super) struct Shell {
     files_view: files::FilesView,
     /// The Files card's search.
     find: find::Find,
-    find_focus: [FocusHandle; 3],
+    history: history::History,
+    find_inputs: find::FindInputs,
     _rename_blur: Subscription,
     settings: Settings,
     /// Focus outside the terminal, where zoom keys apply.
@@ -296,6 +303,7 @@ impl Shell {
             terminal: Some(terminal),
             status,
             panes,
+            editors: HashMap::new(),
             tabs,
             pane_scroll: ScrollHandle::new(),
             pane_reveal: Default::default(),
@@ -337,7 +345,8 @@ impl Shell {
                 files::FilesView::default()
             },
             find: find::Find::default(),
-            find_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            history: history::History::default(),
+            find_inputs: find::find_inputs(window, cx),
             _rename_blur: rename_blur,
             settings,
             chrome_focus: cx.focus_handle(),
@@ -373,7 +382,7 @@ impl Shell {
         };
         // A tiled tab shows all its panes at once.
         for pane in tab_mates {
-            shell.attached(&pane, window, cx);
+            shell.mount(&pane, window, cx);
         }
         shell.listen(window, cx);
         shell.poll_usage(cx);
@@ -475,7 +484,7 @@ impl Shell {
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Entity<TerminalView>, [Subscription; 2]) {
+    ) -> (Entity<TerminalView>, [Subscription; 3]) {
         let terminal = cx.new(|cx| TerminalView::new(root, selector, settings, window, cx));
         // Output re-renders only the pane; the chrome follows the focused
         // pane's status, and hidden panes follow its size.
@@ -532,7 +541,12 @@ impl Shell {
                 command => this.command(*command, window, cx),
             }
         });
-        (terminal, [observe, commands])
+        let links = cx.subscribe_in(
+            &terminal,
+            window,
+            |this, _, link: &super::OpenFile, window, cx| this.edit_file(link.clone(), window, cx),
+        );
+        (terminal, [observe, commands, links])
     }
 
     fn share_size(&mut self, size: Option<Size>, cx: &mut Context<Self>) {
@@ -585,6 +599,7 @@ impl Shell {
         self.terminal
             .as_ref()
             .is_some_and(|terminal| terminal.read(cx).focused(window))
+            || self.file_focused(window, cx)
     }
 
     fn current_space(&self) -> Option<&Space> {

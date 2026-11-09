@@ -16,6 +16,15 @@ desktop = [
     "dep:x11rb",
     "dep:raw-window-handle",
     "dep:git2",
+    "dep:futures-lite",
+    "dep:lru",
+    "dep:lsp-types",
+    "dep:ropey",
+    "dep:syntect",
+    "dep:two-face",
+    "dep:unicode-segmentation",
+    "dep:unicode-width",
+    "dep:regex",
 ]
 
 [dependencies]
@@ -35,8 +44,8 @@ uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(unix)'.dependencies]
 # GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.
-gpui = { package = "gpui-fast", version = "=0.1.13", optional = true }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.13", features = ["wayland", "x11"], optional = true }
+gpui = { package = "gpui-fast", version = "=0.1.14", optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.14", features = ["wayland", "x11"], optional = true }
 # Wakes the native view on output instead of polling; already locked via GPUI.
 async-channel = { version = "2.5", optional = true }
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
@@ -44,6 +53,18 @@ nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user
 portable-pty = "0.9"
 # Branch, status, and diff counts for the sidebar and Files; no network.
 git2 = { version = "0.21", default-features = false, optional = true }
+# The built-in code editor (src/desktop/editor): rope text, grammars and
+# language-server messages.
+futures-lite = { version = "2", optional = true }
+lru = { version = "0.16", optional = true }
+lsp-types = { version = "0.97", optional = true }
+ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"], optional = true }
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"], optional = true }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"], optional = true }
+unicode-segmentation = { version = "1.12", optional = true }
+unicode-width = { version = "0.2", optional = true }
+# Regex search in the find bar and the Files panel; already locked.
+regex = { version = "1.13", optional = true }
 
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.
@@ -55,6 +76,8 @@ raw-window-handle = { version = "0.6", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+# Headless GPUI windows for the code editor's tests.
+gpui = { package = "gpui-fast", version = "=0.1.14", features = ["test-support"] }
 
 # Dev builds optimize dependencies (GPUI, text shaping, the terminal engine) so
 # the window stays responsive; this crate keeps fast, debuggable builds.

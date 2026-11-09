@@ -184,7 +184,12 @@ pub(super) fn write(root: &Path, bytes: &[u8]) -> Result<()> {
 /// on, stays even unrecorded: it may be a session id rather than a folder.
 /// Damaged tabs go first.
 pub(super) fn prune(state: &mut State, root: &Path, keep: &str) {
-    let exists = |pane: &str| pane == keep || recorded(root, pane);
+    // A file tab stays while its file does.
+    let exists = |pane: &str| {
+        pane == keep
+            || recorded(root, pane)
+            || super::file_tabs::file_path(pane).is_some_and(Path::is_file)
+    };
     state.tabs.retain(Tab::sound);
     state.tabs.retain_mut(|tab| tab.retain(exists));
     state.space_focus.retain(|_, pane| exists(pane));

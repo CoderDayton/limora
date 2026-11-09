@@ -1,8 +1,11 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod assets;
 mod components;
+pub mod editor;
 mod file_search;
+mod file_view;
 mod fonts;
+mod git_log;
 mod glyphs;
 mod images;
 mod input;
@@ -874,6 +877,16 @@ pub(super) enum PaneCommand {
 }
 
 impl gpui::EventEmitter<PaneCommand> for TerminalView {}
+
+/// A file link was followed; the shell opens it at its line and column.
+#[derive(Clone, Debug)]
+pub(super) struct OpenFile {
+    pub path: PathBuf,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+impl gpui::EventEmitter<OpenFile> for TerminalView {}
 
 /// What the chrome shows about the pane; compared to avoid needless re-renders.
 #[derive(Clone, Debug, PartialEq)]

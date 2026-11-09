@@ -2,7 +2,6 @@
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{SNAPPY, card_header, chevron, glyph, line, meta, mix, panel, tip, zpx},
-    open,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -11,6 +10,15 @@ use gpui::{
     SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
+
+/// The colour of a file's git letter.
+pub(super) fn badge_tint(badge: Badge) -> u32 {
+    match badge {
+        Badge::Modified => theme::WARM,
+        Badge::Added | Badge::Untracked => theme::OK,
+        Badge::Deleted | Badge::Conflicted => theme::DANGER,
+    }
+}
 
 /// What the Files card lists.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -27,7 +35,7 @@ impl Shell {
         let changes = self.files_view == FilesView::Changes;
         let searching = !changes && self.find.active();
         let rows: Vec<AnyElement> = if changes {
-            self.change_rows()
+            self.uncommitted(cx)
         } else if searching {
             self.find_results(cx)
         } else {
@@ -51,24 +59,23 @@ impl Shell {
         let body = panel()
             .child(self.files_header(window, cx))
             .child(self.files_tabs(cx))
-            .child(
+            .when(!changes, |body| {
                 // The search, then what acts on it, then the list: each
                 // group a step apart so none crowds the next.
-                div()
-                    .px(zpx(14.))
-                    .pt(zpx(14.))
-                    .pb(zpx(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(zpx(12.))
-                    .when(!changes, |group| group.child(self.find_box(window, cx)))
-                    .child(self.files_toolbar(changes, cx))
-                    .children(if changes {
-                        None
-                    } else {
-                        self.find_details(window, cx)
-                    }),
-            )
+                body.child(
+                    div()
+                        .px(zpx(14.))
+                        .pt(zpx(14.))
+                        .pb(zpx(10.))
+                        .flex()
+                        .flex_col()
+                        .gap(zpx(12.))
+                        .child(self.find_box(cx))
+                        .child(self.files_toolbar(cx))
+                        .children(self.find_details(cx)),
+                )
+            })
+            .when(changes, |body| body.child(div().h(zpx(8.)).flex_none()))
             .child(
                 div()
                     .id("file-tree")
@@ -81,7 +88,8 @@ impl Shell {
                         !changes && !searching && self.snapshot.files.is_empty(),
                         |tree| tree.child(div().px(zpx(16.)).child(meta("no folder to show"))),
                     ),
-            );
+            )
+            .when(changes, |body| body.child(self.commits_panel(cx)));
         body.w(zpx(self.files_width)).flex_none()
     }
 
@@ -126,31 +134,23 @@ impl Shell {
 
     /// The row of tools under the search: what to match on the left, the
     /// buttons that act on the list on the right.
-    fn files_toolbar(&self, changes: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn files_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .items_center()
             .gap(zpx(4.))
-            .child(div().flex_1().min_w_0().child(if changes {
-                div()
-                    .px(zpx(4.))
-                    .child(meta("Uncommitted changes"))
-                    .into_any_element()
-            } else {
-                self.find_modes(cx).into_any_element()
-            }))
-            .when(!changes, |bar| {
-                bar.child(self.filters_button(cx)).child(self.action_button(
-                    "collapse-files",
-                    icon::COLLAPSE,
-                    "Collapse all folders",
-                    cx,
-                    |this, _, cx| {
-                        this.expanded.clear();
-                        this.refresh(cx);
-                    },
-                ))
-            })
+            .child(div().flex_1().min_w_0().child(self.find_modes(cx)))
+            .child(self.filters_button(cx))
+            .child(self.action_button(
+                "collapse-files",
+                icon::COLLAPSE,
+                "Collapse all folders",
+                cx,
+                |this, _, cx| {
+                    this.expanded.clear();
+                    this.refresh(cx);
+                },
+            ))
             .child(self.action_button(
                 "refresh-files",
                 icon::REFRESH,
@@ -219,6 +219,8 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.files_view = view;
+                // Commits are read only while Changes shows them.
+                this.refresh(cx);
                 cx.notify();
             }))
             // The label warms up as its tab opens.
@@ -257,7 +259,7 @@ impl Shell {
     }
 
     /// The changed files, as paths from the folder shown.
-    fn change_rows(&self) -> Vec<AnyElement> {
+    pub(super) fn change_rows(&self) -> Vec<AnyElement> {
         let changes = self.snapshot.git.changes();
         if changes.is_empty() {
             return vec![
@@ -280,11 +282,7 @@ impl Shell {
                     .parent()
                     .map(|folder| folder.to_string_lossy().into_owned())
                     .filter(|folder| !folder.is_empty());
-                let tint = match badge {
-                    Badge::Modified => theme::WARM,
-                    Badge::Added | Badge::Untracked => theme::OK,
-                    Badge::Deleted | Badge::Conflicted => theme::DANGER,
-                };
+                let tint = badge_tint(badge);
                 div()
                     .mx(zpx(6.))
                     .px(zpx(10.))
@@ -316,12 +314,9 @@ impl Shell {
         let dim = entry.ignored && self.settings.flag("files.dim_ignored");
         let tint = color(if dim { theme::FAINT } else { theme::SUBTLE });
         let badge = entry.badge.map(|badge| {
-            let tint = match badge {
-                Badge::Modified => theme::WARM,
-                Badge::Added | Badge::Untracked => theme::OK,
-                Badge::Deleted | Badge::Conflicted => theme::DANGER,
-            };
-            meta(badge.letter()).flex_none().text_color(color(tint))
+            meta(badge.letter())
+                .flex_none()
+                .text_color(color(badge_tint(badge)))
         });
         let row = div()
             .id(SharedString::from(format!("file-{index}")))
@@ -375,22 +370,15 @@ impl Shell {
         } else {
             let path = entry.path.clone();
             row.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.open_file(&path, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let link = crate::desktop::OpenFile {
+                        path: path.clone(),
+                        line: None,
+                        column: None,
+                    };
+                    this.edit_file(link, window, cx)
+                }))
                 .into_any_element()
-        }
-    }
-
-    /// Open a file with the command from Sidebar & files, or the system's
-    /// default app when there is none.
-    fn open_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        let template = self.settings.text("files.editor");
-        match open::in_editor(&template, path, None, None) {
-            Ok(true) => {}
-            Ok(false) => cx.open_with_system(path),
-            Err(error) => {
-                self.error = Some(error);
-                cx.notify();
-            }
         }
     }
 }

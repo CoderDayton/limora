@@ -104,17 +104,19 @@ pub struct Entry {
 
 #[derive(Clone, Debug, Default)]
 pub struct Git {
-    repository: bool,
-    pub branch: Option<String>,
+    pub repository: bool,
     pub changed: usize,
     badges: HashMap<PathBuf, Badge>,
     ignored: Vec<PathBuf>,
 }
 
-/// The open space's branch and uncommitted line changes.
+/// The open space's branch and uncommitted edits to files git tracks, as
+/// `git diff HEAD` counts them; new files are not counted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceGit {
     pub branch: Option<String>,
+    /// Tracked files with edits, and the lines added and removed in them.
+    pub files: usize,
     pub added: usize,
     pub removed: usize,
 }
@@ -130,6 +132,8 @@ pub struct Snapshot {
     pub cwd: Option<PathBuf>,
     pub git: Git,
     pub files: Vec<Entry>,
+    /// The directory's commit history, newest first.
+    pub commits: Vec<super::git_log::Commit>,
 }
 
 impl Session {
@@ -244,6 +248,8 @@ pub struct Query {
     pub space: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
     pub cwds: std::sync::Arc<std::sync::Mutex<Cwds>>,
+    /// Read the commit history too; only the Changes view shows it.
+    pub commits: bool,
 }
 
 /// Show each live session's settled folder rather than where it is passing.
@@ -296,6 +302,9 @@ pub fn gather(request: Query) -> Snapshot {
     if let Some(cwd) = snapshot.cwd.clone().filter(|cwd| cwd.is_dir()) {
         snapshot.git = git(&cwd);
         snapshot.files = files(&cwd, &snapshot.git, &request.expanded);
+        if request.commits && snapshot.git.repository {
+            snapshot.commits = super::git_log::log(&cwd);
+        }
     }
     snapshot
 }
@@ -523,7 +532,6 @@ fn git(cwd: &Path) -> Git {
     };
     let mut git = Git {
         repository: true,
-        branch: branch(&repo),
         ..Git::default()
     };
     // Like `git status --ignored=matching --untracked-files=normal`: an
@@ -586,17 +594,12 @@ fn branch(repo: &Repository) -> Option<String> {
     }
 }
 
-/// The branch and the lines changed since the last commit inside `path`,
-/// which may be a folder within a larger repository. New files count as
-/// added lines unless git ignores them.
+/// The branch and the changes since the last commit inside `path`, which
+/// may be a folder within a larger repository.
 fn space_git(path: &Path) -> Option<SpaceGit> {
     let repo = repository(path)?;
     let top = workdir(&repo)?;
     let mut options = DiffOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .show_untracked_content(true);
     if let Ok(inside) = path.strip_prefix(&top)
         && !inside.as_os_str().is_empty()
     {
@@ -604,15 +607,18 @@ fn space_git(path: &Path) -> Option<SpaceGit> {
     }
     // Without a commit everything counts as added.
     let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
-    let (added, removed) = repo
-        .diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options))
-        .and_then(|diff| diff.stats())
-        .map_or((0, 0), |stats| (stats.insertions(), stats.deletions()));
-    Some(SpaceGit {
+    let mut git = SpaceGit {
         branch: branch(&repo),
-        added,
-        removed,
-    })
+        ..SpaceGit::default()
+    };
+    let Ok(diff) = repo.diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options)) else {
+        return Some(git);
+    };
+    if let Ok(stats) = diff.stats() {
+        (git.files, git.added, git.removed) =
+            (stats.files_changed(), stats.insertions(), stats.deletions());
+    }
+    Some(git)
 }
 
 impl Git {
@@ -810,7 +816,7 @@ mod tests {
         index.write()?;
 
         let git = git(&top.join("src"));
-        assert_eq!(git.branch.as_deref(), Some("main"));
+        assert!(git.repository);
         assert_eq!(git.changed, 3);
         assert_eq!(
             git.badge(&top.join("src/a.rs"), false),
@@ -830,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn space_counts_lines_changed_including_untracked_files() -> anyhow::Result<()> {
+    fn space_counts_tracked_edits_apart_from_new_files() -> anyhow::Result<()> {
         let (_dir, top) = repo_with("main", &[("a.txt", "1\n2\n3\n")])?;
         write(&top.join("a.txt"), "1\nX\n3\n")?;
         write(&top.join("new.txt"), "a\nb\n")?;
@@ -838,10 +844,12 @@ mod tests {
 
         let whole = space_git(&top).expect("a repository");
         assert_eq!(whole.branch.as_deref(), Some("main"));
-        assert_eq!((whole.added, whole.removed), (6, 1));
+        assert_eq!((whole.added, whole.removed), (1, 1));
+        assert_eq!(whole.files, 1);
         // A space inside the repository counts only its own folder.
         let sub = space_git(&top.join("sub")).expect("a repository");
-        assert_eq!((sub.added, sub.removed), (3, 0));
+        assert_eq!((sub.added, sub.removed), (0, 0));
+        assert_eq!(sub.files, 0);
         Ok(())
     }
 
@@ -851,7 +859,8 @@ mod tests {
         write(&top.join("notes.md"), "one\ntwo\n")?;
         let git = space_git(&top).expect("a repository");
         assert_eq!(git.branch.as_deref(), Some("trunk"));
-        assert_eq!((git.added, git.removed), (2, 0));
+        assert_eq!((git.added, git.removed), (0, 0));
+        assert_eq!(git.files, 0);
         Ok(())
     }
 

@@ -1,17 +1,21 @@
 //! Finding files from the Files card: a search box with a Names/Contents
-//! switch and include/exclude filters. While text is typed, matches replace
-//! the tree, grouped by file for a contents search.
+//! switch, Match case / Whole word / Regex switches, and include/exclude
+//! filters. While text is typed, matches replace the tree, grouped by file
+//! for a contents search.
 use super::Shell;
 use crate::desktop::{
-    components::{SNAPPY, chevron, glyph, icon_button, line, lit, meta, mix, tip, zpx},
+    components::{
+        Changed, Input, InputState, SNAPPY, chevron, glyph, icon_button, lit, meta, mix,
+        search_option_key, search_toggles, tip, zpx,
+    },
+    editor::core::search::{Matcher, SearchOptions},
     file_search::{self, Hit, MAX_HITS, Mode, Query},
-    names,
     theme::{self, color, icon, size},
 };
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnimationExt, AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, SharedString, SpringAnimation,
+    StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -23,9 +27,14 @@ pub(super) enum Field {
     Exclude,
 }
 
+/// The search's text boxes, in [`Field`] order.
+pub(super) type FindInputs = ([Entity<InputState>; 3], [Subscription; 3]);
+
 #[derive(Default)]
 pub(super) struct Find {
     query: Query,
+    /// Why the text is not a valid regex.
+    error: Option<String>,
     /// The include and exclude boxes are shown.
     details: bool,
     hits: Vec<Hit>,
@@ -47,18 +56,61 @@ impl Find {
             Field::Exclude => &mut self.query.exclude,
         }
     }
+
+    /// The text compiled for highlighting matches.
+    fn matcher(&self) -> Option<Matcher> {
+        file_search::matcher(&self.query).ok().flatten()
+    }
+}
+
+const FIELDS: [Field; 3] = [Field::Text, Field::Include, Field::Exclude];
+
+/// The search's boxes, each searching again as it changes.
+pub(super) fn find_inputs(window: &mut Window, cx: &mut Context<Shell>) -> FindInputs {
+    let placeholders = [
+        placeholder(Mode::default()),
+        "Only files, e.g. *.rs, src/**",
+        "Skip files, e.g. *.min.js, dist",
+    ];
+    let inputs = placeholders.map(|text| cx.new(|cx| InputState::new(text, window, cx)));
+    let changes = FIELDS.map(|field| {
+        cx.subscribe_in(
+            &inputs[field as usize],
+            window,
+            move |this, input, _: &Changed, _, cx| {
+                *this.find.field(field) = input.read(cx).text();
+                this.run_find(cx);
+            },
+        )
+    });
+    (inputs, changes)
+}
+
+fn placeholder(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Names => "Find files by name",
+        Mode::Contents => "Find text in files",
+    }
 }
 
 impl Shell {
     fn set_find_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.find.query.mode != mode {
             self.find.query.mode = mode;
+            self.find_inputs.0[Field::Text as usize]
+                .update(cx, |input, _| input.set_placeholder(placeholder(mode)));
             self.run_find(cx);
         }
     }
 
+    fn set_find_options(&mut self, options: SearchOptions, cx: &mut Context<Self>) {
+        self.find.query.options = options;
+        self.run_find(cx);
+    }
+
     /// Search for the query in the background and show the matches.
     fn run_find(&mut self, cx: &mut Context<Self>) {
+        self.find.error = file_search::matcher(&self.find.query).err();
         self.find.seq += 1;
         let seq = self.find.seq;
         let query = self.find.query.clone();
@@ -84,12 +136,10 @@ impl Shell {
     }
 
     fn leave_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.terminal {
-            Some(terminal) => terminal.update(cx, |terminal, cx| terminal.focus(window, cx)),
-            None => window.focus(&self.chrome_focus, cx),
-        }
+        self.focus_pane(window, cx);
     }
 
+    /// The keys the boxes leave alone: Escape and the switches.
     fn find_key(
         &mut self,
         field: Field,
@@ -98,98 +148,31 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let keystroke = &event.keystroke;
-        match keystroke.key.as_str() {
-            "escape" => {
-                // The first press clears the box, the next leaves it.
-                let text = self.find.field(field);
-                if text.is_empty() {
-                    self.leave_find(window, cx);
-                } else {
-                    text.clear();
-                    self.run_find(cx);
-                }
+        if let Some(options) = search_option_key(self.find.query.options, keystroke) {
+            self.set_find_options(options, cx);
+        } else if keystroke.key == "escape" {
+            // The first press clears the box, the next leaves it.
+            let input = self.find_inputs.0[field as usize].clone();
+            if input.read(cx).is_empty() {
+                self.leave_find(window, cx);
+            } else {
+                input.update(cx, |input, cx| input.clear(cx));
             }
-            key => {
-                if !keystroke.modifiers.control
-                    && !keystroke.modifiers.platform
-                    && names::edit(self.find.field(field), key, keystroke.key_char.as_deref())
-                {
-                    self.run_find(cx);
-                }
-            }
+        } else {
+            return;
         }
         cx.stop_propagation();
     }
 
-    /// One text box: `lead` before the text, `trail` after it.
-    fn text_field(
-        &self,
-        field: Field,
-        placeholder: &'static str,
-        lead: Option<&'static str>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let focus = &self.find_focus[field as usize];
-        let focused = focus.is_focused(window);
-        let text = match field {
-            Field::Text => &self.find.query.text,
-            Field::Include => &self.find.query.include,
-            Field::Exclude => &self.find.query.exclude,
-        };
-        let focus_on_click = focus.clone();
-        // A cross to empty the box, once there is something in it.
-        let clear = (!text.is_empty()).then(|| {
-            icon_button(("find-clear", field as usize), icon::CLOSE)
-                .compact()
-                .tooltip("Clear")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.find.field(field).clear();
-                    this.run_find(cx);
-                }))
-        });
-        let input = div()
-            .id(("find-field", field as usize))
-            .track_focus(focus)
+    /// One of the search's boxes.
+    fn text_field(&self, field: Field, cx: &mut Context<Self>) -> Input {
+        let view = cx.entity().downgrade();
+        Input::new(&self.find_inputs.0[field as usize])
+            .cleanable()
             .h(zpx(size::ROW + 4.))
-            .px(zpx(10.))
-            .flex()
-            .items_center()
-            .gap(zpx(8.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::APP))
-            .border(line())
-            .border_color(color(theme::BORDER))
-            .cursor_text()
-            .on_click(move |_, window, cx| window.focus(&focus_on_click, cx))
-            .on_key_down(
-                cx.listener(move |this, event, window, cx| this.find_key(field, event, window, cx)),
-            )
-            .children(lead.map(|path| glyph(path, size::ICON_SMALL, color(theme::MUTED))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(zpx(size::SMALL))
-                    .when(text.is_empty(), |shown| {
-                        shown.text_color(color(theme::FAINT)).child(placeholder)
-                    })
-                    .when(!text.is_empty(), |shown| {
-                        shown
-                            .text_color(color(theme::TEXT))
-                            .child(format!("{text}{}", if focused { "▏" } else { "" }))
-                    }),
-            )
-            .children(clear);
-        // The ring eases to the accent as the box takes focus.
-        input.with_spring(
-            ("find-ring", field as usize),
-            SpringAnimation::new(SNAPPY).to(focused),
-            |input, phase| {
-                input.border_color(mix(color(theme::BORDER), color(theme::ACCENT), phase.0))
-            },
-        )
+            .on_key_down(move |event, window, cx| {
+                let _ = view.update(cx, |this, cx| this.find_key(field, event, window, cx));
+            })
     }
 
     /// A small toggle chip.
@@ -229,12 +212,19 @@ impl Shell {
     }
 
     /// The search box.
-    pub(super) fn find_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let placeholder = match self.find.query.mode {
-            Mode::Names => "Find files by name",
-            Mode::Contents => "Find text in files",
-        };
-        self.text_field(Field::Text, placeholder, Some(icon::SEARCH), window, cx)
+    pub(super) fn find_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let toggles = search_toggles(
+            "files-option",
+            self.find.query.options,
+            move |options, _, cx| {
+                let _ = view.update(cx, |this, cx| this.set_find_options(options, cx));
+            },
+        );
+        self.text_field(Field::Text, cx)
+            .invalid(self.find.error.is_some())
+            .prefix(glyph(icon::SEARCH, size::ICON_SMALL, color(theme::MUTED)))
+            .suffix(toggles)
     }
 
     /// The Names/Contents switch.
@@ -275,31 +265,27 @@ impl Shell {
     }
 
     /// The include and exclude boxes, while shown.
-    pub(super) fn find_details(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn find_details(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.find.details.then(|| {
             div()
                 .flex()
                 .flex_col()
                 .gap(zpx(8.))
-                .child(self.text_field(
-                    Field::Include,
-                    "Only files, e.g. *.rs, src/**",
-                    None,
-                    window,
-                    cx,
-                ))
-                .child(self.text_field(
-                    Field::Exclude,
-                    "Skip files, e.g. *.min.js, dist",
-                    None,
-                    window,
-                    cx,
-                ))
+                .child(self.text_field(Field::Include, cx))
+                .child(self.text_field(Field::Exclude, cx))
         })
     }
     /// The matches that replace the tree while text is typed.
     pub(super) fn find_results(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hits = &self.find.hits;
+        if let Some(error) = &self.find.error {
+            return vec![
+                div()
+                    .px(zpx(16.))
+                    .child(meta(format!("invalid regex: {error}")).text_color(color(theme::DANGER)))
+                    .into_any_element(),
+            ];
+        }
         if hits.is_empty() {
             return vec![
                 div()
@@ -308,7 +294,8 @@ impl Shell {
                     .into_any_element(),
             ];
         }
-        let text = self.find.query.text.trim();
+        let matcher = self.find.matcher();
+        let text = matcher.as_ref();
         let mut files: Vec<&[Hit]> = Vec::new();
         let mut start = 0;
         for end in 1..=hits.len() {
@@ -338,7 +325,7 @@ impl Shell {
         rows
     }
 
-    fn name_hit(&self, index: usize, hit: &Hit, text: &str) -> AnyElement {
+    fn name_hit(&self, index: usize, hit: &Hit, text: Option<&Matcher>) -> AnyElement {
         div()
             .id(("name-hit", index))
             .mx(zpx(6.))
@@ -361,7 +348,7 @@ impl Shell {
         &self,
         index: usize,
         group: &[Hit],
-        text: &str,
+        text: Option<&Matcher>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let first = &group[0];
@@ -461,8 +448,8 @@ fn folder_label(folder: &str) -> Div {
         })
 }
 
-/// `line` with the first occurrence of `text` picked out in the accent.
-fn marked(line: &str, text: &str, tint: u32) -> Div {
+/// `line` with the first match of `text` picked out in the accent.
+fn marked(line: &str, text: Option<&Matcher>, tint: u32) -> Div {
     let tint: Hsla = color(tint);
     let row = div()
         .flex()
@@ -471,7 +458,7 @@ fn marked(line: &str, text: &str, tint: u32) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_color(tint);
-    match file_search::highlight(line, text) {
+    match text.and_then(|text| file_search::highlight(line, text)) {
         Some((start, end)) => row
             .child(div().flex_none().child(line[..start].to_owned()))
             .child(

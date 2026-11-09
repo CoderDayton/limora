@@ -41,10 +41,7 @@ impl Shell {
     /// Close the dialog and give keys back to the terminal, or the chrome.
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
-        match &self.terminal {
-            Some(terminal) => terminal.update(cx, |terminal, cx| terminal.focus(window, cx)),
-            None => window.focus(&self.chrome_focus, cx),
-        }
+        self.focus_pane(window, cx);
         cx.notify();
     }
 
@@ -122,6 +119,7 @@ impl Shell {
             Dialog::Settings => self.settings_window(cx).into_any_element(),
             Dialog::Shortcuts => self.shortcuts_dialog(cx).into_any_element(),
             Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
+            Dialog::Unsaved(files, _) => self.unsaved_dialog(files, cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

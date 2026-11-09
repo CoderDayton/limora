@@ -1,0 +1,77 @@
+use super::core::syntax::Token;
+use gpui::{Hsla, rgb};
+/// All colors are application-owned, including popups and severity decoration.
+#[derive(Clone)]
+pub struct EditorTheme {
+    pub background: Hsla,
+    pub foreground: Hsla,
+    pub gutter: Hsla,
+    pub muted: Hsla,
+    pub selection: Hsla,
+    /// Find matches other than the selected one.
+    pub search: Hsla,
+    pub caret: Hsla,
+    pub active_line: Hsla,
+    pub popup: Hsla,
+    pub popup_selected: Hsla,
+    pub error: Hsla,
+    pub warning: Hsla,
+    pub info: Hsla,
+    pub hint: Hsla,
+    pub comment: Hsla,
+    pub string: Hsla,
+    pub number: Hsla,
+    pub keyword: Hsla,
+    pub function: Hsla,
+    pub type_name: Hsla,
+    pub constant: Hsla,
+}
+impl Default for EditorTheme {
+    fn default() -> Self {
+        Self {
+            background: rgb(0x181818).into(),
+            foreground: rgb(0xd4d4d4).into(),
+            gutter: rgb(0x202020).into(),
+            muted: rgb(0x858585).into(),
+            selection: gpui::hsla(0.59, 0.55, 0.4, 0.45),
+            search: gpui::hsla(0.12, 0.8, 0.5, 0.3),
+            caret: rgb(0xffffff).into(),
+            active_line: rgb(0x212121).into(),
+            popup: rgb(0x252526).into(),
+            popup_selected: rgb(0x094771).into(),
+            error: rgb(0xf44747).into(),
+            warning: rgb(0xe5c07b).into(),
+            info: rgb(0x61afef).into(),
+            hint: rgb(0x858585).into(),
+            comment: rgb(0x6a9955).into(),
+            string: rgb(0xce9178).into(),
+            number: rgb(0xb5cea8).into(),
+            keyword: rgb(0xc586c0).into(),
+            function: rgb(0xdcdcaa).into(),
+            type_name: rgb(0x4ec9b0).into(),
+            constant: rgb(0x4fc1ff).into(),
+        }
+    }
+}
+impl EditorTheme {
+    pub fn token(&self, token: Token) -> Hsla {
+        match token {
+            Token::Plain | Token::Operator => self.foreground,
+            Token::Comment => self.comment,
+            Token::String => self.string,
+            Token::Number => self.number,
+            Token::Keyword => self.keyword,
+            Token::Function => self.function,
+            Token::Type => self.type_name,
+            Token::Constant => self.constant,
+        }
+    }
+    pub fn severity(&self, s: lsp_types::DiagnosticSeverity) -> Hsla {
+        match s {
+            lsp_types::DiagnosticSeverity::ERROR => self.error,
+            lsp_types::DiagnosticSeverity::WARNING => self.warning,
+            lsp_types::DiagnosticSeverity::HINT => self.hint,
+            _ => self.info,
+        }
+    }
+}

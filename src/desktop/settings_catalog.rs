@@ -990,10 +990,20 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "files",
                         &[("files", "Files"), ("changes", "Changes")],
                     ),
+                    choice(
+                        "files.open_in",
+                        "Open files in",
+                        "Clicked in Files or in a terminal.",
+                        "builtin",
+                        &[
+                            ("builtin", "Built-in editor"),
+                            ("command", "Editor command"),
+                        ],
+                    ),
                     text(
                         "files.editor",
-                        "Open files with",
-                        "A command; {file} and {line} are filled in.",
+                        "Editor command",
+                        "Used when files open with a command; {file} and {line} are filled in.",
                         "$EDITOR {file}",
                         "code -g {file}:{line}",
                     ),

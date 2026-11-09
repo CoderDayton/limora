@@ -344,6 +344,7 @@ impl Shell {
                 self.settings.reset_prefs();
                 self.apply_sizes(window, cx);
                 self.apply_look(window);
+                self.restyle_files(window, cx);
                 self.save_settings();
             }
             _ => {}

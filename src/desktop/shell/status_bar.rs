@@ -5,14 +5,49 @@ use crate::desktop::{
     paths::{shorten, tilde},
     theme::{self, color, icon, size},
 };
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{Context, Div, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
 
 /// The directory shows at most this many characters.
 const PATH_CHARS: usize = 32;
 
 impl Shell {
+    /// The open space's git state as one group, all from the same diff the
+    /// sidebar shows: the branch, then the tracked files edited and the
+    /// lines added and removed in them.
+    fn git_status(&self) -> Option<Div> {
+        let show = |key| self.settings.flag(key);
+        let space = self.current_space()?;
+        let git = self.space_git.get(&space.path)?.as_ref()?;
+        let count = |text: String, tint| div().text_color(color(tint)).child(text);
+        let group = status_item(theme::MUTED)
+            .gap(zpx(12.))
+            .when(show("status.branch"), |group| {
+                group.child(
+                    status_item(theme::MUTED)
+                        .gap(zpx(6.))
+                        .child(glyph(icon::BRANCH, size::ICON_SMALL, color(theme::MUTED)))
+                        .child(git.branch.clone().unwrap_or_else(|| "HEAD".into())),
+                )
+            })
+            .when(git.files > 0 && show("status.changed"), |group| {
+                group
+                    .child(
+                        status_item(theme::WARM)
+                            .gap(zpx(4.))
+                            .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::WARM)))
+                            .child(git.files.to_string()),
+                    )
+                    .child(
+                        status_item(theme::MUTED)
+                            .gap(zpx(6.))
+                            .child(count(format!("+{}", git.added), theme::OK))
+                            .child(count(format!("−{}", git.removed), theme::DANGER)),
+                    )
+            });
+        Some(group)
+    }
+
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let git = &self.snapshot.git;
         let notice = self.error.clone().or_else(|| self.status.notice.clone());
         let show = |key| self.settings.flag(key);
         let compact = self.settings.text("status.size") == "compact";
@@ -52,19 +87,7 @@ impl Shell {
                         .child("core unreachable"),
                 )
             })
-            .when_some(
-                git.branch.clone().filter(|_| show("status.branch")),
-                |bar, branch| {
-                    bar.child(
-                        status_item(theme::MUTED)
-                            .child(glyph(icon::BRANCH, size::ICON_SMALL, color(theme::MUTED)))
-                            .child(branch),
-                    )
-                },
-            )
-            .when(git.changed > 0 && show("status.changed"), |bar| {
-                bar.child(status_item(theme::WARM).child(format!("{} changed", git.changed)))
-            })
+            .children(self.git_status())
             .child(
                 div()
                     .flex_1()

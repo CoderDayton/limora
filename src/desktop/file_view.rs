@@ -1,0 +1,689 @@
+//! A file open in a tab: the code editor over the file's text, saving with
+//! Ctrl+S, an unsaved marker, and reloading when the file changes on disk.
+use super::{
+    PaneCommand,
+    components::{empty, line, modal_button, zpx},
+    editor::{
+        CodeEditor, EditorEvent, EditorOptions, EditorTheme,
+        core::{LineType, Rope, buffer::Selection, rope_identity},
+    },
+    input::{cycle_pane, pane_command, zoom_command},
+    settings::Settings,
+    theme::{self, color, icon, size},
+};
+use anyhow::{Context as _, Result, bail};
+
+mod find;
+use gpui::{prelude::*, *};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+/// The largest file opened here; the editor stops highlighting past it anyway.
+const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// How often the file is checked for changes made elsewhere.
+const WATCH: Duration = Duration::from_secs(2);
+
+enum Content {
+    Loading,
+    Ready(Entity<CodeEditor>),
+    /// Why it cannot be shown here: missing, binary, too large, not UTF-8.
+    Failed(String),
+}
+
+/// The text as read from or written to disk, and when the file was changed.
+struct Disk {
+    text: Rope,
+    modified: Option<SystemTime>,
+}
+
+pub(super) struct FileView {
+    path: PathBuf,
+    content: Content,
+    disk: Option<Disk>,
+    /// Where the caret goes once the file has loaded.
+    pending: Option<(u32, Option<u32>)>,
+    /// The file changed on disk while this tab had unsaved edits.
+    conflict: bool,
+    saving: bool,
+    /// Each save's number, the newest one finished, and the newest written
+    /// to disk: a slow save never lands over a newer one.
+    generation: u64,
+    saved_generation: u64,
+    written: Arc<Mutex<u64>>,
+    /// The unsaved state last announced with [`Dirtied`].
+    was_dirty: bool,
+    error: Option<String>,
+    focus: FocusHandle,
+    font: (String, f32, f32),
+    blink: bool,
+    find: find::FindBar,
+    _watch: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PaneCommand> for FileView {}
+
+/// The tab gained or lost unsaved edits.
+pub(super) struct Dirtied;
+
+impl EventEmitter<Dirtied> for FileView {}
+
+impl FileView {
+    pub(super) fn new(
+        path: PathBuf,
+        settings: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let font = settings.terminal_font();
+        let watch = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WATCH).await;
+                if this
+                    .update_in(cx, |this, window, cx| this.check_disk(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let mut this = Self {
+            path,
+            content: Content::Loading,
+            disk: None,
+            pending: None,
+            conflict: false,
+            saving: false,
+            generation: 0,
+            saved_generation: 0,
+            written: Arc::default(),
+            was_dirty: false,
+            error: None,
+            focus: cx.focus_handle(),
+            blink: font.blink,
+            find: find::FindBar::new(window, cx),
+            font: (font.family, font.size, font.line_height),
+            _watch: watch,
+            _subscriptions: Vec::new(),
+        };
+        this.load(window, cx);
+        this
+    }
+
+    /// The editor, once the file has loaded.
+    pub(super) fn editor(&self) -> Option<&Entity<CodeEditor>> {
+        match &self.content {
+            Content::Ready(editor) => Some(editor),
+            _ => None,
+        }
+    }
+
+    /// Unsaved edits: the text is no longer the one read or written. Undo
+    /// back to it counts as clean, since snapshots share their rope.
+    pub(super) fn dirty(&self, cx: &App) -> bool {
+        match (&self.content, &self.disk) {
+            (Content::Ready(editor), Some(disk)) => {
+                !rope_identity(&disk.text, editor.read(cx).text())
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        match &self.content {
+            Content::Ready(editor) => {
+                editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+                    || self.find.focused(window, cx)
+            }
+            _ => self.focus.is_focused(window),
+        }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.content {
+            Content::Ready(editor) => editor.update(cx, |editor, cx| editor.focus(window, cx)),
+            _ => window.focus(&self.focus, cx),
+        }
+    }
+
+    /// Put the caret on a 1-based line and column, now or once loaded.
+    pub(super) fn go_to(
+        &mut self,
+        line: u32,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Content::Ready(editor) = &self.content else {
+            self.pending = Some((line, column));
+            return;
+        };
+        editor.update(cx, |editor, cx| {
+            let byte = byte_at(editor.text(), line, column);
+            let _ = editor.set_selections(vec![Selection::caret(byte)], window, cx);
+        });
+    }
+
+    /// Follow the terminal font and the theme.
+    pub(super) fn restyle(&mut self, settings: &Settings, window: &Window, cx: &mut Context<Self>) {
+        let font = settings.terminal_font();
+        self.font = (font.family, font.size, font.line_height);
+        self.blink = font.blink;
+        if let Content::Ready(editor) = &self.content {
+            let (family, size, height) = self.font.clone();
+            let blink = self.blink;
+            editor.update(cx, |editor, cx| {
+                editor.set_font(&family, size, height, cx);
+                editor.set_theme(editor_theme(), cx);
+                editor.set_blink(blink, window, cx);
+            });
+        }
+    }
+
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_text(&path) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| this.loaded(read, window, cx));
+        })
+        .detach();
+    }
+
+    fn loaded(
+        &mut self,
+        read: Result<(String, Option<SystemTime>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (text, modified) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                self.content = Content::Failed(format!("{error:#}"));
+                cx.notify();
+                return;
+            }
+        };
+        let had_focus = self.focus.is_focused(window);
+        let (family, size, height) = self.font.clone();
+        let options = EditorOptions {
+            language: language(&self.path),
+            source: text,
+            theme: editor_theme(),
+            font_family: family,
+            font_size: size,
+            line_height: height,
+            blink: self.blink,
+            ..Default::default()
+        };
+        let editor = cx.new(|cx| CodeEditor::new(options, window, cx));
+        self.disk = Some(Disk {
+            text: editor.read(cx).text().clone(),
+            modified,
+        });
+        // Typing changes the unsaved marker the tab shows.
+        self._subscriptions
+            .push(cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::Changed { .. }) {
+                    this.announce_dirty(cx);
+                }
+            }));
+        self.content = Content::Ready(editor);
+        if let Some((line, column)) = self.pending.take() {
+            self.go_to(line, column, window, cx);
+        }
+        if had_focus {
+            self.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Write the text to disk: beside the file, then renamed over it, so a
+    /// failed write never leaves it half written.
+    pub(super) fn save(&mut self, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        let text = editor.read(cx).text().clone();
+        let path = self.path.clone();
+        self.generation += 1;
+        let (generation, lock) = (self.generation, self.written.clone());
+        cx.spawn(async move |this, cx| {
+            let written = text.clone();
+            let saved = cx
+                .background_executor()
+                .spawn(async move { write_newest(&lock, generation, &path, &written) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.saved(generation, text, saved, cx));
+        })
+        .detach();
+    }
+
+    /// Save now, before the tab closes. False when the write failed; the
+    /// tab then shows why.
+    pub(super) fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        let Content::Ready(editor) = &self.content else {
+            return true;
+        };
+        let text = editor.read(cx).text().clone();
+        self.generation += 1;
+        let generation = self.generation;
+        let saved = write_newest(&self.written, generation, &self.path, &text);
+        let ok = saved.is_ok();
+        self.saved(generation, text, saved, cx);
+        ok
+    }
+
+    fn saved(
+        &mut self,
+        generation: u64,
+        text: Rope,
+        saved: Result<Option<SystemTime>>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation == self.generation {
+            self.saving = false;
+        }
+        // A newer save already finished; this one's text is out of date.
+        if generation < self.saved_generation {
+            return;
+        }
+        self.saved_generation = generation;
+        match saved {
+            Ok(modified) => {
+                self.disk = Some(Disk { text, modified });
+                self.conflict = false;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("Not saved: {error:#}")),
+        }
+        self.announce_dirty(cx);
+        cx.notify();
+    }
+
+    /// Tell the shell when the unsaved marker should change.
+    fn announce_dirty(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.dirty(cx);
+        if dirty != self.was_dirty {
+            self.was_dirty = dirty;
+            cx.emit(Dirtied);
+        }
+    }
+
+    /// Reload a file changed elsewhere, unless this tab has unsaved edits:
+    /// then ask instead.
+    fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || self.conflict {
+            return;
+        }
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        let now = std::fs::metadata(&self.path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        if now.is_none() || now == disk.modified {
+            return;
+        }
+        if self.dirty(cx) {
+            self.conflict = true;
+            cx.notify();
+        } else {
+            self.reload(window, cx);
+        }
+    }
+
+    /// Replace the text with the file's, keeping the caret where it was.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        let read = match read_text(&self.path) {
+            Ok(read) => read,
+            Err(error) => {
+                self.error = Some(format!("Not reloaded: {error:#}"));
+                cx.notify();
+                return;
+            }
+        };
+        // The caret keeps its line and column, not its byte.
+        let text = editor.update(cx, |editor, cx| {
+            let (line, column) = line_column(editor.text(), editor.selections()[0].head);
+            let _ = editor.set_value(&read.0, window, cx);
+            let caret = byte_at(editor.text(), line, Some(column));
+            let _ = editor.set_selections(vec![Selection::caret(caret)], window, cx);
+            editor.text().clone()
+        });
+        self.disk = Some(Disk {
+            text,
+            modified: read.1,
+        });
+        self.conflict = false;
+        self.error = None;
+        self.announce_dirty(cx);
+        cx.notify();
+    }
+
+    /// Keep this tab's text and stop asking until the file changes again.
+    fn keep_mine(&mut self, cx: &mut Context<Self>) {
+        if let Some(disk) = &mut self.disk {
+            disk.modified = std::fs::metadata(&self.path)
+                .and_then(|m| m.modified())
+                .ok();
+        }
+        self.conflict = false;
+        cx.notify();
+    }
+
+    /// Workspace shortcuts and Ctrl+S, before the editor sees the key.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        let command = if key.modifiers.control && key.modifiers.shift {
+            pane_command(&key.key)
+        } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
+            Some(PaneCommand::CycleTab(1))
+        } else {
+            cycle_pane(key).or_else(|| zoom_command(key))
+        };
+        if let Some(command) = command {
+            cx.emit(command);
+            cx.stop_propagation();
+        } else if key.modifiers.control && !key.modifiers.shift && key.key == "s" {
+            self.save(cx);
+            cx.stop_propagation();
+        } else if key.modifiers.control && matches!(key.key.as_str(), "f" | "h") {
+            self.open_find(key.key == "h", window, cx);
+            cx.stop_propagation();
+        } else if key.key == "f3" {
+            self.find_again(!key.modifiers.shift, window, cx);
+            cx.stop_propagation();
+        } else if key.key == "escape" && self.find.open {
+            self.close_find(window, cx);
+        }
+    }
+
+    fn banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let bar = || {
+            div()
+                .flex_none()
+                .px(zpx(12.))
+                .py(zpx(6.))
+                .flex()
+                .items_center()
+                .gap(zpx(10.))
+                .border_b(line())
+                .border_color(color(theme::BORDER))
+                .bg(color(theme::RAISED))
+                .text_size(zpx(size::SMALL))
+        };
+        if self.conflict {
+            return Some(
+                bar()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(color(theme::WARN))
+                            .child("The file changed on disk."),
+                    )
+                    .child(
+                        modal_button("reload", "Reload", Some(theme::ACCENT))
+                            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+                    )
+                    .child(
+                        modal_button("keep", "Keep mine", None)
+                            .on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))),
+                    ),
+            );
+        }
+        let error = self.error.clone()?;
+        Some(bar().child(div().text_color(color(theme::DANGER)).child(error)))
+    }
+}
+
+impl Focusable for FileView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.content {
+            Content::Ready(editor) => editor.read(cx).focus_handle(cx),
+            _ => self.focus.clone(),
+        }
+    }
+}
+
+impl Render for FileView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match &self.content {
+            Content::Ready(editor) => div().flex_1().min_h_0().child(editor.clone()),
+            Content::Loading => div().flex_1().track_focus(&self.focus),
+            Content::Failed(reason) => {
+                let path = self.path.clone();
+                div().flex_1().track_focus(&self.focus).child(
+                    empty(icon::FILE, "Cannot open this file here", reason.clone()).child(
+                        div().mt(zpx(16.)).child(
+                            modal_button("open-system", "Open in default app", None)
+                                .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                        ),
+                    ),
+                )
+            }
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .key_context("FileView")
+            .on_key_down(cx.listener(Self::key_down))
+            .on_any_mouse_down(cx.listener(|_, _, _, cx| cx.emit(PaneCommand::Activate)))
+            .children(self.banner(cx))
+            .children(self.find_bar(window, cx))
+            .child(body)
+    }
+}
+
+/// The editor's colours from the app's theme, in dark or light.
+fn editor_theme() -> EditorTheme {
+    let light = theme::look::light();
+    let hue = |dark: u32, bright: u32| color(if light { bright } else { dark });
+    EditorTheme {
+        background: color(theme::PANE),
+        foreground: color(theme::TEXT),
+        gutter: color(theme::PANE),
+        muted: color(theme::FAINT),
+        selection: color(theme::SELECTION),
+        search: color(theme::WARM).opacity(0.25),
+        caret: color(theme::ACCENT),
+        active_line: color(theme::RAISED).opacity(0.6),
+        popup: color(theme::RAISED),
+        popup_selected: color(theme::SELECTION),
+        error: color(theme::DANGER),
+        warning: color(theme::WARN),
+        info: hue(0x8fb4f2, 0x2f63b8),
+        hint: color(theme::MUTED),
+        comment: color(theme::MUTED),
+        string: hue(0xa6dba0, 0x2f7d3a),
+        number: hue(0xf2d48f, 0x8a6a00),
+        keyword: hue(0xc6a5f2, 0x7a3fc2),
+        function: hue(0x8fb4f2, 0x2f63b8),
+        type_name: hue(0x8fd9d0, 0x1f7f75),
+        constant: hue(0xf7a8c0, 0xb3305a),
+    }
+}
+
+/// The grammar for a file: by extension, else by name (Makefile,
+/// Dockerfile); unknown names show plain text.
+fn language(path: &Path) -> String {
+    path.extension()
+        .or_else(|| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// A file's text and when it last changed. Refuses what would not show as
+/// text: too large, binary (a NUL early on), or not UTF-8.
+fn read_text(path: &Path) -> Result<(String, Option<SystemTime>)> {
+    let meta = std::fs::metadata(path).with_context(|| format!("{}", path.display()))?;
+    if meta.is_dir() {
+        bail!("It is a folder.");
+    }
+    if meta.len() > MAX_BYTES {
+        bail!("It is larger than {} MB.", MAX_BYTES / 1024 / 1024);
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("{}", path.display()))?;
+    if bytes.iter().take(8192).any(|&byte| byte == 0) {
+        bail!("It looks like a binary file.");
+    }
+    let text = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("It is not UTF-8 text."))?;
+    Ok((text, meta.modified().ok()))
+}
+
+/// Write `text` over the file through a temporary file beside it, keeping
+/// its permissions; a symlink's target is written, not the link.
+fn write_text(path: &Path, text: &Rope) -> Result<Option<SystemTime>> {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = target.parent().context("the file has no folder")?;
+    let name = target.file_name().context("the file has no name")?;
+    let temporary = folder.join(format!(".{}.limora-save", name.to_string_lossy()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&temporary)?;
+        for chunk in text.chunks() {
+            file.write_all(chunk.as_bytes())?;
+        }
+        file.sync_all()?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&temporary, meta.permissions())?;
+        }
+        std::fs::rename(&temporary, &target)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("{}", target.display()));
+    }
+    Ok(std::fs::metadata(&target)
+        .and_then(|meta| meta.modified())
+        .ok())
+}
+
+/// [`write_text`] unless a newer save (a higher `generation`) already wrote;
+/// `lock` holds the newest generation written.
+fn write_newest(
+    lock: &Mutex<u64>,
+    generation: u64,
+    path: &Path,
+    text: &Rope,
+) -> Result<Option<SystemTime>> {
+    let mut newest = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *newest > generation {
+        return Ok(None);
+    }
+    let modified = write_text(path, text)?;
+    *newest = generation;
+    Ok(modified)
+}
+
+/// The byte at a 1-based line and column (in characters), held to the
+/// document and the line.
+fn byte_at(text: &Rope, line: u32, column: Option<u32>) -> usize {
+    let lines = text.len_lines(LineType::LF);
+    let row = (line.max(1) as usize - 1).min(lines.saturating_sub(1));
+    let start = text.line_to_byte_idx(row, LineType::LF);
+    let chars = column.map_or(0, |column| column.max(1) as usize - 1);
+    start
+        + text
+            .line(row, LineType::LF)
+            .chars()
+            .take_while(|ch| *ch != '\n' && *ch != '\r')
+            .take(chars)
+            .map(char::len_utf8)
+            .sum::<usize>()
+}
+
+/// The 1-based line and column (in characters) of a byte.
+fn line_column(text: &Rope, byte: usize) -> (u32, u32) {
+    let byte = byte.min(text.len());
+    let row = text.byte_to_line_idx(byte, LineType::LF);
+    let start = text.line_to_byte_idx(row, LineType::LF);
+    let column = text.byte_to_char_idx(byte) - text.byte_to_char_idx(start);
+    (row as u32 + 1, column as u32 + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob: gpui's `test` macro would shadow the std one.
+    use super::{Path, Result, Rope, byte_at, language, line_column, read_text, write_text};
+
+    #[test]
+    fn lines_and_columns_land_on_their_byte() {
+        let text = Rope::from("fn a() {}\n  é = 1;\nlast");
+        assert_eq!(byte_at(&text, 1, None), 0);
+        assert_eq!(byte_at(&text, 2, Some(3)), 12);
+        // Past the line's end stops at its end; past the last line, the last.
+        assert_eq!(byte_at(&text, 2, Some(99)), 19);
+        assert_eq!(byte_at(&text, 99, Some(2)), 21);
+        assert_eq!(byte_at(&text, 0, Some(0)), 0);
+        // And back.
+        assert_eq!(line_column(&text, 12), (2, 3));
+        assert_eq!(line_column(&text, 99), (3, 5));
+    }
+
+    #[test]
+    fn saving_replaces_the_file_and_keeps_its_permissions() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("run.sh");
+        std::fs::write(&path, "old")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        write_text(&path, &Rope::from("new text\n"))?;
+        assert_eq!(std::fs::read_to_string(&path)?, "new text\n");
+        assert_eq!(
+            std::fs::metadata(&path)?.permissions().mode() & 0o777,
+            0o755
+        );
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(folder.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_through_a_symlink_writes_its_target() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let target = folder.path().join("real.txt");
+        let link = folder.path().join("link.txt");
+        std::fs::write(&target, "a")?;
+        std::os::unix::fs::symlink(&target, &link)?;
+        write_text(&link, &Rope::from("b"))?;
+        assert!(std::fs::symlink_metadata(&link)?.file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target)?, "b");
+        Ok(())
+    }
+
+    #[test]
+    fn binary_large_and_folder_paths_are_refused() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let binary = folder.path().join("a.bin");
+        std::fs::write(&binary, [0x7f, b'E', b'L', b'F', 0, 1])?;
+        assert!(read_text(&binary).is_err());
+        assert!(read_text(folder.path()).is_err());
+        let text = folder.path().join("a.rs");
+        std::fs::write(&text, "fn main() {}")?;
+        assert_eq!(read_text(&text)?.0, "fn main() {}");
+        Ok(())
+    }
+
+    #[test]
+    fn grammars_come_from_the_extension_or_the_name() {
+        assert_eq!(language(Path::new("/a/main.rs")), "rs");
+        assert_eq!(language(Path::new("/a/Makefile")), "Makefile");
+    }
+}

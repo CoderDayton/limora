@@ -469,8 +469,8 @@ impl Shell {
         self.drop_target(card, index, space, cx).into_any_element()
     }
 
-    /// Under the open space's name: its branch and the lines changed since
-    /// the last commit, or its folder outside git. Blank until first read,
+    /// Under the open space's name: its branch and the lines edited in
+    /// tracked files since the last commit, or its folder outside git. Blank until first read,
     /// rather than briefly showing the folder for a repository.
     fn space_where(&self, space: &Space) -> Div {
         let row = div()

@@ -46,15 +46,12 @@ impl Shell {
         if self.settings == before {
             return;
         }
-        // Panes keep the editor command with their font settings.
-        if item.key == catalog::ZOOM_KEY
-            || item.key.starts_with("terminal.")
-            || item.key == "files.editor"
-        {
+        if item.key == catalog::ZOOM_KEY || item.key.starts_with("terminal.") {
             self.apply_sizes(window, cx);
         }
         if item.key.starts_with("appearance.") {
             self.apply_look(window);
+            self.restyle_files(window, cx);
         }
         self.save_settings();
         cx.notify();
@@ -68,6 +65,7 @@ impl Shell {
                 terminal.set_font(&self.settings, window, cx)
             });
         }
+        self.restyle_files(window, cx);
     }
 
     /// Theme, accent and interface font from the settings, repainted.

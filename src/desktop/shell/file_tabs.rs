@@ -1,0 +1,332 @@
+//! Files open in tabs beside the terminals. A file's pane key is `file:`
+//! and its absolute path; its tab belongs to the space being shown.
+use super::{Dialog, Shell};
+use crate::desktop::{
+    OpenFile, PaneCommand,
+    components::{glyph, line, meta, modal_button, modal_panel, zpx},
+    file_view::{Dirtied, FileView},
+    open, paths,
+    theme::{self, color, icon, size},
+};
+use gpui::{
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    StatefulInteractiveElement, Styled, Subscription, Window, div,
+};
+use std::path::{Path, PathBuf};
+
+const PREFIX: &str = "file:";
+const DIALOG_WIDTH: f32 = 460.;
+
+/// A file's pane key.
+pub(super) fn file_key(path: &Path) -> String {
+    format!("{PREFIX}{}", path.display())
+}
+
+/// The file a pane key names, if it names one.
+pub(super) fn file_path(key: &str) -> Option<&Path> {
+    key.strip_prefix(PREFIX)
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+}
+
+/// A file tab's view, kept while any tab holds it.
+pub(super) struct FileTab {
+    pub(super) view: Entity<FileView>,
+    _subscriptions: [Subscription; 2],
+}
+
+/// What closes once unsaved files are dealt with.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Closing {
+    Pane(String),
+    /// A tab, by its id.
+    Tab(u64),
+    /// The whole window.
+    Window,
+}
+
+impl Shell {
+    /// The view for a file pane, opened on first use. `None` for a key that
+    /// names no file.
+    pub(super) fn file_tab(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FileView>> {
+        if let Some(tab) = self.editors.get(key) {
+            return Some(tab.view.clone());
+        }
+        let path = file_path(key)?.to_owned();
+        let view = cx.new(|cx| FileView::new(path, &self.settings, window, cx));
+        let commands =
+            cx.subscribe_in(
+                &view,
+                window,
+                |this, view, command, window, cx| match command {
+                    PaneCommand::Activate => {
+                        let key = this
+                            .editors
+                            .iter()
+                            .find(|(_, tab)| &tab.view == view)
+                            .map(|(key, _)| key.clone());
+                        if let Some(key) = key.filter(|key| *key != this.focus) {
+                            this.open(key, window, cx);
+                            this.pane_reveal.set(false);
+                        }
+                    }
+                    command => this.command(*command, window, cx),
+                },
+            );
+        // Only the unsaved marker in the chrome follows the file.
+        let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
+        self.editors.insert(
+            key.to_owned(),
+            FileTab {
+                view: view.clone(),
+                _subscriptions: [commands, dirtied],
+            },
+        );
+        Some(view)
+    }
+
+    /// Attach a pane's view, a terminal or a file, on first use.
+    pub(super) fn mount(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if file_path(key).is_some() {
+            self.file_tab(key, window, cx);
+        } else {
+            self.attached(key, window, cx);
+        }
+    }
+
+    /// Open a file as Sidebar & files says: in a tab here, or with the
+    /// editor command.
+    pub(super) fn edit_file(
+        &mut self,
+        link: OpenFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.text("files.open_in") == "command" {
+            let template = self.settings.text("files.editor");
+            match open::in_editor(&template, &link.path, link.line, link.column) {
+                Ok(true) => {}
+                Ok(false) => cx.open_with_system(&link.path),
+                Err(error) => self.error = Some(error),
+            }
+            cx.notify();
+            return;
+        }
+        self.open_file(&link.path, link.line, link.column, window, cx);
+    }
+
+    /// Open a file in a tab of the space being shown, or focus the tab that
+    /// has it, and put the caret at `line` and `column`.
+    pub(super) fn open_file(
+        &mut self,
+        path: &Path,
+        line: Option<u32>,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path: PathBuf = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let key = file_key(&path);
+        self.open(key.clone(), window, cx);
+        if let (Some(line), Some(tab)) = (line, self.editors.get(&key)) {
+            tab.view
+                .update(cx, |view, cx| view.go_to(line, column, window, cx));
+        }
+    }
+
+    /// Whether a file pane has unsaved edits.
+    pub(super) fn unsaved(&self, key: &str, cx: &App) -> bool {
+        self.editors
+            .get(key)
+            .is_some_and(|tab| tab.view.read(cx).dirty(cx))
+    }
+
+    /// Focus the visible pane, or the chrome when there is none.
+    pub(super) fn focus_pane(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+        } else if let Some(tab) = self.editors.get(&self.focus) {
+            tab.view.update(cx, |view, cx| view.focus(window, cx));
+        } else {
+            window.focus(&self.chrome_focus, cx);
+        }
+    }
+
+    /// Whether the visible file pane has keyboard focus.
+    pub(super) fn file_focused(&self, window: &Window, cx: &App) -> bool {
+        self.editors
+            .get(&self.focus)
+            .is_some_and(|tab| tab.view.read(cx).focused(window, cx))
+    }
+
+    /// Ask first when closing would drop unsaved edits; true when it asked.
+    pub(super) fn ask_unsaved(
+        &mut self,
+        panes: &[String],
+        closing: Closing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let unsaved: Vec<String> = panes
+            .iter()
+            .filter(|pane| {
+                self.editors
+                    .get(*pane)
+                    .is_some_and(|tab| tab.view.read(cx).dirty(cx))
+            })
+            .cloned()
+            .collect();
+        if unsaved.is_empty() {
+            return false;
+        }
+        self.show_dialog(Dialog::Unsaved(unsaved, closing), window, cx);
+        true
+    }
+
+    /// Close the window, asking first about any file tab's unsaved edits.
+    pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files: Vec<String> = self.editors.keys().cloned().collect();
+        if !self.ask_unsaved(&files, Closing::Window, window, cx) {
+            window.remove_window();
+        }
+    }
+
+    /// Save or drop the unsaved files, then close. A failed save keeps
+    /// everything open.
+    fn finish_unsaved(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Unsaved(files, closing)) = self.dialog.clone() else {
+            return;
+        };
+        self.close_dialog(window, cx);
+        if save {
+            for key in &files {
+                let Some(tab) = self.editors.get(key) else {
+                    continue;
+                };
+                if !tab.view.update(cx, |view, cx| view.save_now(cx)) {
+                    self.open(key.clone(), window, cx);
+                    return;
+                }
+            }
+        }
+        match closing {
+            Closing::Pane(pane) => self.close_pane(&pane, window, cx),
+            // Ending a tab ends its sessions too, as `end_tab` does.
+            Closing::Tab(id) => {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    let panes: Vec<String> = self.tabs[index]
+                        .panes()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect();
+                    self.close_tab(index, window, cx);
+                    self.terminate(&panes, cx);
+                }
+            }
+            Closing::Window => window.remove_window(),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn unsaved_dialog(
+        &self,
+        files: &[String],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let title = match files {
+            [one] => format!(
+                "Save changes to “{}”?",
+                file_path(one)
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ),
+            many => format!("Save changes to {} files?", many.len()),
+        };
+        modal_panel("unsaved", DIALOG_WIDTH)
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(Self::unsaved_key))
+            .child(self.dialog_header(title, cx))
+            .children(files.iter().filter_map(|key| file_path(key)).map(|path| {
+                div()
+                    .px(zpx(12.))
+                    .py(zpx(8.))
+                    .flex()
+                    .items_center()
+                    .gap(zpx(10.))
+                    .rounded(zpx(size::CONTROL_RADIUS))
+                    .bg(color(theme::RAISED))
+                    .border(line())
+                    .border_color(color(theme::BORDER))
+                    .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::MUTED)))
+                    .child(meta(paths::tilde(path)).min_w_0().truncate())
+            }))
+            .child(
+                div()
+                    .text_size(zpx(size::SMALL))
+                    .text_color(color(theme::MUTED))
+                    .child("Edits that are not saved are lost when the tab closes."),
+            )
+            .child(
+                div()
+                    .mt(zpx(4.))
+                    .flex()
+                    .justify_end()
+                    .gap(zpx(8.))
+                    .child(
+                        modal_button("unsaved-cancel", "Cancel", None).on_click(
+                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
+                        ),
+                    )
+                    .child(
+                        modal_button("unsaved-discard", "Don’t save", None).on_click(cx.listener(
+                            |this, _, window, cx| this.finish_unsaved(false, window, cx),
+                        )),
+                    )
+                    .child(
+                        modal_button("unsaved-save", "Save", Some(theme::ACCENT)).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.finish_unsaved(true, window, cx)
+                            }),
+                        ),
+                    ),
+            )
+    }
+
+    fn unsaved_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_dialog(window, cx),
+            "enter" => self.finish_unsaved(true, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Follow new font and theme settings in every file tab.
+    pub(super) fn restyle_files(&self, window: &Window, cx: &mut Context<Self>) {
+        for tab in self.editors.values() {
+            tab.view
+                .update(cx, |view, cx| view.restyle(&self.settings, window, cx));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_key, file_path};
+    use std::path::Path;
+
+    #[test]
+    fn file_keys_round_trip_and_sessions_are_not_files() {
+        let path = Path::new("/home/me/a b/main.rs");
+        assert_eq!(file_path(&file_key(path)), Some(path));
+        assert_eq!(file_path("limora-1234"), None);
+        // A relative path is no file key: it could be a session folder.
+        assert_eq!(file_path("file:main.rs"), None);
+    }
+}

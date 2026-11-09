@@ -115,19 +115,18 @@ impl TerminalView {
     }
 
     /// Open a link: web addresses in the browser, files in the editor at
-    /// their line, or with the system's default app when `system` is set.
+    /// their line (the shell picks which), or with the system's default app
+    /// when `system` is set.
     pub(super) fn open_link(&mut self, target: &Target, system: bool, cx: &mut Context<Self>) {
         self.link_menu = None;
         match target {
             Target::Url(url) => cx.open_url(url),
             Target::File { path, .. } if system || path.is_dir() => cx.open_with_system(path),
-            Target::File { path, line, column } => {
-                match open::in_editor(&self.text.editor, path, *line, *column) {
-                    Ok(true) => {}
-                    Ok(false) => cx.open_with_system(path),
-                    Err(error) => self.error = Some(error),
-                }
-            }
+            Target::File { path, line, column } => cx.emit(OpenFile {
+                path: path.clone(),
+                line: *line,
+                column: *column,
+            }),
         }
         cx.notify();
     }

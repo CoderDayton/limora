@@ -72,6 +72,7 @@ impl Shell {
                 .update(cx, |terminal, cx| terminal.set_font(&settings, window, cx));
         }
         self.settings = settings;
+        self.restyle_files(window, cx);
         cx.notify();
     }
 }

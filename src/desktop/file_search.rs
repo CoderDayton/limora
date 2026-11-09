@@ -1,5 +1,7 @@
 //! Finding files under a folder, by name or by what is in them, narrowed by
-//! include and exclude globs.
+//! include and exclude globs. The text matches as the editor's find does:
+//! case, whole word and regex are switches.
+use super::editor::core::search::{Matcher, SearchOptions};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -32,6 +34,7 @@ pub enum Mode {
 pub struct Query {
     pub mode: Mode,
     pub text: String,
+    pub options: SearchOptions,
     pub include: String,
     pub exclude: String,
 }
@@ -46,12 +49,18 @@ pub struct Hit {
     pub line: Option<(usize, String)>,
 }
 
-/// Matches for `query` under `root`, ignoring case; none for blank text.
+/// The query's text compiled with its switches; `None` for blank text, the
+/// reason for a bad pattern.
+pub fn matcher(query: &Query) -> Result<Option<Matcher>, String> {
+    Matcher::new(query.text.trim(), query.options)
+}
+
+/// Matches for `query` under `root`; none for blank text or a bad pattern.
 pub fn search(root: &Path, query: &Query) -> Vec<Hit> {
-    let text = query.text.trim().to_lowercase();
-    if text.is_empty() {
+    let Ok(Some(text)) = matcher(query) else {
         return Vec::new();
-    }
+    };
+    let text = &text;
     let (include, exclude) = (globs(&query.include), globs(&query.exclude));
     let allowed = |relative: &str| {
         (include.is_empty() || any_match(&include, relative)) && !any_match(&exclude, relative)
@@ -86,16 +95,16 @@ pub fn search(root: &Path, query: &Query) -> Vec<Hit> {
             }
             scanned += 1;
             if scanned > MAX_FILES {
-                return finish(hits, query.mode, &text);
+                return finish(hits, query.mode, text);
             }
-            hits.extend(file_hits(root, path, name, query.mode, &text));
+            hits.extend(file_hits(root, path, name, query.mode, text));
             if hits.len() >= MAX_HITS && query.mode == Mode::Contents {
                 hits.truncate(MAX_HITS);
                 return hits;
             }
         }
     }
-    finish(hits, query.mode, &text)
+    finish(hits, query.mode, text)
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -106,7 +115,7 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 /// The matches in one file: itself for a name search, its lines otherwise.
-fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &str) -> Vec<Hit> {
+fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &Matcher) -> Vec<Hit> {
     let folder = path
         .parent()
         .map(|parent| relative(root, parent))
@@ -119,11 +128,8 @@ fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &str) -
     };
     match mode {
         Mode::Names => {
-            let shown = Path::new(&folder)
-                .join(&name)
-                .to_string_lossy()
-                .to_lowercase();
-            if shown.contains(text) {
+            let shown = Path::new(&folder).join(&name);
+            if text.first(&shown.to_string_lossy()).is_some() {
                 vec![hit(None)]
             } else {
                 Vec::new()
@@ -138,18 +144,18 @@ fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &str) -
 
 /// Names that match in the file's own name come before ones matching only in
 /// its folders; each group stays in path order.
-fn finish(mut hits: Vec<Hit>, mode: Mode, text: &str) -> Vec<Hit> {
+fn finish(mut hits: Vec<Hit>, mode: Mode, text: &Matcher) -> Vec<Hit> {
     if mode == Mode::Names {
-        hits.sort_by_key(|hit| !hit.name.to_lowercase().contains(text));
+        hits.sort_by_key(|hit| text.first(&hit.name).is_none());
     }
     hits.truncate(MAX_HITS);
     hits
 }
 
-/// Up to a few lines of a text file containing `text` (lowercase), numbered
-/// from 1, each cut down to a snippet around the match. Binary, huge and
-/// unreadable files have none.
-fn matching_lines(path: &Path, text: &str) -> Vec<(usize, String)> {
+/// Up to a few lines of a text file matching `text`, numbered from 1, each
+/// cut down to a snippet around the match. Binary, huge and unreadable files
+/// have none.
+fn matching_lines(path: &Path, text: &Matcher) -> Vec<(usize, String)> {
     const PER_FILE: usize = 5;
     let Ok(meta) = fs::metadata(path) else {
         return Vec::new();
@@ -169,15 +175,17 @@ fn matching_lines(path: &Path, text: &str) -> Vec<(usize, String)> {
     content
         .lines()
         .enumerate()
-        .filter(|(_, line)| line.to_lowercase().contains(text))
+        .filter(|(_, line)| text.first(line).is_some())
         .take(PER_FILE)
         .map(|(index, line)| (index + 1, snippet(line.trim(), text)))
         .collect()
 }
 
 /// `line` cut to a window that keeps the first match in view.
-fn snippet(line: &str, text: &str) -> String {
-    let at = highlight(line, text).map_or(0, |(start, _)| line[..start].chars().count());
+fn snippet(line: &str, text: &Matcher) -> String {
+    let at = text
+        .first(line)
+        .map_or(0, |found| line[..found.start].chars().count());
     let skip = at.saturating_sub(LEAD);
     let chars: Vec<char> = line.chars().skip(skip).collect();
     let kept: String = chars.iter().take(SNIPPET).collect();
@@ -188,16 +196,9 @@ fn snippet(line: &str, text: &str) -> String {
     )
 }
 
-/// Where `text` first occurs in `line`, ignoring case, as byte offsets into
-/// `line`. `None` when absent, or when lowercasing changes the line's length
-/// so the offsets would not line up.
-pub fn highlight(line: &str, text: &str) -> Option<(usize, usize)> {
-    let (lower, text) = (line.to_lowercase(), text.trim().to_lowercase());
-    if text.is_empty() || lower.len() != line.len() {
-        return None;
-    }
-    let start = lower.find(&text)?;
-    Some((start, start + text.len()))
+/// Where `text` first matches in `line`, as byte offsets into `line`.
+pub fn highlight(line: &str, text: &Matcher) -> Option<(usize, usize)> {
+    text.first(line).map(|found| (found.start, found.end))
 }
 
 fn globs(list: &str) -> Vec<String> {
@@ -339,9 +340,54 @@ mod tests {
 
     #[test]
     fn snippets_keep_the_match_in_view() {
+        let needle = Matcher::new("needle", SearchOptions::default())
+            .unwrap()
+            .unwrap();
         let line = format!("{}needle{}", "x".repeat(60), "y".repeat(80));
-        let cut = snippet(&line, "needle");
+        let cut = snippet(&line, &needle);
         assert!(cut.starts_with('…') && cut.ends_with('…') && cut.contains("needle"));
-        assert_eq!(highlight("Say HELLO", "hello"), Some((4, 9)));
+        let hello = Matcher::new("hello", SearchOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(highlight("Say HELLO", &hello), Some((4, 9)));
+    }
+
+    #[test]
+    fn switches_narrow_contents_and_bad_patterns_find_nothing() {
+        let root = tree();
+        let with = |text: &str, options: SearchOptions| {
+            let mut q = query(Mode::Contents, text);
+            q.options = options;
+            let mut names: Vec<_> = search(root.path(), &q)
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect();
+            names.sort();
+            names
+        };
+        let case = SearchOptions {
+            case: true,
+            ..Default::default()
+        };
+        assert_eq!(with("Hello", case), ["main.rs"]);
+        let regex = SearchOptions {
+            regex: true,
+            ..Default::default()
+        };
+        assert_eq!(with("^hello", regex), ["README.md"]);
+        let word = SearchOptions {
+            word: true,
+            ..Default::default()
+        };
+        assert_eq!(with("hell", word), Vec::<String>::new());
+        assert!(
+            matcher(&Query {
+                text: "(".into(),
+                options: regex,
+                ..Query::default()
+            })
+            .is_err()
+        );
+        assert!(with("(", regex).is_empty());
     }
 }

@@ -118,8 +118,6 @@ pub(super) struct TerminalFont {
     pub links: bool,
     /// Kitty graphics images are drawn.
     pub images: bool,
-    /// The command that opens files, from Sidebar & files.
-    pub editor: String,
     /// Rows of scrollback each pane keeps.
     pub scrollback: usize,
     /// Lift text too close to its background: 0 is off.
@@ -337,7 +335,6 @@ impl Settings {
             bold_bright: self.flag("terminal.bold_bright"),
             links: self.flag("terminal.ctrl_click_links"),
             images: self.flag("terminal.images"),
-            editor: self.text("files.editor"),
             scrollback: self.text("terminal.scrollback").parse().unwrap_or(10_000),
             contrast: match self.text("terminal.contrast").as_str() {
                 "off" => 0.,

@@ -41,8 +41,13 @@ impl Shell {
         let focused = self.terminal_focused(window, cx);
         // Every tab's panes get headers, a lone pane's too.
         let tab = self.active_tab().map(|index| &self.tabs[index]);
-        let pane = match (&self.terminal, tab) {
-            (Some(terminal), Some(tab)) => div()
+        // A file pane draws at once; a terminal waits for its first frame.
+        let revealed = match &self.terminal {
+            Some(terminal) => Some(terminal.read(cx).revealed()),
+            None => self.editors.contains_key(&self.focus).then_some(true),
+        };
+        let pane = match (revealed, tab) {
+            (Some(revealed), Some(tab)) => div()
                 .flex_1()
                 .min_h_0()
                 .flex()
@@ -52,26 +57,22 @@ impl Shell {
                     // A pane held back for its first redraw fades in once shown.
                     // Keyed by tab, so moving focus between its panes never
                     // restarts the fade.
-                    SharedString::from(format!("tab-{}-{}", tab.id, terminal.read(cx).revealed())),
+                    SharedString::from(format!("tab-{}-{revealed}", tab.id)),
                     Animation::new(SWITCH).with_easing(ease_in_out),
                     |pane, delta| pane.opacity(0.4 + 0.6 * delta),
                 )
                 .into_any_element(),
             // Not yet in a tab: the bare pane until the next refresh.
-            (Some(terminal), None) => self
+            (Some(revealed), None) if let Some(terminal) = &self.terminal => self
                 .lone_pane(terminal.clone(), focused)
                 .with_animation(
                     // A pane held back for its first redraw fades in once shown.
-                    SharedString::from(format!(
-                        "pane-{}-{}",
-                        self.focus,
-                        terminal.read(cx).revealed()
-                    )),
+                    SharedString::from(format!("pane-{}-{revealed}", self.focus)),
                     Animation::new(SWITCH).with_easing(ease_in_out),
                     |pane, delta| pane.opacity(0.4 + 0.6 * delta),
                 )
                 .into_any_element(),
-            (None, _) => self.empty_pane(cx).into_any_element(),
+            _ => self.empty_pane(cx).into_any_element(),
         };
         // Docked like the sidebar and Files; focus shows on the pane itself.
         panel()
@@ -224,12 +225,23 @@ impl Shell {
             return field.flex_1().into_any_element();
         }
         let name = self.pane_title(selector);
+        let unsaved = self.unsaved(selector, cx);
         div()
             .flex_shrink_1()
             .min_w_0()
-            .truncate()
-            .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
-            .child(name)
+            .flex()
+            .items_center()
+            .gap(zpx(6.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
+                    .child(name),
+            )
+            .when(unsaved, |name| {
+                name.child(dot(color(theme::WARM)).size(zpx(7.)))
+            })
             .into_any_element()
     }
 }

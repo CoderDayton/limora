@@ -50,7 +50,7 @@ impl Shell {
         let close = icon_button("window-close", icon::CLOSE)
             .tooltip("Close window")
             .danger()
-            .on_click(cx.listener(|_, _, window, _| window.remove_window()));
+            .on_click(cx.listener(|this, _, window, cx| this.close_window(window, cx)));
         let (glyph, tooltip) = if maximized {
             (icon::WINDOW_RESTORE, "Restore")
         } else {

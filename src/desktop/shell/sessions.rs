@@ -1,6 +1,6 @@
 //! Opening, creating, and cycling sessions, and refreshing the workspace.
 use super::{
-    Pane, Shell,
+    Pane, Shell, file_tabs,
     tabs::{Axis, Mode, Tab},
 };
 use crate::{
@@ -143,6 +143,7 @@ impl Shell {
             space: self.space_path.clone(),
             expanded: self.expanded.clone(),
             cwds: self.cwds.clone(),
+            commits: self.files_view == super::files::FilesView::Changes,
         };
         cx.spawn(async move |this, cx| {
             let snapshot = cx
@@ -315,13 +316,23 @@ impl Shell {
             .map(str::to_owned)
             .collect();
         for pane in mates.iter().filter(|pane| **pane != selector) {
-            self.attached(pane, window, cx);
+            self.mount(pane, window, cx);
         }
-        let terminal = self.attached(&selector, window, cx);
-        terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
-        self.focus = selector;
-        self.status = terminal.read(cx).status();
-        self.terminal = Some(terminal);
+        if let Some(file) = self.file_tab(&selector, window, cx) {
+            // A file has no program: the bar and Files follow the space.
+            file.update(cx, |file, cx| file.focus(window, cx));
+            self.focus = selector;
+            self.status.notice = None;
+            self.status.title = None;
+            self.status.reported = None;
+            self.terminal = None;
+        } else {
+            let terminal = self.attached(&selector, window, cx);
+            terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+            self.focus = selector;
+            self.status = terminal.read(cx).status();
+            self.terminal = Some(terminal);
+        }
         self.launcher = false;
         self.error = None;
         self.see_focus(window, cx);
@@ -530,6 +541,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let closing = file_tabs::Closing::Pane(selector.clone());
+        if self.ask_unsaved(std::slice::from_ref(&selector), closing, window, cx) {
+            return;
+        }
         self.close_pane(&selector, window, cx);
         self.terminate(&[selector], cx);
         cx.notify();
@@ -541,12 +556,15 @@ impl Shell {
             return;
         };
         let panes: Vec<String> = tab.panes().into_iter().map(str::to_owned).collect();
+        if self.ask_unsaved(&panes, file_tabs::Closing::Tab(tab.id), window, cx) {
+            return;
+        }
         self.close_tab(index, window, cx);
         self.terminate(&panes, cx);
     }
 
     /// Stop the live sessions among `selectors`, then refresh.
-    fn terminate(&mut self, selectors: &[String], cx: &mut Context<Self>) {
+    pub(super) fn terminate(&mut self, selectors: &[String], cx: &mut Context<Self>) {
         let directories: Vec<PathBuf> = selectors
             .iter()
             .filter(|selector| {
@@ -587,9 +605,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.closed.insert(selector.to_owned());
+        // A closed file has no session to keep running.
+        if file_tabs::file_path(selector).is_none() {
+            self.closed.insert(selector.to_owned());
+        }
         let Some(index) = self.tabs.iter().position(|tab| tab.contains(selector)) else {
             self.panes.remove(selector);
+            self.editors.remove(selector);
             return;
         };
         if !self.tabs[index].remove(selector) {
@@ -601,6 +623,7 @@ impl Shell {
             self.open(next, window, cx);
         }
         self.panes.remove(selector);
+        self.editors.remove(selector);
     }
 
     /// Close a tab; its sessions run on in the sidebar. Closing the active
@@ -609,8 +632,12 @@ impl Shell {
         let strip = self.space_tabs();
         let place = strip.iter().position(|&tab| tab == index);
         let tab = self.tabs.remove(index);
-        self.closed
-            .extend(tab.panes().into_iter().map(str::to_owned));
+        self.closed.extend(
+            tab.panes()
+                .into_iter()
+                .filter(|pane| file_tabs::file_path(pane).is_none())
+                .map(str::to_owned),
+        );
         if tab.contains(&self.focus) {
             let neighbour = place
                 .map_or_else(
@@ -639,6 +666,7 @@ impl Shell {
         for pane in tab.panes() {
             if pane != self.focus {
                 self.panes.remove(pane);
+                self.editors.remove(pane);
             }
         }
         cx.notify();
@@ -653,6 +681,7 @@ impl Shell {
             self.tabs.remove(index);
         }
         self.panes.remove(selector);
+        self.editors.remove(selector);
     }
 
     /// Expand or collapse a folder in Files.

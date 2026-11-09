@@ -152,6 +152,7 @@ fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Sn
         space: Some(path.to_owned()),
         expanded: Default::default(),
         cwds,
+        commits: false,
     })
 }
 

@@ -79,6 +79,7 @@ impl Shell {
                 terminal.set_font(&self.settings, window, cx)
             });
         }
+        self.restyle_files(window, cx);
         if let Err(error) = settings::save(&self.settings) {
             self.error = Some(format!("Zoom not saved: {error:#}"));
         }

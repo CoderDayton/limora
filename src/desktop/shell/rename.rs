@@ -90,10 +90,7 @@ impl Shell {
             }
         }
         if refocus {
-            match &self.terminal {
-                Some(terminal) => terminal.update(cx, |terminal, cx| terminal.focus(window, cx)),
-                None => window.focus(&self.chrome_focus, cx),
-            }
+            self.focus_pane(window, cx);
         }
         cx.notify();
     }

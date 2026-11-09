@@ -1,0 +1,303 @@
+use super::{
+    CodeEditor, EditorOptions,
+    core::{buffer::Selection, search::SearchOptions},
+};
+use gpui::{EntityInputHandler, TestAppContext};
+
+#[gpui::test]
+fn native_typing_grapheme_delete_and_undo(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| CodeEditor::new(EditorOptions::default(), w, cx));
+    cx.update(|w, cx| editor.update(cx, |e, cx| e.focus(w, cx)));
+    cx.refresh().unwrap();
+    cx.simulate_input("a👩‍💻");
+    cx.simulate_keystrokes("backspace");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "a"));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "a👩‍💻"));
+}
+#[gpui::test]
+fn completion_keyboard_inserts_and_undoes_atomically(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: "pri".into(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_selections(vec![Selection::caret(3)], w, cx).unwrap();
+            e.focus(w, cx);
+            e.present_completions(
+                0,
+                vec![lsp_types::CompletionItem {
+                    label: "print".into(),
+                    insert_text: Some("print!()".into()),
+                    ..Default::default()
+                }],
+                cx,
+            );
+        })
+    });
+    cx.refresh().unwrap();
+    cx.simulate_keystrokes("enter");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "print!()"));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "pri"));
+}
+#[gpui::test]
+fn viewport_is_bounded_for_large_documents(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: "let answer=42;\n".repeat(100_000),
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.refresh().unwrap();
+    cx.update(|_, cx| {
+        let stats = editor.read(cx).render_stats();
+        assert!(stats.visible_rows > 0 && stats.visible_rows < 200);
+        assert!(stats.shape_cache_entries < 200);
+    });
+}
+#[gpui::test]
+fn ime_composition_uses_utf16_and_one_undo(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: "A😃Z".into(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.replace_and_mark_text_in_range(Some(1..3), "é🙂", Some(1..3), w, cx);
+            assert_eq!(e.text().to_string(), "Aé🙂Z");
+            assert_eq!(e.selected_text_range(false, w, cx).unwrap().range, 2..4);
+            e.replace_and_mark_text_in_range(None, "漢", Some(1..1), w, cx);
+            e.unmark_text(w, cx);
+            e.focus(w, cx);
+            assert_eq!(e.text().to_string(), "A漢Z");
+        })
+    });
+    cx.refresh().unwrap();
+    cx.simulate_keystrokes("ctrl-z");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "A😃Z"));
+}
+#[gpui::test]
+fn diagnostics_clear_after_edits_and_readonly_blocks_input(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: "x".into(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_diagnostics(
+                vec![lsp_types::Diagnostic {
+                    range: lsp_types::Range::new(
+                        lsp_types::Position::new(0, 0),
+                        lsp_types::Position::new(0, 1),
+                    ),
+                    severity: Some(lsp_types::DiagnosticSeverity::ERROR),
+                    message: "test error".into(),
+                    ..Default::default()
+                }],
+                cx,
+            );
+            assert_eq!(e.diagnostics().len(), 1);
+            e.insert("a", w, cx).unwrap();
+            assert!(e.diagnostics().is_empty());
+            e.set_read_only(true, cx);
+            e.replace_text_in_range(None, "BAD", w, cx);
+            assert_eq!(e.text().to_string(), "ax");
+        })
+    });
+    cx.refresh().unwrap();
+}
+#[gpui::test]
+fn native_multicaret_edit_and_overlapping_lsp_rejection(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: "one two".into(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_selections(vec![Selection::caret(3), Selection::caret(7)], w, cx)
+                .unwrap();
+            e.insert("!", w, cx).unwrap();
+            assert_eq!(e.text().to_string(), "one! two!");
+            let edit = |a, b| lsp_types::TextEdit {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(0, a),
+                    lsp_types::Position::new(0, b),
+                ),
+                new_text: "BAD".into(),
+            };
+            assert!(
+                e.apply_lsp_edits(vec![edit(0, 3), edit(2, 4)], w, cx)
+                    .is_err()
+            );
+            assert_eq!(e.text().to_string(), "one! two!");
+        })
+    });
+}
+
+fn editor_with<'a>(
+    source: &str,
+    carets: &[usize],
+    cx: &'a mut TestAppContext,
+) -> (gpui::Entity<CodeEditor>, &'a mut gpui::VisualTestContext) {
+    let source = source.to_owned();
+    let (editor, cx) = cx.add_window_view(move |w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source,
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    let carets: Vec<Selection> = carets.iter().map(|&at| Selection::caret(at)).collect();
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_selections(carets, w, cx).unwrap();
+            e.focus(w, cx);
+        })
+    });
+    cx.refresh().unwrap();
+    (editor, cx)
+}
+
+fn heads(editor: &gpui::Entity<CodeEditor>, cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+    cx.update(|_, cx| {
+        editor
+            .read(cx)
+            .selections()
+            .iter()
+            .map(|s| s.head)
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn every_caret_moves_down_and_up(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("ab\ncd\nef\ngh", &[1, 4], cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(heads(&editor, cx), vec![4, 7]);
+    // Up from the first line goes to the document's start.
+    cx.simulate_keystrokes("up up");
+    assert_eq!(heads(&editor, cx), vec![0, 1]);
+}
+
+#[gpui::test]
+fn words_home_and_end(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("    let value = 1;", &[17], cx);
+    cx.simulate_keystrokes("ctrl-left");
+    assert_eq!(heads(&editor, cx), vec![16]);
+    cx.simulate_keystrokes("home");
+    assert_eq!(heads(&editor, cx), vec![4]);
+    cx.simulate_keystrokes("home");
+    assert_eq!(heads(&editor, cx), vec![0]);
+    cx.simulate_keystrokes("end ctrl-backspace");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "    let value = 1"));
+}
+
+#[gpui::test]
+fn copy_and_cut_take_the_line_without_a_selection(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("one\ntwo\nthree", &[5], cx);
+    cx.simulate_keystrokes("ctrl-x");
+    cx.update(|_, cx| {
+        assert_eq!(editor.read(cx).text().to_string(), "one\nthree");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("two\n"));
+    });
+}
+
+#[gpui::test]
+fn find_moves_through_matches_and_replaces(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("let a = foo; foo(); Foo", &[0], cx);
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_search("foo", SearchOptions::default(), w, cx)
+                .unwrap();
+            // Case is ignored by default.
+            assert_eq!(e.match_status(), (Some(1), 3));
+            e.find_next(true, w, cx);
+            assert_eq!(e.match_status(), (Some(2), 3));
+            e.find_next(false, w, cx);
+            e.find_next(false, w, cx);
+            assert_eq!(e.match_status(), (Some(3), 3));
+            // set_search selects from the caret, which is on match 3 here.
+            e.set_selections(vec![Selection::caret(0)], w, cx).unwrap();
+            e.set_search("foo", SearchOptions::default(), w, cx)
+                .unwrap();
+            e.replace_next("bar", w, cx);
+            assert!(e.text().to_string().starts_with("let a = bar;"));
+            // The rest go in one step, undone together.
+            assert_eq!(e.replace_all("x", w, cx), 2);
+            assert_eq!(e.text().to_string(), "let a = bar; x(); x");
+            assert_eq!(e.match_status().1, 0);
+        })
+    });
+    cx.simulate_keystrokes("ctrl-z");
+    cx.update(|_, cx| {
+        assert_eq!(
+            editor.read(cx).text().to_string(),
+            "let a = bar; foo(); Foo"
+        )
+    });
+}
+
+#[gpui::test]
+fn regex_replace_fills_in_groups_and_bad_patterns_clear(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("x=1 y=2", &[0], cx);
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let regex = SearchOptions {
+                regex: true,
+                ..Default::default()
+            };
+            e.set_search(r"(\w)=(\d)", regex, w, cx).unwrap();
+            assert_eq!(e.replace_all("$2=$1", w, cx), 2);
+            assert_eq!(e.text().to_string(), "1=x 2=y");
+            assert!(e.set_search("(", regex, w, cx).is_err());
+            assert_eq!(e.match_status().1, 0);
+        })
+    });
+}
+
+#[gpui::test]
+fn every_match_gets_a_caret(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("a.x a.x a.x", &[0], cx);
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_search("a.", SearchOptions::default(), w, cx).unwrap();
+            e.select_all_matches(w, cx);
+        })
+    });
+    cx.simulate_input("b.");
+    cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "b.x b.x b.x"));
+}

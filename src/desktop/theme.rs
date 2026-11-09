@@ -148,6 +148,11 @@ pub mod look {
         pub weight: f32,
     }
 
+    /// Whether the light theme is showing.
+    pub fn light() -> bool {
+        LIGHT.load(Relaxed)
+    }
+
     pub fn set(look: Look) {
         LIGHT.store(look.light, Relaxed);
         // The default lavender is too pale on white; light mode deepens it.
