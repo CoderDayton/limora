@@ -18,7 +18,7 @@ mod status_item;
 mod tooltip;
 mod units;
 
-pub(super) use card::card;
+pub(super) use card::panel;
 pub(super) use card_header::card_header;
 pub(super) use copy_chip::copy_chip;
 pub(super) use dot::dot;

@@ -8,15 +8,17 @@ use super::{
     space_drag::DraggedSpace,
 };
 use crate::desktop::{
-    components::{card, card_header, dot, glyph, hover_button, keep_focus, label, line, meta, zpx},
+    components::{
+        card_header, dot, glyph, hover_button, keep_focus, label, line, meta, panel, zpx,
+    },
     paths,
     theme::{self, color, icon, size},
     workspace::{self, Session, Space, State},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    deferred, div, prelude::FluentBuilder,
+    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
+    prelude::FluentBuilder,
 };
 use std::path::Path;
 
@@ -158,25 +160,36 @@ impl Shell {
             .enumerate()
             .map(|(index, space)| {
                 let selected = Some(&space.path) == focused.as_ref();
+                let open = if selected {
+                    !self.folded.contains(&space.path)
+                } else {
+                    self.unfolded.contains(&space.path)
+                };
                 // A dragged space collapses, so it moves as one row.
-                if selected && dragging.as_ref() != Some(&space.path) {
+                if open && dragging.as_ref() != Some(&space.path) {
                     self.space_card(index, space, cx)
                 } else {
                     self.space_row(index, space, selected, cx)
                 }
             })
             .collect();
-        let body = card(false)
+        let body = panel()
+            .bg(color(theme::CHROME))
+            .id("sidebar-panel")
             .child(self.brand(cx))
             .child(self.agents_row(cx))
             .child(
                 div()
+                    .id("spaces-head")
                     .mt(zpx(10.))
                     .pl(zpx(18.))
                     .pr(zpx(8.))
                     .flex()
                     .items_center()
                     .justify_between()
+                    .on_drag_move(
+                        cx.listener(|this, event, _, cx| this.drag_above_spaces(event, cx)),
+                    )
                     .child(label("SPACES"))
                     .child(
                         self.action_button("add-space", icon::PLUS, cx, |this, window, cx| {
@@ -209,16 +222,18 @@ impl Shell {
                             .on_drag_move(
                                 cx.listener(|this, event, _, cx| this.drag_below_spaces(event, cx)),
                             ),
-                    )
-                    .on_drop(cx.listener(|this, dragged: &DraggedSpace, _, cx| {
-                        this.drop_space(dragged, cx)
-                    })),
+                    ),
+            )
+            // A drop anywhere on the panel counts, even above the first row.
+            .on_drop(
+                cx.listener(|this, dragged: &DraggedSpace, _, cx| this.drop_space(dragged, cx)),
             );
         body.w(zpx(self.sidebar_width)).flex_none()
     }
 
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
+            .bg(color(theme::CHROME))
             .pl(zpx(18.))
             .pr(zpx(8.))
             .gap(zpx(11.))
@@ -284,7 +299,7 @@ impl Shell {
             .child(div().flex_1().min_w_0().child(name))
             .children(space_status(space, self.space_attention(space, cx)))
             .child(self.space_more(index, space, group, cx));
-        let row = self.space_actions(row, index, space, selected, size::SPACE_ROW, cx);
+        let row = self.space_actions(row, space, true, cx);
         let row = self.drag_source(row, space, cx);
         self.drop_target(row, index, space, cx).into_any_element()
     }
@@ -316,7 +331,6 @@ impl Shell {
             .items_center()
             .gap(zpx(12.))
             .rounded(zpx(size::CONTROL_RADIUS))
-            .cursor_pointer()
             .child(space_badge(&space.name, CARD_TILE))
             .child(
                 div()
@@ -328,8 +342,11 @@ impl Shell {
                     .child(name)
                     .child(under),
             )
+            .child(self.space_fold(index, space, group.clone(), cx))
             .child(self.space_more(index, space, group, cx));
-        let header = self.space_actions(header, index, space, true, size::SPACE_HEADER, cx);
+        // The open card's header only drags and opens menus; its sessions
+        // are what opens a terminal.
+        let header = self.space_actions(header, space, false, cx);
         let header = self.drag_source(header, space, cx);
         let sessions = self.space_sessions(space);
         let shown = self.shown_panes();
@@ -404,6 +421,28 @@ impl Shell {
             })
     }
 
+    /// The chevron that folds an open space's card; it shows on hover.
+    fn space_fold(
+        &self,
+        index: usize,
+        space: &Space,
+        group: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let path = space.path.clone();
+        hover_button(
+            SharedString::from(format!("space-fold-{index}")),
+            group,
+            icon::CHEVRON_DOWN,
+            false,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_space(&path);
+            cx.notify();
+        }))
+    }
+
     /// The ⋯ button that opens a space's menu; it shows on hover.
     fn space_more(
         &self,
@@ -426,19 +465,22 @@ impl Shell {
         }))
     }
 
-    /// A space row's clicks: open, rename on double click, menu on right
-    /// click, and the menu itself under a row `height` tall.
+    /// A space row's clicks: unfold while `clickable`, menu on right click,
+    /// and the menu itself under the row.
     fn space_actions(
         &self,
         row: Stateful<Div>,
-        index: usize,
         space: &Space,
-        selected: bool,
-        height: f32,
+        clickable: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let height = if clickable {
+            size::SPACE_ROW
+        } else {
+            size::SPACE_HEADER
+        };
         let menu_open = self.space_menu.as_ref() == Some(&space.path);
-        let (right, double) = (space.path.clone(), space.path.clone());
+        let (right, toggled) = (space.path.clone(), space.path.clone());
         row.when(menu_open, |row| {
             row.child(
                 deferred(
@@ -458,16 +500,14 @@ impl Shell {
                 cx.notify();
             }),
         )
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            // Opening a space expands its card and moves the rows, so a double
-            // click's second press can land on another space. Only the space
-            // already open renames; a stray second press does nothing.
-            match (event.click_count() >= 2, selected) {
-                (true, true) => this.start_space_rename(double.clone(), window, cx),
-                (true, false) => {}
-                (false, _) => this.open_space(index, window, cx),
-            }
-        }))
+        .when(clickable, |row| {
+            // A folded space only unfolds; its sessions are what open.
+            row.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_space(&toggled);
+                    cx.notify();
+                }))
+        })
     }
 
     /// The light of the space's most urgent agent that wants the user.
@@ -560,10 +600,12 @@ impl Shell {
             .gap(zpx(10.))
             .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
-            .when(active, |row| row.bg(color(theme::TEXT).opacity(0.08)))
+            // Three states: focused, on screen in a split, and not open.
+            .when(active, |row| row.bg(color(theme::ACCENT).opacity(0.2)))
             .when(shown && !active, |row| {
-                row.bg(color(theme::TEXT).opacity(0.04))
+                row.bg(color(theme::TEXT).opacity(0.09))
             })
+            .when(tab.is_none(), |row| row.opacity(0.6))
             .hover(|row| row.bg(color(theme::TEXT).opacity(0.06)))
             .child(session_badge(session, tab.is_none()))
             .child(

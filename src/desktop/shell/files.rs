@@ -1,7 +1,7 @@
 //! The Files card: the session's directory as an expandable tree.
 use super::{Shell, format::folder_name};
 use crate::desktop::{
-    components::{card, card_header, glyph, label, meta, zpx},
+    components::{card_header, glyph, label, meta, panel, zpx},
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
@@ -20,7 +20,7 @@ impl Shell {
             .enumerate()
             .map(|(index, entry)| self.file_row(index, entry, cx))
             .collect();
-        let body = card(false)
+        let body = panel()
             .child(
                 card_header()
                     .pl(zpx(16.))

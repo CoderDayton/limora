@@ -635,6 +635,11 @@ pub(super) enum PaneCommand {
     CyclePane(isize),
     /// Switch the tab between tiled and scrolling.
     ToggleLayout,
+    /// Zoom the window and its terminals in, out, or back to the screen's
+    /// default.
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     /// The pane was clicked.
     Activate,
 }

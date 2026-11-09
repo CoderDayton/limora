@@ -28,7 +28,7 @@ impl Shell {
             .relative()
             .flex_1()
             .min_h_0()
-            .bg(color(theme::PANE))
+            .bg(self.center_fill())
             // Under everything: with the menu open, a click elsewhere closes it.
             .when(self.launcher, |pane| {
                 pane.child(div().id("launcher-backdrop").absolute().inset_0().on_click(
@@ -78,7 +78,7 @@ impl Shell {
         div()
             .flex_1()
             .min_h_0()
-            .bg(color(theme::PANE))
+            .bg(self.center_fill())
             .child(empty(icon::FOLDER, "No space open", hint).child(button))
     }
 

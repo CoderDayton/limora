@@ -100,6 +100,10 @@ pub(super) struct Shell {
     pane_size: Option<Size>,
     snapshot: Snapshot,
     expanded: HashSet<PathBuf>,
+    /// Spaces shown as open cards besides the focused one, and the focused
+    /// space when folded; any number can be open at once.
+    unfolded: HashSet<PathBuf>,
+    folded: HashSet<PathBuf>,
     sidebar: bool,
     files: bool,
     /// Side panel widths in design pixels.
@@ -269,6 +273,8 @@ impl Shell {
             files_width: state::panel_width(saved.files_width, theme::size::FILES),
             refreshes: 0,
             space_path: None,
+            unfolded: HashSet::new(),
+            folded: HashSet::new(),
             tab_scroll: ScrollHandle::new(),
             scrolled_to: None,
             error: None,

@@ -10,6 +10,12 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
+        // The window zooms on these; a terminal program never sees them.
+        if let Some(command) = zoom_command(key) {
+            cx.emit(command);
+            cx.stop_propagation();
+            return;
+        }
         if key.modifiers.control && key.modifiers.shift {
             match key.key.as_str() {
                 "c" | "C" => {
@@ -123,6 +129,20 @@ impl TerminalView {
         }
         cx.stop_propagation();
     }
+}
+
+/// Ctrl+= (or Ctrl++), Ctrl+- and Ctrl+0: zoom in, out and reset. Shifted
+/// keys can arrive as `+` and `_`.
+pub(super) fn zoom_command(key: &gpui::Keystroke) -> Option<PaneCommand> {
+    if !key.modifiers.control || key.modifiers.alt {
+        return None;
+    }
+    Some(match key.key.as_str() {
+        "=" | "+" => PaneCommand::ZoomIn,
+        "-" | "_" => PaneCommand::ZoomOut,
+        "0" => PaneCommand::ZoomReset,
+        _ => return None,
+    })
 }
 
 /// The workspace shortcut on Ctrl+Shift+`key`.

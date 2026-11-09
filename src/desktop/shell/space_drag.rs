@@ -184,6 +184,27 @@ impl Shell {
         }
     }
 
+    /// Over the list's heading, above the first space, a drop goes first.
+    pub(super) fn drag_above_spaces(
+        &mut self,
+        event: &DragMoveEvent<DraggedSpace>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.spaces.is_empty() || !event.bounds.contains(&event.event.position) {
+            return;
+        }
+        let spot = Some(DropSpot {
+            index: 0,
+            after: false,
+        });
+        if let Some(drag) = &mut self.space_drag
+            && drag.spot != spot
+        {
+            drag.spot = spot;
+            cx.notify();
+        }
+    }
+
     /// In the empty list area below the last space, a drop goes to the end.
     pub(super) fn drag_below_spaces(
         &mut self,

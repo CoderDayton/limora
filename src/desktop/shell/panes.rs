@@ -20,7 +20,7 @@ use gpui::{
 
 /// Space around and between panes.
 const INSET: f32 = 3.;
-const HEADER: f32 = 26.;
+const HEADER: f32 = 34.;
 /// The folder in a pane header, a step under its name.
 const PATH: f32 = 12.;
 const PATH_LINE: f32 = 16.;
@@ -234,8 +234,6 @@ impl Shell {
                     .h(zpx(GRIP))
                     .cursor_row_resize(),
             })
-            .rounded(zpx(GRIP / 2.))
-            .hover(|grip| grip.bg(color(theme::ACCENT).opacity(0.25)))
             .on_drag(dragged, |dragged, _, _, cx| {
                 let dragged = dragged.clone();
                 cx.new(|_| dragged)
@@ -287,12 +285,12 @@ impl Shell {
 
     /// A tab's only pane: framed like a split's, without a header.
     pub(super) fn lone_pane(&self, pane: impl IntoElement, focused: bool) -> Div {
-        div()
-            .flex_1()
-            .min_h_0()
-            .p(zpx(2. * INSET))
-            .flex()
-            .child(pane_frame(focused).child(pane))
+        div().flex_1().min_h_0().p(zpx(2. * INSET)).flex().child(
+            pane_frame(focused)
+                .relative()
+                .child(pane)
+                .when(focused, |frame| frame.child(focus_ring())),
+        )
     }
 
     /// One pane: its header over its terminal, outlined in the accent while
@@ -309,6 +307,7 @@ impl Shell {
                 .child(self.pane_header(selector, focused, cx))
                 .child(div().flex_1().min_h_0().children(view))
                 .when(drop, |cell| cell.child(drop_mark()))
+                .when(focused, |cell| cell.child(focus_ring()))
                 .on_drag_move(
                     cx.listener(move |this, event, _, cx| this.drag_over_pane(&target, event, cx)),
                 )
@@ -401,8 +400,8 @@ impl Shell {
             .w(zpx(28.))
             .bg(gpui::linear_gradient(
                 90.,
-                gpui::linear_color_stop(color(theme::PANE).opacity(0.), 0.),
-                gpui::linear_color_stop(color(theme::PANE), 1.),
+                gpui::linear_color_stop(self.center_fill().opacity(0.), 0.),
+                gpui::linear_color_stop(self.center_fill(), 1.),
             ));
         div()
             .absolute()
@@ -410,9 +409,10 @@ impl Shell {
             .bottom_0()
             .right(zpx(4.))
             .pl(zpx(6.))
-            .bg(color(theme::PANE))
+            .bg(self.center_fill())
             .flex()
             .items_center()
+            .gap(zpx(4.))
             .child(fade)
             .child(self.head_button(selector, "split-right", icon::SPLIT_RIGHT, cx, split(false)))
             .child(self.head_button(selector, "split-down", icon::SPLIT_DOWN, cx, split(true)))
@@ -428,7 +428,7 @@ impl Shell {
             .child(
                 self.head_button(selector, "close", icon::CLOSE, cx, |this, window, cx| {
                     let focus = this.focus.clone();
-                    this.close_pane(&focus, window, cx)
+                    this.end_session(focus, window, cx)
                 }),
             )
     }
@@ -445,15 +445,15 @@ impl Shell {
         let pane = selector.to_owned();
         div()
             .id(SharedString::from(format!("pane-{name}-{selector}")))
-            .size(zpx(20.))
+            .size(zpx(26.))
             .flex_none()
-            .rounded(zpx(6.))
+            .rounded(zpx(7.))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
             .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
-            .child(glyph(mark, 13., color(theme::MUTED)))
+            .child(glyph(mark, 17., color(theme::MUTED)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.open(pane.clone(), window, cx);
@@ -581,6 +581,17 @@ fn pane_frame(focused: bool) -> Div {
         } else {
             color(theme::BORDER)
         })
+}
+
+/// The focused pane's thicker outline, drawn over the frame so focus
+/// never moves the terminal.
+fn focus_ring() -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(zpx(size::CONTROL_RADIUS))
+        .border(zpx(1.5))
+        .border_color(color(theme::ACCENT).opacity(0.7))
 }
 
 /// Over the pane whose place a drop would take, tinted in the accent.

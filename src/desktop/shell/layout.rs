@@ -1,8 +1,9 @@
-//! The window layout: cards in a row above the status bar. The sidebar and
+//! The window layout: docked side panels and the terminal card in a row
+//! above the status bar. The sidebar and
 //! Files are dragged wider or narrower by their inner edge.
 use super::{Shell, state};
 use crate::desktop::{
-    components::{icon_button, zpx},
+    components::{icon_button, line, zpx},
     theme::{self, color, size},
 };
 use gpui::{
@@ -68,10 +69,16 @@ impl Shell {
                     cx.notify();
                 }
             }));
+        // A hairline divides the panel from the terminal.
         div()
             .relative()
             .flex_none()
             .flex()
+            .map(|wrap| match edge {
+                DraggedEdge::Sidebar => wrap.border_r(line()),
+                DraggedEdge::Files => wrap.border_l(line()),
+            })
+            .border_color(color(theme::BORDER))
             .child(panel)
             .child(grip)
             .into_any_element()
@@ -86,14 +93,13 @@ impl Shell {
     ) {
         let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
         let (bounds, x) = (event.bounds, event.event.position.x);
-        let pad = size::GAP * scale;
         let (width, default) = match *event.drag(cx) {
             DraggedEdge::Sidebar => (&mut self.sidebar_width, size::SIDEBAR),
             DraggedEdge::Files => (&mut self.files_width, size::FILES),
         };
         let pixels = match *event.drag(cx) {
-            DraggedEdge::Sidebar => f32::from(x - bounds.left()) - pad,
-            DraggedEdge::Files => f32::from(bounds.right() - x) - pad,
+            DraggedEdge::Sidebar => f32::from(x - bounds.left()),
+            DraggedEdge::Files => f32::from(bounds.right() - x),
         };
         let next = state::panel_width(pixels / scale, default);
         if next != *width {
@@ -122,9 +128,7 @@ impl Render for Shell {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .p(zpx(size::GAP))
                     .flex()
-                    .gap(zpx(size::GAP))
                     .when(self.sidebar, |cards| {
                         let sidebar = self.sidebar(cx).into_any_element();
                         cards.child(self.with_edge(sidebar, DraggedEdge::Sidebar, cx))

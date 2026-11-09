@@ -52,6 +52,9 @@ impl Shell {
                     self.reveal_pane();
                 }
             }
+            PaneCommand::ZoomIn | PaneCommand::ZoomOut | PaneCommand::ZoomReset => {
+                self.zoom(command, window, cx)
+            }
             // The shell handles clicks where it knows which pane was hit.
             PaneCommand::Activate => {}
         }
@@ -362,10 +365,22 @@ impl Shell {
         });
     }
 
-    pub(super) fn open_space(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(space) = self.snapshot.spaces.get(index) {
-            let path = space.path.clone();
-            self.enter_space(path, window, cx);
+    /// Fold an open space's card, or open a folded one's.
+    pub(super) fn toggle_space(&mut self, path: &Path) {
+        let selected = self.current_space().is_some_and(|space| space.path == path);
+        let open = if selected {
+            !self.folded.contains(path)
+        } else {
+            self.unfolded.contains(path)
+        };
+        if open {
+            self.unfolded.remove(path);
+            if selected {
+                self.folded.insert(path.to_owned());
+            }
+        } else {
+            self.folded.remove(path);
+            self.unfolded.insert(path.to_owned());
         }
     }
 
@@ -465,19 +480,42 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.close_pane(&selector, window, cx);
-        let live = self
-            .snapshot
-            .session(&selector)
-            .is_some_and(|(_, session)| session.state == State::Live);
-        if !live {
-            cx.notify();
+        self.terminate(&[selector], cx);
+        cx.notify();
+    }
+
+    /// End a tab and every session in it.
+    pub(super) fn end_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let panes: Vec<String> = tab.panes().into_iter().map(str::to_owned).collect();
+        self.close_tab(index, window, cx);
+        self.terminate(&panes, cx);
+    }
+
+    /// Stop the live sessions among `selectors`, then refresh.
+    fn terminate(&mut self, selectors: &[String], cx: &mut Context<Self>) {
+        let directories: Vec<PathBuf> = selectors
+            .iter()
+            .filter(|selector| {
+                self.snapshot
+                    .session(selector)
+                    .is_some_and(|(_, session)| session.state == State::Live)
+            })
+            .map(|selector| self.root.join(selector))
+            .collect();
+        if directories.is_empty() {
             return;
         }
-        let directory = self.root.join(&selector);
         cx.spawn(async move |this, cx| {
             let ended = cx
                 .background_executor()
-                .spawn(async move { protocol::request(&directory, Request::Terminate) })
+                .spawn(async move {
+                    directories.iter().try_for_each(|directory| {
+                        protocol::request(directory, Request::Terminate).map(drop)
+                    })
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = ended {

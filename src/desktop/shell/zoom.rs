@@ -1,15 +1,17 @@
 //! Keys outside the terminal: UI zoom, and the pane shortcuts while no tab
-//! is open.
+//! is open. Inside the terminal the same zoom keys arrive as pane commands.
 use super::Shell;
 use crate::desktop::{
-    input::{cycle_pane, pane_command},
+    PaneCommand,
+    input::{cycle_pane, pane_command, zoom_command},
     settings,
     theme::zoom,
 };
 use gpui::{Context, KeyDownEvent, Window, px};
 
 impl Shell {
-    /// Ctrl+= / Ctrl+- / Ctrl+0 outside the terminal, which owns those keys.
+    /// Ctrl+= / Ctrl+- / Ctrl+0 outside the terminal, which handles them
+    /// itself while focused.
     pub(super) fn zoom_key(
         &mut self,
         event: &KeyDownEvent,
@@ -41,15 +43,27 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        let zoom = match keystroke.key.as_str() {
-            "=" | "+" => Some(self.settings.ui_zoom() + zoom::STEP),
-            "-" => Some(self.settings.ui_zoom() - zoom::STEP),
+        let Some(command) = zoom_command(keystroke) else {
+            return;
+        };
+        self.command(command, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// Zoom the window and every terminal in it.
+    pub(super) fn zoom(
+        &mut self,
+        command: PaneCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let zoom = match command {
+            PaneCommand::ZoomIn => Some(self.settings.ui_zoom() + zoom::STEP),
+            PaneCommand::ZoomOut => Some(self.settings.ui_zoom() - zoom::STEP),
             // Back to the screen's default.
-            "0" => None,
-            _ => return,
+            _ => None,
         };
         self.set_zoom(zoom, window, cx);
-        cx.stop_propagation();
     }
 
     fn set_zoom(&mut self, value: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
@@ -59,6 +73,12 @@ impl Shell {
             return;
         }
         window.set_rem_size(px(zoom::rem(self.settings.ui_zoom())));
+        // Terminal text follows the zoom, in every pane, shown or not.
+        for pane in self.panes.values() {
+            pane.view.update(cx, |terminal, cx| {
+                terminal.set_font(&self.settings, window, cx)
+            });
+        }
         if let Err(error) = settings::save(&self.settings) {
             self.error = Some(format!("Zoom not saved: {error:#}"));
         }

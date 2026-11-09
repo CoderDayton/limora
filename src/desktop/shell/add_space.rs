@@ -177,6 +177,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The space left behind stays open unless it was folded.
+        if let Some(left) = self.current_space().map(|space| space.path.clone())
+            && !self.folded.contains(&left)
+        {
+            self.unfolded.insert(left);
+        }
+        self.folded.remove(&path);
+        self.unfolded.insert(path.clone());
         // The pane last focused there, else the space's last tab, else its
         // newest running session not closed.
         let last = self.space_focus.get(&path).map(String::as_str);

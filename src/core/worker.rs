@@ -29,6 +29,21 @@ use crate::terminal::{
 use protocol::{MAX_INPUT, Request};
 
 const DATABASE: &str = "session.db";
+/// Per-session markers Claude Code sets in its children. A shell must not
+/// inherit them: `claude` run in it would think it is a child session and
+/// turn transcript saving off. User settings such as token limits stay.
+const INHERITED_SESSION_VARS: [&str; 10] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_PID",
+];
 const IO_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_REPLIES: usize = 256 * 1024;
 /// How often to check that the program behind a live status still runs.
@@ -209,6 +224,11 @@ fn run_inner(
     command.args(&runtime.command[1..]);
     command.cwd(&runtime.cwd);
     command.env("TERM", "xterm-256color");
+    // Whatever launched the worker may itself run inside another Claude Code
+    // session; its markers must not leak into the shells started here.
+    for name in INHERITED_SESSION_VARS {
+        command.env_remove(name);
+    }
 
     let child = pair
         .slave

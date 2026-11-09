@@ -17,10 +17,14 @@ pub const TERMINAL: &str = "JetBrains Mono";
 /// Interface and terminal icons. All fonts here are bundled (`fonts.rs`).
 pub const ICONS: &str = "Symbols Nerd Font";
 
-// Neutral charcoal surfaces (teaching session) with a trace of Herdr's blue.
+// Neutral charcoal surfaces with a trace of Herdr's blue, darkest to lightest:
+// CHROME (left sidebar) < APP (window) < PANE (Files, bars) < BACKDROP
+// (behind the terminals) < RAISED (cards, menus, hover).
+pub const CHROME: u32 = 0x0f1013;
 pub const APP: u32 = 0x131417;
 pub const PANE: u32 = 0x18191c;
-pub const RAISED: u32 = 0x1f2024;
+pub const BACKDROP: u32 = 0x1d1e22;
+pub const RAISED: u32 = 0x232429;
 /// A notch brighter than it would be at 1.5px, since borders are now 1px.
 pub const BORDER: u32 = 0x34353c;
 pub const TEXT: u32 = 0xeaeaec;

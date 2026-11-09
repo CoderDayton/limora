@@ -94,6 +94,10 @@ pub(super) struct Settings {
     /// Terminal text size in pixels, independent of the zoom. Unset follows the screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     terminal_font_size: Option<f32>,
+    /// Whether the area behind the terminals is a lighter gray than the side
+    /// panels. Unset is on; off matches the panels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lighter_center: Option<bool>,
     /// Factor for unset sizes; comes from the display, never saved.
     #[serde(skip)]
     screen: f32,
@@ -108,6 +112,7 @@ impl Default for Settings {
             ui_zoom: None,
             display_zoom: BTreeMap::new(),
             terminal_font_size: None,
+            lighter_center: None,
             screen: 1.,
             display: None,
         }
@@ -128,6 +133,7 @@ impl Settings {
                 .terminal_font_size
                 .filter(|font| font.is_finite())
                 .map(|font| font.clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX).round()),
+            lighter_center: self.lighter_center,
             screen: self.screen,
             display: self.display,
         }
@@ -140,6 +146,10 @@ impl Settings {
             display,
             ..self
         }
+    }
+
+    pub fn lighter_center(&self) -> bool {
+        self.lighter_center.unwrap_or(true)
     }
 
     pub fn ui_zoom(&self) -> f32 {
@@ -181,12 +191,16 @@ impl Settings {
         }
     }
 
+    /// Terminal text size. It follows the UI zoom, so zooming resizes the
+    /// terminals with the chrome; a size the user set counts at the screen's
+    /// default zoom.
     pub fn terminal_font_size(&self) -> f32 {
-        self.terminal_font_size.unwrap_or_else(|| {
-            (TERMINAL_FONT * self.screen)
-                .round()
-                .clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX)
-        })
+        let zoom = self.ui_zoom();
+        let size = match self.terminal_font_size {
+            Some(size) => size * zoom / zoom::clamp(self.screen),
+            None => TERMINAL_FONT * zoom,
+        };
+        size.round().clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX)
     }
 
     /// Terminal row height: 1.3× the font size, about JetBrains Mono's own
@@ -281,7 +295,8 @@ mod tests {
         assert_eq!(load_from(&file), Settings::default());
         fs::write(&file, br#"{"ui_zoom": 1.31}"#).unwrap();
         assert_eq!(load_from(&file).ui_zoom(), 1.31);
-        assert_eq!(load_from(&file).terminal_font_size(), 17.);
+        // Terminal text follows the zoom: 17 at 100%.
+        assert_eq!(load_from(&file).terminal_font_size(), 22.);
         fs::write(&file, b"not json").unwrap();
         assert_eq!(load_from(&file), Settings::default());
     }
@@ -293,7 +308,8 @@ mod tests {
         fs::write(&file, br#"{"ui_zoom": 9, "terminal_font_size": 2}"#).unwrap();
         let settings = load_from(&file);
         assert_eq!(settings.ui_zoom(), zoom::MAX);
-        assert_eq!(settings.terminal_font_size(), TERMINAL_FONT_MIN);
+        // The stored size clamps to the minimum, then scales with the zoom.
+        assert_eq!(settings.terminal_font_size(), TERMINAL_FONT_MIN * zoom::MAX);
         assert_eq!(zoom::clamp(f32::NAN), 1.);
         assert_eq!(zoom::rem(1.25), 20.);
     }
@@ -307,7 +323,9 @@ mod tests {
         settings.terminal_font_size = Some(18.);
         save_to(&file, &settings).unwrap();
         assert_eq!(load_from(&file), settings);
-        assert_eq!(settings.line_height(), 23.);
+        // 18 at the screen's default zoom, scaled by the chosen 1.2.
+        assert_eq!(settings.terminal_font_size(), 22.);
+        assert_eq!(settings.line_height(), 29.);
     }
 
     #[test]
@@ -326,11 +344,13 @@ mod tests {
         let mut settings = Settings::default().on_screen(1.5, None);
         assert_eq!(settings.ui_zoom(), 1.5);
         assert_eq!(settings.terminal_font_size(), 26.);
+        // Zooming resizes the terminal text too.
         settings.set_ui_zoom(Some(1.1));
         assert_eq!(settings.ui_zoom(), 1.1);
-        assert_eq!(settings.terminal_font_size(), 26.);
+        assert_eq!(settings.terminal_font_size(), 19.);
         settings.set_ui_zoom(None);
         assert_eq!(settings.ui_zoom(), 1.5);
+        assert_eq!(settings.terminal_font_size(), 26.);
     }
 
     #[test]

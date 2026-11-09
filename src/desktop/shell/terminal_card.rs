@@ -14,7 +14,7 @@ use super::{
     tabs::{Rect, Tab},
 };
 use crate::desktop::{
-    components::{card, dot, hover_button, keep_focus, line, zpx},
+    components::{dot, hover_button, keep_focus, line, panel, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{
@@ -49,11 +49,9 @@ impl Shell {
                 .child(self.pane_area(tab, cx))
                 .with_animation(
                     // A pane held back for its first redraw fades in once shown.
-                    SharedString::from(format!(
-                        "pane-{}-{}",
-                        self.focus,
-                        terminal.read(cx).revealed()
-                    )),
+                    // Keyed by tab, so moving focus between its panes never
+                    // restarts the fade.
+                    SharedString::from(format!("tab-{}-{}", tab.id, terminal.read(cx).revealed())),
                     Animation::new(SWITCH).with_easing(ease_in_out),
                     |pane, delta| pane.opacity(0.4 + 0.6 * delta),
                 )
@@ -74,12 +72,23 @@ impl Shell {
                 .into_any_element(),
             (None, _) => self.empty_pane(cx).into_any_element(),
         };
-        // Framed like the sidebar and Files; focus shows on the pane itself.
-        card(false)
+        // Docked like the sidebar and Files; focus shows on the pane itself.
+        panel()
+            .bg(self.center_fill())
             .child(self.tab_bar(cx))
             .child(pane)
             .flex_1()
             .min_w_0()
+    }
+
+    /// The fill behind the terminals, which draw no background of their own:
+    /// a step lighter than the side panels unless `lighter_center` is off.
+    pub(super) fn center_fill(&self) -> gpui::Hsla {
+        color(if self.settings.lighter_center() {
+            theme::BACKDROP
+        } else {
+            theme::PANE
+        })
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -90,6 +99,7 @@ impl Shell {
             .collect();
         keep_focus(div())
             .relative()
+            .bg(color(theme::PANE))
             .h(zpx(size::HEADER))
             .flex_none()
             .flex()
@@ -191,7 +201,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if let Some(index) = this.tabs.iter().position(|tab| tab.id == key) {
-                        this.close_tab(index, window, cx);
+                        this.end_tab(index, window, cx);
                     }
                 })),
             )

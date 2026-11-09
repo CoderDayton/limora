@@ -1,22 +1,15 @@
-use super::{line, zpx};
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme::{self, color};
 use gpui::{Div, Styled, div};
 
-/// The shared surface for the sidebar, the terminal, and Files; its hairline
-/// turns accent when focused.
-pub(crate) fn card(focused: bool) -> Div {
+/// The surface for the sidebar, the terminal and Files: flat and docked to
+/// the window, with no frame of its own. Dividers between them and the
+/// shared header height line the tops up.
+pub(crate) fn panel() -> Div {
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .rounded(zpx(size::RADIUS))
-        .border(line())
-        .border_color(color(if focused {
-            theme::ACCENT
-        } else {
-            theme::BORDER
-        }))
         .bg(color(theme::PANE))
         .overflow_hidden()
 }
