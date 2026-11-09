@@ -32,12 +32,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open a native terminal window. Without SESSION, starts a new $SHELL session.
-    #[cfg(all(unix, feature = "desktop"))]
-    Gui {
-        root: PathBuf,
-        session: Option<String>,
-    },
     /// Serve a private root; restarting this process never restarts its workers.
     #[cfg(unix)]
     Core { root: PathBuf },
@@ -157,18 +151,6 @@ pub fn run() -> Result<()> {
         return open_folder(&folder);
     }
     match cli.command {
-        #[cfg(all(unix, feature = "desktop"))]
-        Some(Command::Gui { root, session }) => {
-            let session = match session {
-                Some(session) => session,
-                None => {
-                    let value = start_session(&root, None, Size::new(80, 24)?, None, Vec::new())?;
-                    print_json(&value)?;
-                    session_selector(&value)?
-                }
-            };
-            crate::desktop::run(&root, &session)?
-        }
         #[cfg(unix)]
         Some(Command::Core { root }) => crate::core::coordinator::serve(&root)?,
         #[cfg(unix)]
@@ -401,6 +383,11 @@ fn data_root(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf> {
 
 /// `limora FOLDER`: save it as a space, start a shell there, and open the
 /// window detached so the terminal gets its prompt back.
+/// Set on the detached copy of `limora PATH` that runs the window: the
+/// session it opens on.
+#[cfg(all(unix, feature = "desktop"))]
+const WINDOW_SESSION: &str = "LIMORA_WINDOW_SESSION";
+
 #[cfg(all(unix, feature = "desktop"))]
 fn open_folder(folder: &Path) -> Result<()> {
     use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
@@ -420,6 +407,9 @@ fn open_folder(folder: &Path) -> Result<()> {
             .create(&root)
             .with_context(|| format!("create {}", root.display()))?;
     }
+    if let Some(selector) = std::env::var_os(WINDOW_SESSION) {
+        return crate::desktop::run(&root, &selector.to_string_lossy());
+    }
     ensure_core(&root)?;
     let folder = crate::desktop::add_space(&root, folder)?;
     if crate::desktop::show_folder(&root, &folder) {
@@ -430,16 +420,16 @@ fn open_folder(folder: &Path) -> Result<()> {
         Some(selector) => selector,
         None => session_selector(&start_session(
             &root,
-            Some(folder),
+            Some(folder.clone()),
             Size::new(80, 24)?,
             None,
             Vec::new(),
         )?)?,
     };
+    // The window runs in a detached copy, so the terminal gets its prompt back.
     std::process::Command::new(std::env::current_exe()?)
-        .arg("gui")
-        .arg(&root)
-        .arg(selector)
+        .arg(&folder)
+        .env(WINDOW_SESSION, selector)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -507,6 +497,14 @@ mod tests {
     fn subcommands_still_win_over_a_path() {
         let cli = Cli::try_parse_from(["limora", "sessions", "/tmp/x"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Sessions { .. })));
+    }
+
+    #[cfg(all(unix, feature = "desktop"))]
+    #[test]
+    fn the_window_opens_only_through_a_path() {
+        assert!(Cli::try_parse_from(["limora", "gui", "/tmp/x"]).is_err());
+        let cli = Cli::try_parse_from(["limora", "gui"]).unwrap();
+        assert_eq!(cli.folder, Some(PathBuf::from("gui")));
     }
 
     #[cfg(all(unix, feature = "desktop"))]

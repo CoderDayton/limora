@@ -5,7 +5,9 @@ edition = "2024"
 rust-version = "1.96"
 
 [features]
-default = []
+# The desktop app is the default build; `--no-default-features` builds the
+# core and CLI alone, without GPUI.
+default = ["desktop"]
 desktop = [
     "dep:gpui",
     "dep:gpui_platform",

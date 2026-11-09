@@ -178,7 +178,7 @@ mod wayland {
 
     #[cfg(test)]
     mod tests {
-        /// Needs a Wayland session: `cargo test --features desktop -- --ignored`.
+        /// Needs a Wayland session: `cargo test -- --ignored`.
         #[test]
         #[ignore]
         fn lists_live_outputs() {

@@ -1,6 +1,6 @@
 //! One window per root. The window listens on `<root>/window.sock`; a later
-//! `limora PATH` or `limora gui` sends it what to show and exits when it
-//! answers. Each message is one JSON line, answered by `ok`.
+//! `limora PATH` sends it what to show and exits when it answers. Each
+//! message is one JSON line, answered by `ok`.
 use super::{Shell, state, tabs::Tab};
 use crate::desktop::workspace::{self, Cwds, Snapshot, State};
 use async_channel::{Receiver, Sender};

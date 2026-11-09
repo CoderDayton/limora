@@ -26,7 +26,7 @@ pub enum State {
 pub struct Session {
     /// Recording directory name; unique even when recordings share an id.
     pub selector: String,
-    /// Session id, which `gui ROOT SESSION_ID` may name instead of the selector.
+    /// Session id; a selector is unique even where ids repeat.
     pub id: String,
     pub program: String,
     pub cwd: PathBuf,

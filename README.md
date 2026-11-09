@@ -23,12 +23,13 @@ cargo build --locked
 cargo run -- --help
 ```
 
-The native window is behind the `desktop` feature, so default builds stay
-headless. It also needs GPUI's Linux system libraries (see Zed's Linux build
-documentation):
+The desktop app is the default build and needs GPUI's Linux system libraries
+(see Zed's Linux build documentation). The core and CLI alone, without GPUI,
+build with `--no-default-features`:
 
 ```sh
-cargo build --locked --features desktop
+cargo build --locked                         # desktop app
+cargo build --locked --no-default-features   # core and CLI only
 ```
 
 The lockfile pins the Ghostty snapshot implementation. Session stores record its
@@ -111,7 +112,7 @@ To keep the core running from login, and to put Limora in the app launcher
 with its icon:
 
 ```sh
-cargo install --locked --path . --features desktop
+cargo install --locked --path .
 mkdir -p ~/.config/systemd/user ~/.local/share/applications ~/.local/share/icons
 cp assets/limora-core.service ~/.config/systemd/user/
 systemctl --user enable --now limora-core
@@ -122,16 +123,6 @@ cp -r assets/icons/hicolor ~/.local/share/icons/
 The service stops only the core (`KillMode=process`), so shells keep running
 across restarts. The launcher opens your home folder. App icons for macOS
 (`.icns`) and Windows (`.ico`) are in `assets/icons/`.
-
-With a coordinator running, `gui` opens a root directly:
-
-```sh
-cargo run --features desktop -- gui /tmp/limora-demo            # new $SHELL session
-cargo run --features desktop -- gui /tmp/limora-demo SESSION_ID # reattach
-```
-
-Without a session, `gui` starts `$SHELL` (or `/bin/sh`) in the current directory,
-prints the session receipt, and attaches to it.
 
 The window is three cards (the sidebar, the terminal, and Files) above a status
 bar fixed along the bottom edge.
@@ -231,7 +222,7 @@ installing; Nerd Font icons in the terminal are drawn from Symbols Nerd Font
 and fitted to their cells.
 
 Closing the window (Ctrl+Shift+W or the window's close button) only
-detaches: the shell keeps running and the next `gui` reattaches to it. While the
+detaches: the shell keeps running and the next `limora PATH` reattaches to it. While the
 coordinator is unreachable the window keeps the last state, disables input, and
 reconnects on its own; input is never queued or retried. Closing waits at most
 half a second for the coordinator before giving up. Ended or offline
@@ -366,15 +357,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The desktop feature has its own checks:
+These cover the desktop app. To check the build without it:
 
 ```sh
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --features desktop --lib
+cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 ```
 
 With `cgs`, the equivalent shortcuts are `cgs fmt-check`, `cgs lint`, and
-`cgs test`; `cgs lint-desktop` and `cgs test-desktop` cover the desktop feature.
+`cgs test`; `cgs lint-headless` checks the build without the desktop app.
 Use `cgs test-core`, `cgs test-recovery`, `cgs test-worker`, or
 `cgs test-coordinator` for focused suites.
 Run `cgs hooks-install` after cloning to install the Lefthook checks.
