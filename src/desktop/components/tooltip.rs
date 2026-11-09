@@ -11,6 +11,11 @@ pub(crate) struct Tooltip {
     hint: Option<SharedString>,
 }
 
+/// `element` with a hover tooltip of `text`.
+pub(crate) fn tip<E: gpui::StatefulInteractiveElement>(element: E, text: &'static str) -> E {
+    element.tooltip(Tooltip::build(text.into(), None))
+}
+
 impl Tooltip {
     /// A builder for `.tooltip(...)` on any element with an id.
     pub(crate) fn build(

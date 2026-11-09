@@ -613,6 +613,17 @@ fn space_git(path: &Path) -> Option<SpaceGit> {
 }
 
 impl Git {
+    /// The changed files and their badges, in path order.
+    pub fn changes(&self) -> Vec<(PathBuf, Badge)> {
+        let mut changes: Vec<_> = self
+            .badges
+            .iter()
+            .map(|(path, badge)| (path.clone(), *badge))
+            .collect();
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+        changes
+    }
+
     fn badge(&self, path: &Path, directory: bool) -> Option<Badge> {
         if let Some(badge) = self.badges.get(path) {
             return Some(*badge);

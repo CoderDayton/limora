@@ -30,10 +30,12 @@ impl Shell {
         &self,
         id: &'static str,
         icon: &'static str,
+        tooltip: &'static str,
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         icon_button(id, icon)
+            .tooltip(tooltip)
             .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
     }
 
@@ -135,7 +137,7 @@ impl Render for Shell {
                     })
                     .child(self.terminal_card(window, cx))
                     .when(self.files, |cards| {
-                        let files = self.files_card(cx).into_any_element();
+                        let files = self.files_card(window, cx).into_any_element();
                         cards.child(self.with_edge(files, DraggedEdge::Files, cx))
                     })
                     .on_drag_move(
@@ -143,6 +145,7 @@ impl Render for Shell {
                     ),
             )
             .child(self.status_bar(cx))
+            .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
             .when(self.space_menu.is_some() || self.usage_open, |shell| {
                 shell.child(

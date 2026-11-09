@@ -9,6 +9,7 @@ mod agents;
 mod display;
 mod empty_pane;
 mod files;
+mod find;
 mod format;
 mod handoff;
 mod layout;
@@ -23,6 +24,7 @@ mod status_bar;
 mod tabs;
 mod terminal_card;
 mod usage_bar;
+mod window_chrome;
 mod zoom;
 
 use super::{
@@ -140,6 +142,11 @@ pub(super) struct Shell {
     /// The tab or space being renamed and its draft.
     renaming: Option<(Rename, String)>,
     rename_focus: FocusHandle,
+    /// Whether the Files card shows the tree or the changes.
+    files_view: files::FilesView,
+    /// The Files card's search.
+    find: find::Find,
+    find_focus: [FocusHandle; 3],
     _rename_blur: Subscription,
     settings: Settings,
     /// Focus outside the terminal, where zoom keys apply.
@@ -290,6 +297,9 @@ impl Shell {
             space_git: HashMap::new(),
             renaming: None,
             rename_focus,
+            files_view: files::FilesView::default(),
+            find: find::Find::default(),
+            find_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             _rename_blur: rename_blur,
             settings,
             chrome_focus: cx.focus_handle(),

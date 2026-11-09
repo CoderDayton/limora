@@ -1,5 +1,7 @@
 //! Optional native GPUI desktop, attached to the independent core.
+mod assets;
 mod components;
+mod file_search;
 mod fonts;
 mod glyphs;
 mod input;
@@ -781,45 +783,52 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
-    gpui_platform::application().run(move |cx| {
-        if let Err(error) = cx.text_system().add_fonts(fonts::all()) {
-            eprintln!("limora: bundled fonts not loaded: {error:#}");
-        }
-        let saved = shell::Saved::load(&root);
-        let bounds = saved.bounds(cx).unwrap_or_else(|| {
-            WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
-        });
-        if let Err(error) = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(bounds),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Limora".into()),
-                    ..Default::default()
-                }),
-                // Matches `assets/limora.desktop`, so docks show the app icon.
-                app_id: Some("limora".into()),
-                ..Default::default()
-            },
-            |window, cx| {
-                cx.new(|cx| shell::Shell::new(root.clone(), selector.clone(), saved, window, cx))
-            },
-        ) {
-            *failed.borrow_mut() = Some(error);
-            cx.quit();
-        }
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                // X11 runs close callbacks while its client state is borrowed;
-                // quitting inline re-borrows it and panics. Quit on the next turn.
-                cx.spawn(async |cx| {
-                    cx.update(|cx| cx.quit());
-                })
-                .detach();
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .run(move |cx| {
+            if let Err(error) = cx.text_system().add_fonts(fonts::all()) {
+                eprintln!("limora: bundled fonts not loaded: {error:#}");
             }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            let saved = shell::Saved::load(&root);
+            let bounds = saved.bounds(cx).unwrap_or_else(|| {
+                WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
+            });
+            if let Err(error) = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(bounds),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Limora".into()),
+                        ..Default::default()
+                    }),
+                    // The app draws its own title bar and window controls. Asked for
+                    // at open: turning the system's off later can shrink the window.
+                    window_decorations: Some(gpui::WindowDecorations::Client),
+                    // Matches `assets/limora.desktop`, so docks show the app icon.
+                    app_id: Some("limora".into()),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        shell::Shell::new(root.clone(), selector.clone(), saved, window, cx)
+                    })
+                },
+            ) {
+                *failed.borrow_mut() = Some(error);
+                cx.quit();
+            }
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    // X11 runs close callbacks while its client state is borrowed;
+                    // quitting inline re-borrows it and panics. Quit on the next turn.
+                    cx.spawn(async |cx| {
+                        cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
     if let Some(error) = failure.borrow_mut().take() {
         return Err(error);
     }

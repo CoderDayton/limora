@@ -150,27 +150,33 @@ pub fn terminal_colors() -> Colors {
     }
 }
 
-/// Nerd Font icons, drawn with `TERMINAL`.
+/// Line icons, as asset paths (see `assets.rs`).
 pub mod icon {
-    pub const TERMINAL: &str = "\u{f489}";
-    pub const FOLDER: &str = "\u{f413}";
-    pub const FILE: &str = "\u{f4a5}";
-    pub const BRANCH: &str = "\u{f418}";
-    pub const CHEVRON_RIGHT: &str = "\u{f460}";
-    pub const CHEVRON_DOWN: &str = "\u{f47c}";
-    pub const SIDEBAR: &str = "\u{f0db}";
-    pub const AGENT: &str = "\u{f06a9}";
-    pub const REFRESH: &str = "\u{f021}";
-    pub const PLUS: &str = "\u{f44d}";
-    pub const CLOSE: &str = "\u{f467}";
-    pub const SPLIT_RIGHT: &str = "\u{eb56}";
-    pub const SPLIT_DOWN: &str = "\u{eb57}";
-    pub const MAXIMIZE: &str = "\u{f0616}";
-    pub const RESTORE: &str = "\u{f0615}";
-    pub const MORE: &str = "\u{f4eb}";
-    pub const PENCIL: &str = "\u{f448}";
-    pub const TRASH: &str = "\u{f48e}";
-    pub const COPY: &str = "\u{f4bb}";
-    pub const ARROW_UP: &str = "\u{f431}";
-    pub const ARROW_DOWN: &str = "\u{f433}";
+    pub const TERMINAL: &str = "hugeicons/command-line.svg";
+    pub const FOLDER: &str = "hugeicons/folder-01.svg";
+    pub const FILE: &str = "hugeicons/file-01.svg";
+    pub const BRANCH: &str = "hugeicons/git-branch.svg";
+    pub const CHEVRON_RIGHT: &str = "hugeicons/arrow-right-01.svg";
+    pub const CHEVRON_DOWN: &str = "hugeicons/arrow-down-01.svg";
+    pub const AGENT: &str = "hugeicons/robot-01.svg";
+    pub const REFRESH: &str = "hugeicons/refresh.svg";
+    pub const PLUS: &str = "hugeicons/add-01.svg";
+    pub const CLOSE: &str = "hugeicons/cancel-01.svg";
+    pub const SPLIT_RIGHT: &str = "hugeicons/layout-2-column.svg";
+    pub const SPLIT_DOWN: &str = "hugeicons/layout-2-row.svg";
+    pub const MAXIMIZE: &str = "hugeicons/maximize-01.svg";
+    pub const RESTORE: &str = "hugeicons/minimize-01.svg";
+    pub const MORE: &str = "hugeicons/more-horizontal.svg";
+    pub const PENCIL: &str = "hugeicons/pencil-edit-01.svg";
+    pub const TRASH: &str = "hugeicons/delete-02.svg";
+    pub const COPY: &str = "hugeicons/copy-01.svg";
+    pub const ARROW_UP: &str = "hugeicons/arrow-up-01.svg";
+    pub const ARROW_DOWN: &str = "hugeicons/arrow-down-01.svg";
+    pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
+    pub const SEARCH: &str = "hugeicons/search-01.svg";
+    pub const FILTER: &str = "hugeicons/filter-horizontal.svg";
+    pub const COLLAPSE: &str = "hugeicons/unfold-less.svg";
+    pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
+    pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
+    pub const WINDOW_RESTORE: &str = "hugeicons/copy-01.svg";
 }

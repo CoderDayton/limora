@@ -1,0 +1,347 @@
+//! Finding files under a folder, by name or by what is in them, narrowed by
+//! include and exclude globs.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Most matches kept; more would only bury the useful ones.
+pub const MAX_HITS: usize = 200;
+/// Most files looked at, so a huge tree cannot stall a search.
+const MAX_FILES: usize = 50_000;
+/// Larger files are not searched for contents.
+const MAX_BYTES: u64 = 1 << 20;
+/// Folders never searched: not the user's files.
+const SKIPPED: [&str; 3] = [".git", "target", "node_modules"];
+/// How much of a matching line is kept, and how much of it may come first.
+const SNIPPET: usize = 90;
+const LEAD: usize = 24;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Paths that contain the text.
+    #[default]
+    Names,
+    /// Lines that contain the text.
+    Contents,
+}
+
+/// What to look for. `include` and `exclude` are comma-separated globs on
+/// paths from the searched folder; a blank `include` allows everything.
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    pub mode: Mode,
+    pub text: String,
+    pub include: String,
+    pub exclude: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub path: PathBuf,
+    pub name: String,
+    /// The folder holding the file, relative to the searched root.
+    pub folder: String,
+    /// The matching line's number and its text, for a contents search.
+    pub line: Option<(usize, String)>,
+}
+
+/// Matches for `query` under `root`, ignoring case; none for blank text.
+pub fn search(root: &Path, query: &Query) -> Vec<Hit> {
+    let text = query.text.trim().to_lowercase();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let (include, exclude) = (globs(&query.include), globs(&query.exclude));
+    let allowed = |relative: &str| {
+        (include.is_empty() || any_match(&include, relative)) && !any_match(&exclude, relative)
+    };
+    let mut hits = Vec::new();
+    let mut scanned = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let mut children: Vec<_> = fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        // Reversed, so the stack pops them in name order.
+        children.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
+        for entry in children {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            let relative = relative(root, &path);
+            if kind.is_dir() {
+                // Include globs name files, so only excludes prune folders.
+                if !SKIPPED.contains(&name.as_str()) && !any_match(&exclude, &relative) {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !kind.is_file() || !allowed(&relative) {
+                continue;
+            }
+            scanned += 1;
+            if scanned > MAX_FILES {
+                return finish(hits, query.mode, &text);
+            }
+            hits.extend(file_hits(root, path, name, query.mode, &text));
+            if hits.len() >= MAX_HITS && query.mode == Mode::Contents {
+                hits.truncate(MAX_HITS);
+                return hits;
+            }
+        }
+    }
+    finish(hits, query.mode, &text)
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The matches in one file: itself for a name search, its lines otherwise.
+fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &str) -> Vec<Hit> {
+    let folder = path
+        .parent()
+        .map(|parent| relative(root, parent))
+        .unwrap_or_default();
+    let hit = |line| Hit {
+        path: path.clone(),
+        name: name.clone(),
+        folder: folder.clone(),
+        line,
+    };
+    match mode {
+        Mode::Names => {
+            let shown = Path::new(&folder)
+                .join(&name)
+                .to_string_lossy()
+                .to_lowercase();
+            if shown.contains(text) {
+                vec![hit(None)]
+            } else {
+                Vec::new()
+            }
+        }
+        Mode::Contents => matching_lines(&path, text)
+            .into_iter()
+            .map(|line| hit(Some(line)))
+            .collect(),
+    }
+}
+
+/// Names that match in the file's own name come before ones matching only in
+/// its folders; each group stays in path order.
+fn finish(mut hits: Vec<Hit>, mode: Mode, text: &str) -> Vec<Hit> {
+    if mode == Mode::Names {
+        hits.sort_by_key(|hit| !hit.name.to_lowercase().contains(text));
+    }
+    hits.truncate(MAX_HITS);
+    hits
+}
+
+/// Up to a few lines of a text file containing `text` (lowercase), numbered
+/// from 1, each cut down to a snippet around the match. Binary, huge and
+/// unreadable files have none.
+fn matching_lines(path: &Path, text: &str) -> Vec<(usize, String)> {
+    const PER_FILE: usize = 5;
+    let Ok(meta) = fs::metadata(path) else {
+        return Vec::new();
+    };
+    if meta.len() > MAX_BYTES {
+        return Vec::new();
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    if bytes.iter().take(8000).any(|byte| *byte == 0) {
+        return Vec::new();
+    }
+    let Ok(content) = String::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.to_lowercase().contains(text))
+        .take(PER_FILE)
+        .map(|(index, line)| (index + 1, snippet(line.trim(), text)))
+        .collect()
+}
+
+/// `line` cut to a window that keeps the first match in view.
+fn snippet(line: &str, text: &str) -> String {
+    let at = highlight(line, text).map_or(0, |(start, _)| line[..start].chars().count());
+    let skip = at.saturating_sub(LEAD);
+    let chars: Vec<char> = line.chars().skip(skip).collect();
+    let kept: String = chars.iter().take(SNIPPET).collect();
+    format!(
+        "{}{kept}{}",
+        if skip > 0 { "…" } else { "" },
+        if chars.len() > SNIPPET { "…" } else { "" }
+    )
+}
+
+/// Where `text` first occurs in `line`, ignoring case, as byte offsets into
+/// `line`. `None` when absent, or when lowercasing changes the line's length
+/// so the offsets would not line up.
+pub fn highlight(line: &str, text: &str) -> Option<(usize, usize)> {
+    let (lower, text) = (line.to_lowercase(), text.trim().to_lowercase());
+    if text.is_empty() || lower.len() != line.len() {
+        return None;
+    }
+    let start = lower.find(&text)?;
+    Some((start, start + text.len()))
+}
+
+fn globs(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|pattern| pattern.trim().trim_start_matches("./").to_lowercase())
+        .filter(|pattern| !pattern.is_empty())
+        .collect()
+}
+
+/// Whether any glob matches `relative` or one of the folders above it.
+fn any_match(patterns: &[String], relative: &str) -> bool {
+    let relative = relative.to_lowercase();
+    patterns.iter().any(|pattern| {
+        // A bare name matches at any depth, like `*.ts` or `dist`.
+        let pattern = if pattern.contains('/') {
+            pattern.clone()
+        } else {
+            format!("**/{pattern}")
+        };
+        let mut upto = 0;
+        loop {
+            let end = relative[upto..]
+                .find('/')
+                .map_or(relative.len(), |slash| upto + slash);
+            if glob(pattern.as_bytes(), &relative.as_bytes()[..end]) {
+                return true;
+            }
+            if end == relative.len() {
+                return false;
+            }
+            upto = end + 1;
+        }
+    })
+}
+
+/// Glob matching: `*` within a name, `**` across folders, `?` one character.
+fn glob(pattern: &[u8], text: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some((b'*', _)) if pattern.starts_with(b"**") => {
+            let rest = pattern[2..].strip_prefix(b"/").unwrap_or(&pattern[2..]);
+            let folders = pattern[2..].starts_with(b"/");
+            (0..=text.len())
+                .any(|at| (!folders || at == 0 || text[at - 1] == b'/') && glob(rest, &text[at..]))
+        }
+        Some((b'*', rest)) => (0..=text.len())
+            .take_while(|at| !text[..*at].contains(&b'/'))
+            .any(|at| glob(rest, &text[at..])),
+        Some((b'?', rest)) => text.first().is_some_and(|c| *c != b'/') && glob(rest, &text[1..]),
+        Some((c, rest)) => text.first() == Some(c) && glob(rest, &text[1..]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("temp dir");
+        for (path, text) in [
+            ("src/main.rs", "fn main() {\n    println!(\"Hello\");\n}\n"),
+            ("src/lib/hello.rs", "pub fn hi() {}\n"),
+            ("README.md", "hello world\n"),
+            ("target/debug/hello.rs", "hello\n"),
+            (".git/config", "hello\n"),
+        ] {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            fs::write(path, text).expect("file");
+        }
+        fs::write(root.path().join("blob.bin"), b"hello\0\0\0").expect("binary");
+        root
+    }
+
+    fn query(mode: Mode, text: &str) -> Query {
+        Query {
+            mode,
+            text: text.into(),
+            ..Query::default()
+        }
+    }
+
+    #[test]
+    fn names_match_paths_and_put_file_name_hits_first() {
+        let root = tree();
+        let hits = search(root.path(), &query(Mode::Names, "HELLO"));
+        let found: Vec<_> = hits.iter().map(|hit| hit.name.as_str()).collect();
+        assert_eq!(found, ["hello.rs"]);
+        let by_folder = search(root.path(), &query(Mode::Names, "lib"));
+        assert_eq!(by_folder[0].folder, "src/lib");
+    }
+
+    #[test]
+    fn contents_find_numbered_lines_and_skip_binaries_and_build_output() {
+        let root = tree();
+        let hits = search(root.path(), &query(Mode::Contents, "hello"));
+        let mut found: Vec<_> = hits
+            .iter()
+            .map(|hit| (hit.name.as_str(), hit.line.clone().expect("line").0))
+            .collect();
+        found.sort();
+        assert_eq!(found, [("README.md", 1), ("main.rs", 2)]);
+    }
+
+    #[test]
+    fn a_blank_query_finds_nothing() {
+        let root = tree();
+        assert!(search(root.path(), &query(Mode::Names, "  ")).is_empty());
+    }
+
+    #[test]
+    fn include_and_exclude_globs_narrow_the_search() {
+        let root = tree();
+        let with = |include: &str, exclude: &str| {
+            let mut q = query(Mode::Contents, "hello");
+            (q.include, q.exclude) = (include.into(), exclude.into());
+            let mut names: Vec<_> = search(root.path(), &q)
+                .into_iter()
+                .map(|hit| hit.name)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(with("*.md", ""), ["README.md"]);
+        assert_eq!(with("src/**", ""), ["main.rs"]);
+        assert_eq!(with("", "*.md"), ["main.rs"]);
+        assert_eq!(with("*.rs, *.md", "src"), ["README.md"]);
+    }
+
+    #[test]
+    fn globs_follow_path_rules() {
+        assert!(glob(b"*.ts", b"a.ts"));
+        assert!(!glob(b"*.ts", b"dir/a.ts"));
+        assert!(glob(b"**/*.ts", b"dir/sub/a.ts"));
+        assert!(glob(b"**/*.ts", b"a.ts"));
+        assert!(!glob(b"**/b", b"ab"));
+        assert!(glob(b"a?c", b"abc"));
+    }
+
+    #[test]
+    fn snippets_keep_the_match_in_view() {
+        let line = format!("{}needle{}", "x".repeat(60), "y".repeat(80));
+        let cut = snippet(&line, "needle");
+        assert!(cut.starts_with('…') && cut.ends_with('…') && cut.contains("needle"));
+        assert_eq!(highlight("Say HELLO", "hello"), Some((4, 9)));
+    }
+}

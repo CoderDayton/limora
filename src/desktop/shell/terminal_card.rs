@@ -12,6 +12,7 @@
 use super::{
     Rename, Shell,
     tabs::{Rect, Tab},
+    window_chrome::drag_region,
 };
 use crate::desktop::{
     components::{dot, hover_button, keep_focus, line, panel, zpx},
@@ -75,7 +76,7 @@ impl Shell {
         // Docked like the sidebar and Files; focus shows on the pane itself.
         panel()
             .bg(self.center_fill())
-            .child(self.tab_bar(cx))
+            .child(self.tab_bar(window, cx))
             .child(pane)
             .flex_1()
             .min_w_0()
@@ -91,7 +92,7 @@ impl Shell {
         })
     }
 
-    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs: Vec<_> = self
             .space_tabs()
             .into_iter()
@@ -112,6 +113,7 @@ impl Shell {
                 bar.child(control(self.action_button(
                     "show-sidebar",
                     icon::SIDEBAR,
+                    "Show sidebar",
                     cx,
                     |this, _, cx| {
                         this.sidebar = true;
@@ -135,14 +137,16 @@ impl Shell {
             .child(control(self.action_button(
                 "new-tab",
                 icon::PLUS,
+                "New tab",
                 cx,
                 |this, window, cx| this.new_tab(window, cx),
             )))
-            .child(div().flex_1())
+            .child(drag_region(div().flex_1().h_full()))
             .when(!self.files, |bar| {
                 bar.child(control(self.action_button(
                     "show-files",
                     icon::FILE,
+                    "Show files",
                     cx,
                     |this, _, cx| {
                         this.files = true;
@@ -150,6 +154,8 @@ impl Shell {
                     },
                 )))
             })
+            // With Files shown, the controls sit at the end of its header.
+            .children(self.window_controls(window, cx).filter(|_| !self.files))
     }
 
     /// One tab. Its outline is always drawn; only colours follow the focus.

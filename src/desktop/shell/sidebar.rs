@@ -6,6 +6,7 @@ use super::{
     agents::Agent,
     format::{program_badge, short_age, state_tint},
     space_drag::DraggedSpace,
+    window_chrome::drag_region,
 };
 use crate::desktop::{
     components::{
@@ -191,11 +192,13 @@ impl Shell {
                         cx.listener(|this, event, _, cx| this.drag_above_spaces(event, cx)),
                     )
                     .child(label("SPACES"))
-                    .child(
-                        self.action_button("add-space", icon::PLUS, cx, |this, window, cx| {
-                            this.show_add_space(window, cx)
-                        }),
-                    ),
+                    .child(self.action_button(
+                        "add-space",
+                        icon::PLUS,
+                        "Add a space",
+                        cx,
+                        |this, window, cx| this.show_add_space(window, cx),
+                    )),
             )
             .child(
                 keep_focus(div())
@@ -238,19 +241,26 @@ impl Shell {
             .pr(zpx(8.))
             .gap(zpx(11.))
             .child(img(programs::logo()).w(zpx(46.)).h(zpx(34.)).flex_none())
-            .child(
+            .child(drag_region(
                 div()
                     .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
                     .text_size(zpx(19.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Limora"),
-            )
-            .child(
-                self.action_button("hide-sidebar", icon::SIDEBAR, cx, |this, _, cx| {
+            ))
+            .child(self.action_button(
+                "hide-sidebar",
+                icon::SIDEBAR,
+                "Hide sidebar",
+                cx,
+                |this, _, cx| {
                     this.sidebar = false;
                     cx.notify();
-                }),
-            )
+                },
+            ))
     }
 
     /// A closed space: tile, name, running count, and the ⋯ button.
