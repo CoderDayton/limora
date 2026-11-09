@@ -20,6 +20,30 @@ pub enum Token {
     Type,
     Constant,
     Operator,
+    Heading,
+    Strong,
+    Emphasis,
+    Code,
+    Link,
+    /// Markup's own marks (`**`, backticks, brackets), drawn quietly.
+    Punctuation,
+    /// Element names and keys: HTML tags, YAML and TOML keys.
+    Tag,
+    Attribute,
+    /// Lines a diff adds or removes.
+    Inserted,
+    Deleted,
+}
+
+impl Token {
+    /// Drawn bold.
+    pub fn bold(self) -> bool {
+        matches!(self, Token::Heading | Token::Strong)
+    }
+    /// Drawn italic.
+    pub fn italic(self) -> bool {
+        matches!(self, Token::Emphasis)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -67,30 +91,60 @@ pub fn languages() -> Vec<String> {
         .map(|s| s.name.clone())
         .collect()
 }
+/// Scope prefixes and their tokens, checked from the innermost scope out;
+/// within a scope the first match wins, so specific prefixes come first.
+const SCOPES: &[(&str, Token)] = &[
+    ("punctuation.definition.heading", Token::Heading),
+    ("punctuation.definition.list_item", Token::Keyword),
+    ("markup.list.numbered.bullet", Token::Keyword),
+    ("punctuation.definition.bold", Token::Punctuation),
+    ("punctuation.definition.italic", Token::Punctuation),
+    ("punctuation.definition.raw", Token::Punctuation),
+    ("punctuation.definition.link", Token::Punctuation),
+    ("punctuation.definition.metadata", Token::Punctuation),
+    ("punctuation.definition.blockquote", Token::Punctuation),
+    ("markup.heading", Token::Heading),
+    ("entity.name.section", Token::Heading),
+    ("markup.bold", Token::Strong),
+    ("markup.italic", Token::Emphasis),
+    ("markup.raw", Token::Code),
+    ("markup.underline.link", Token::Link),
+    ("string.other.link", Token::Link),
+    ("meta.link", Token::Link),
+    ("markup.quote", Token::Comment),
+    ("markup.inserted", Token::Inserted),
+    ("markup.deleted", Token::Deleted),
+    ("comment", Token::Comment),
+    ("string", Token::String),
+    ("constant.numeric", Token::Number),
+    ("keyword.operator", Token::Operator),
+    ("keyword", Token::Keyword),
+    ("storage", Token::Keyword),
+    ("variable.language", Token::Keyword),
+    ("entity.name.function", Token::Function),
+    ("support.function", Token::Function),
+    ("variable.function", Token::Function),
+    ("support.macro", Token::Function),
+    ("entity.name.tag", Token::Tag),
+    ("entity.other.attribute-name", Token::Attribute),
+    ("entity.other.inherited-class", Token::Type),
+    ("entity.name", Token::Type),
+    ("support.type", Token::Type),
+    ("support.class", Token::Type),
+    ("variable.parameter.option", Token::Constant),
+    ("constant", Token::Constant),
+];
+
 fn classify(stack: &ScopeStack) -> Token {
     for scope in stack.as_slice().iter().rev() {
         let s = scope.build_string();
-        for (prefix, token) in [
-            ("comment", Token::Comment),
-            ("string", Token::String),
-            ("constant.numeric", Token::Number),
-            ("keyword.operator", Token::Operator),
-            ("keyword", Token::Keyword),
-            ("storage", Token::Keyword),
-            ("entity.name.function", Token::Function),
-            ("support.function", Token::Function),
-            ("entity.name.type", Token::Type),
-            ("support.type", Token::Type),
-            ("support.class", Token::Type),
-            ("constant", Token::Constant),
-        ] {
-            if s.starts_with(prefix) {
-                return token;
-            }
+        if let Some(&(_, token)) = SCOPES.iter().find(|(prefix, _)| s.starts_with(prefix)) {
+            return token;
         }
     }
     Token::Plain
 }
+
 /// Incremental line parser. Checkpoints describe parser state *before* their row.
 /// After an edit, invalidate from the earliest affected row, including multi-edit batches.
 pub struct SyntaxCache {

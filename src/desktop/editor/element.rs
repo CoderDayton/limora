@@ -168,7 +168,7 @@ impl Element for EditorElement {
                             });
                         runs.push(TextRun {
                             len: display.to_display(b) - display.to_display(a),
-                            font: font.clone(),
+                            font: super::theme::token_font(&font, token),
                             color,
                             background_color: None,
                             underline,

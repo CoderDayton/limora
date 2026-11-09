@@ -707,7 +707,7 @@ fn styled(line: &Line, theme: &EditorTheme, font: Font) -> (SharedString, Vec<Te
             .any(|word| word.start <= a && a < word.end);
         runs.push(TextRun {
             len: piece.len(),
-            font: font.clone(),
+            font: crate::desktop::editor::token_font(&font, token),
             color: token.map_or(theme.foreground, |token| theme.token(token)),
             background_color: changed.then_some(lit),
             underline: None,

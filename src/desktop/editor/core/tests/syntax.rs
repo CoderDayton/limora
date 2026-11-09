@@ -19,6 +19,51 @@ fn broad_grammar_pack_and_real_rust_tokens() {
     assert_eq!(cache.stats().parsed_lines, parsed);
     assert_eq!(cache.stats().cache_hits, 2);
 }
+/// The token over the first occurrence of `needle` on `row`.
+fn token_at(language: &str, source: &str, row: usize, needle: &str) -> Token {
+    let text = Rope::from(source);
+    let mut cache = SyntaxCache::new(language, Limits::default());
+    let rows = text.len_lines(crate::desktop::editor::core::LineType::LF);
+    let lines = cache.render(&text, 0..rows, || false).unwrap();
+    let line = source.lines().nth(row).unwrap();
+    let at = line.find(needle).unwrap();
+    lines[row]
+        .1
+        .iter()
+        .find(|run| run.bytes.contains(&at))
+        .map_or(Token::Plain, |run| run.token)
+}
+
+#[test]
+fn markup_and_structure_get_their_own_tokens() {
+    let md = "# Title\n\nSome **bold** and *slant* and `code` and [a link](https://x.y).\n\n- item\n\n> quoted\n\n```sh\ncargo build --locked\n```\n";
+    assert_eq!(token_at("md", md, 0, "Title"), Token::Heading);
+    assert_eq!(token_at("md", md, 0, "#"), Token::Heading);
+    assert_eq!(token_at("md", md, 2, "bold"), Token::Strong);
+    assert_eq!(token_at("md", md, 2, "**"), Token::Punctuation);
+    assert_eq!(token_at("md", md, 2, "slant"), Token::Emphasis);
+    assert_eq!(token_at("md", md, 2, "code"), Token::Code);
+    assert_eq!(token_at("md", md, 2, "a link"), Token::Link);
+    assert_eq!(token_at("md", md, 2, "Some"), Token::Plain);
+    assert_eq!(token_at("md", md, 4, "-"), Token::Keyword);
+    assert_eq!(token_at("md", md, 6, "quoted"), Token::Comment);
+    assert_eq!(token_at("md", md, 9, "cargo"), Token::Function);
+    assert_eq!(token_at("md", md, 9, "--locked"), Token::Constant);
+    let html = "<div class=\"x\">a</div>\n";
+    assert_eq!(token_at("html", html, 0, "div"), Token::Tag);
+    assert_eq!(token_at("html", html, 0, "class"), Token::Attribute);
+    assert_eq!(token_at("yaml", "name: x\n", 0, "name"), Token::Tag);
+    let toml = "[package]\nname = 1\n";
+    assert_eq!(token_at("toml", toml, 1, "name"), Token::Tag);
+    assert_eq!(token_at("toml", toml, 0, "package"), Token::Type);
+    let rust = "impl Foo { fn f(&self) { println!(\"x\"); } }\n";
+    assert_eq!(token_at("rs", rust, 0, "println"), Token::Function);
+    assert_eq!(token_at("rs", rust, 0, "Foo"), Token::Type);
+    let diff = "+added\n-removed\n";
+    assert_eq!(token_at("diff", diff, 0, "added"), Token::Inserted);
+    assert_eq!(token_at("diff", diff, 1, "removed"), Token::Deleted);
+}
+
 #[test]
 fn multiline_incremental_matches_fresh_parse_with_line_insertion() {
     let mut cache = SyntaxCache::new("rust", Limits::default());

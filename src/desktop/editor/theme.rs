@@ -53,12 +53,31 @@ impl Default for EditorTheme {
         }
     }
 }
+/// `base` made bold or italic as `token` asks.
+pub fn token_font(base: &gpui::Font, token: Option<Token>) -> gpui::Font {
+    let mut font = base.clone();
+    if let Some(token) = token {
+        if token.bold() {
+            font.weight = gpui::FontWeight::BOLD;
+        }
+        if token.italic() {
+            font.style = gpui::FontStyle::Italic;
+        }
+    }
+    font
+}
+
 impl EditorTheme {
     pub fn token(&self, token: Token) -> Hsla {
         match token {
-            Token::Plain | Token::Operator => self.foreground,
-            Token::Comment => self.comment,
-            Token::String => self.string,
+            Token::Plain | Token::Operator | Token::Strong | Token::Emphasis => self.foreground,
+            Token::Comment | Token::Punctuation => self.comment,
+            Token::String | Token::Code | Token::Inserted => self.string,
+            Token::Heading => self.keyword,
+            Token::Link => self.function,
+            Token::Tag => self.constant,
+            Token::Attribute => self.number,
+            Token::Deleted => self.error,
             Token::Number => self.number,
             Token::Keyword => self.keyword,
             Token::Function => self.function,
