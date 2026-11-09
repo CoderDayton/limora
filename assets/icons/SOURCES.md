@@ -1,6 +1,6 @@
 # App icon
 
-The peeking lemur on a lavender tile.
+The peeking lemur on a dark tile.
 
 | File                              | Use                                                   |
 | --------------------------------- | ----------------------------------------------------- |

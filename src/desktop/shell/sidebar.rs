@@ -11,13 +11,13 @@ use crate::desktop::{
     components::{
         card_header, dot, glyph, hover_button, keep_focus, label, line, meta, panel, zpx,
     },
-    paths,
+    paths, programs,
     theme::{self, color, icon, size},
     workspace::{self, Session, Space, State},
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div, img,
     prelude::FluentBuilder,
 };
 use std::path::Path;
@@ -237,19 +237,7 @@ impl Shell {
             .pl(zpx(18.))
             .pr(zpx(8.))
             .gap(zpx(11.))
-            .child(
-                div()
-                    .size(zpx(26.))
-                    .rounded(zpx(8.))
-                    .bg(color(theme::ACCENT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(zpx(size::SMALL))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color(theme::APP))
-                    .child("L"),
-            )
+            .child(img(programs::logo()).w(zpx(46.)).h(zpx(34.)).flex_none())
             .child(
                 div()
                     .flex_1()

@@ -20,7 +20,7 @@ pub const ICONS: &str = "Symbols Nerd Font";
 // Neutral charcoal surfaces with a trace of Herdr's blue, darkest to lightest:
 // CHROME (left sidebar) < APP (window) < PANE (Files, bars) < BACKDROP
 // (behind the terminals) < RAISED (cards, menus, hover).
-pub const CHROME: u32 = 0x0f1013;
+pub const CHROME: u32 = 0x111215;
 pub const APP: u32 = 0x131417;
 pub const PANE: u32 = 0x18191c;
 pub const BACKDROP: u32 = 0x1d1e22;

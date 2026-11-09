@@ -44,6 +44,19 @@ const PROGRAMS: &[(&[&str], &[u8])] = &[
 /// The icon for anything not listed: other shells and programs.
 const TERMINAL: &[u8] = icon!("terminal.svg");
 
+/// Limora's own logo: the lemur alone, on a transparent background.
+pub(crate) fn logo() -> Arc<Image> {
+    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        let png = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/icons/limora-mark.png"
+        ));
+        Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
+    })
+    .clone()
+}
+
 /// The icon for the program called `name`, or the terminal icon. Each icon
 /// is decoded once and shared.
 pub(crate) fn icon(name: &str) -> Arc<Image> {
