@@ -1,0 +1,291 @@
+//! `Engine::compress` leaves terminal state alone, and engine memory attribution.
+//!
+//! Attribution (ignored): `cargo test --release -p limora-core --test memory -- --ignored --nocapture --test-threads=1`
+
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+
+use std::time::Instant;
+
+use anyhow::Result;
+use limora_core::terminal::{Engine, Event, Size};
+
+const BURST_BYTES: usize = 32 * 1024 * 1024;
+
+fn rss_kib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|r| r.split_whitespace().next())
+        .and_then(|k| k.parse().ok())
+        .unwrap()
+}
+
+fn trim() -> u64 {
+    // SAFETY: malloc_trim has no preconditions.
+    unsafe { nix::libc::malloc_trim(0) };
+    rss_kib()
+}
+
+/// 64-byte lines as a PTY delivers them (`\r\n`), in events of at most 64 KiB.
+fn burst(total: usize) -> Vec<Event> {
+    let line = format!("{}\r\n", "x".repeat(62));
+    let per = 65_536 / line.len();
+    let chunk = line.repeat(per).into_bytes();
+    (0..total / chunk.len())
+        .map(|_| Event::Output(chunk.clone()))
+        .collect()
+}
+
+/// SGR, wrapped lines, a resize, scroll region, tab stops, alternate screen.
+fn varied(round: usize) -> Vec<Event> {
+    let out = |s: String| Event::Output(s.into_bytes());
+    let mut events = vec![
+        out(format!(
+            "\x1b[1;31mred {round}\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[0m \x1b[4mul\x1b[0m\r\n"
+        )),
+        out("w".repeat(200) + "\r\n"),
+        out("\x1b[2;5r\x1b[3g\x1b[1;9H\x1bH\x1b[1;17H\x1bH\x1b[r".into()),
+        out("\x1b[?1049h\x1b[2J\x1b[Halt screen\x1b[?1049l".into()),
+        out("\x1b]2;title\x07\x1b[?25l\x1b[?25h".into()),
+    ];
+    events.push(Event::Resize(
+        Size::new(40 + (round % 3) as u16 * 7, 6).unwrap(),
+    ));
+    events.push(out("after resize ".repeat(12) + "\r\n"));
+    events
+}
+
+fn states(engine: &Engine) -> Result<(String, Vec<u8>)> {
+    Ok((format!("{:?}", engine.view()?), engine.comparison_state()?))
+}
+
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn attribution() -> Result<()> {
+    let events = burst(BURST_BYTES);
+    println!("rss state=start kib={}", rss_kib());
+    let mut engine = Engine::new(Size::new(30, 6)?)?;
+    println!("rss state=engine_new kib={}", rss_kib());
+    let begun = Instant::now();
+    for event in &events {
+        engine.apply(event)?;
+    }
+    println!("apply secs={:.2}", begun.elapsed().as_secs_f64());
+    drop(events);
+    let after = rss_kib();
+    println!("rss state=after_burst kib={after}");
+    println!("rss state=after_burst_trim kib={}", trim());
+    let rows = {
+        let view = engine.view()?;
+        view.text.len()
+    };
+    println!("view_text_len={rows}");
+    let snapshot = engine.snapshot()?;
+    println!("snapshot_bytes={}", snapshot.len());
+    for full in [false, true] {
+        let mut steps = 0;
+        let begun = Instant::now();
+        loop {
+            steps += 1;
+            let r = engine.compress(full)?;
+            if full || format!("{r:?}") != "Pending" || steps > 1_000_000 {
+                println!("compress full={full} result={r:?} steps={steps}");
+                break;
+            }
+        }
+        println!("compress ms={:.1}", begun.elapsed().as_secs_f64() * 1e3);
+        println!("rss state=after_compress full={full} kib={}", rss_kib());
+        println!("rss state=after_compress_trim full={full} kib={}", trim());
+    }
+    let begun = Instant::now();
+    let snapshot2 = engine.snapshot()?;
+    println!(
+        "snapshot_after_compress ms={:.1} equal={}",
+        begun.elapsed().as_secs_f64() * 1e3,
+        snapshot2 == snapshot
+    );
+    println!("rss state=after_snapshot kib={}", rss_kib());
+    println!("rss state=after_snapshot_trim kib={}", trim());
+    let begun = Instant::now();
+    let _ = engine.comparison_state()?;
+    println!(
+        "comparison_state ms={:.1}",
+        begun.elapsed().as_secs_f64() * 1e3
+    );
+    println!("rss state=after_comparison kib={}", rss_kib());
+    println!("rss state=after_comparison_trim kib={}", trim());
+    drop(snapshot);
+    drop(snapshot2);
+    drop(engine);
+    println!("rss state=after_drop kib={}", rss_kib());
+    println!("rss state=after_drop_trim kib={}", trim());
+    Ok(())
+}
+
+/// The worker's owner path without threads: SQLite journal plus engine.
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn session_attribution() -> Result<()> {
+    let events = burst(BURST_BYTES);
+    let dir = tempfile::tempdir()?;
+    let base = rss_kib();
+    let mut session =
+        limora_core::core::Session::create(&dir.path().join("s.db"), Size::new(30, 6)?)?;
+    let begun = Instant::now();
+    for event in &events {
+        session.append(event.clone())?;
+    }
+    println!("session apply secs={:.2}", begun.elapsed().as_secs_f64());
+    drop(events);
+    println!("rss base_with_events={base} after_burst={}", rss_kib());
+    println!("rss after_burst_trim={}", trim());
+    drop(session);
+    println!("rss after_drop={}", rss_kib());
+    println!("rss after_drop_trim={}", trim());
+    Ok(())
+}
+
+/// Pseudo-random printable 62-column lines: a poorly compressible stream.
+fn noisy(total: usize) -> Vec<Event> {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut out = Vec::new();
+    let mut chunk = Vec::new();
+    while out.len() * 65_000 < total {
+        chunk.clear();
+        while chunk.len() + 64 <= 65_536 {
+            for _ in 0..62 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                chunk.push(b'!' + (state % 94) as u8);
+            }
+            chunk.extend_from_slice(b"\r\n");
+        }
+        out.push(Event::Output(chunk.clone()));
+    }
+    out
+}
+
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn noisy_attribution() -> Result<()> {
+    let events = noisy(BURST_BYTES);
+    let base = trim();
+    let mut engine = Engine::new(Size::new(30, 6)?)?;
+    for event in &events {
+        engine.apply(event)?;
+    }
+    println!(
+        "noisy base={base} after_burst={} trim={}",
+        rss_kib(),
+        trim()
+    );
+    let begun = Instant::now();
+    engine.compress(true)?;
+    println!(
+        "noisy compress ms={:.1}",
+        begun.elapsed().as_secs_f64() * 1e3
+    );
+    println!("noisy after_compress={} trim={}", rss_kib(), trim());
+    Ok(())
+}
+
+/// Cost of one `Full` pass over the whole burst, and of periodic passes.
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn compress_cost() -> Result<()> {
+    let events = burst(BURST_BYTES);
+    let mut full = Engine::new(Size::new(30, 6)?)?;
+    for event in &events {
+        full.apply(event)?;
+    }
+    let begun = Instant::now();
+    let result = full.compress(true)?;
+    println!(
+        "full_first result={result:?} ms={:.1} rss={}",
+        begun.elapsed().as_secs_f64() * 1e3,
+        rss_kib()
+    );
+    let mut periodic = Engine::new(Size::new(30, 6)?)?;
+    let mut worst = 0.0_f64;
+    let (mut total, mut passes) = (0.0_f64, 0);
+    for (i, event) in events.iter().enumerate() {
+        periodic.apply(event)?;
+        if i % 64 == 63 {
+            // 64 events is about 4 MiB.
+            let begun = Instant::now();
+            periodic.compress(true)?;
+            let ms = begun.elapsed().as_secs_f64() * 1e3;
+            worst = worst.max(ms);
+            total += ms;
+            passes += 1;
+        }
+    }
+    println!(
+        "periodic_4mib passes={passes} worst_ms={worst:.2} total_ms={total:.1} rss={}",
+        rss_kib()
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn trim_without_compress() -> Result<()> {
+    let events = burst(BURST_BYTES);
+    let mut engine = Engine::new(Size::new(30, 6)?)?;
+    for event in &events {
+        engine.apply(event)?;
+    }
+    drop(events);
+    println!("rss state=after_burst kib={}", rss_kib());
+    println!("rss state=after_burst_trim kib={}", trim());
+    let begun = Instant::now();
+    let snapshot = engine.snapshot()?;
+    println!(
+        "snapshot ms={:.1} bytes={}",
+        begun.elapsed().as_secs_f64() * 1e3,
+        snapshot.len()
+    );
+    println!("rss state=after_snapshot kib={}", rss_kib());
+    drop(snapshot);
+    println!("rss state=after_snapshot_trim kib={}", trim());
+    drop(engine);
+    println!("rss state=after_drop kib={}", rss_kib());
+    println!("rss state=after_drop_trim kib={}", trim());
+    Ok(())
+}
+
+#[test]
+fn compress_keeps_state() -> Result<()> {
+    let mut live = Engine::new(Size::new(30, 6)?)?;
+    let mut reference = Engine::new(Size::new(30, 6)?)?;
+    let mut script = burst(4 * 1024 * 1024);
+    for round in 0..6 {
+        script.extend(varied(round));
+        script.extend(burst(512 * 1024));
+    }
+    for (i, event) in script.iter().enumerate() {
+        live.apply(event)?;
+        reference.apply(event)?;
+        if i % 7 == 0 {
+            live.compress(i % 2 == 0)?;
+            assert_eq!(states(&live)?, states(&reference)?, "event {i}");
+        }
+    }
+    live.compress(true)?;
+    assert_eq!(states(&live)?, states(&reference)?);
+    let mut restored = Engine::restore(&live.snapshot()?)?;
+    assert_eq!(states(&restored)?, states(&live)?);
+    for round in 10..14 {
+        for event in varied(round).iter().chain(&burst(256 * 1024)) {
+            live.apply(event)?;
+            reference.apply(event)?;
+            restored.apply(event)?;
+        }
+        live.compress(true)?;
+        assert_eq!(states(&live)?, states(&reference)?);
+        assert_eq!(states(&restored)?, states(&live)?);
+    }
+    Ok(())
+}

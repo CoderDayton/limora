@@ -96,6 +96,11 @@ impl Session {
         self.store.checkpoint(self.sequence, &bytes)
     }
 
+    /// Release memory held by cold scrollback; the terminal state is unchanged.
+    pub(crate) fn compress(&mut self) -> Result<()> {
+        self.engine.compress(true).map(drop)
+    }
+
     pub fn verify(&mut self) -> Result<()> {
         self.store.verify()
     }

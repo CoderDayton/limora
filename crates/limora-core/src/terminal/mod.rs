@@ -9,7 +9,9 @@ pub mod surface;
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
-use ghostty_vt::terminal::{ClipboardWritePolicy, Mode, Point, PointCoordinate};
+use ghostty_vt::terminal::{
+    ClipboardWritePolicy, CompressionMode, CompressionResult, Mode, Point, PointCoordinate,
+};
 use ghostty_vt::{Terminal, TerminalOptions, snapshot};
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +168,17 @@ impl Engine {
     pub fn set_scrollback_lines(&mut self, lines: Option<usize>) -> Result<()> {
         self.terminal.set_scrollback_max_lines(lines)?;
         Ok(())
+    }
+
+    /// Compress cold scrollback pages; storage only, the logical state is
+    /// untouched. `full` scans every eligible page, else one bounded step.
+    pub fn compress(&mut self, full: bool) -> Result<CompressionResult> {
+        let mode = if full {
+            CompressionMode::Full
+        } else {
+            CompressionMode::Incremental
+        };
+        Ok(self.terminal.compress(mode)?)
     }
 
     pub fn restore(bytes: &[u8]) -> Result<Self> {

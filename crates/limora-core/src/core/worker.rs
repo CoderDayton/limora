@@ -88,6 +88,11 @@ struct PendingInput {
 }
 /// How often to check that the program behind a live status still runs.
 const STATUS_CHECK: Duration = Duration::from_millis(500);
+/// Applied output after which cold scrollback is compressed; each pass only
+/// meets the pages written since the last, so it stays a few milliseconds.
+const COMPRESS_BYTES: usize = 4 << 20;
+/// Output idle this long also triggers a pass, for what is left under the above.
+const COMPRESS_IDLE: Duration = Duration::from_secs(2);
 /// Status changes alone save at most this often, so a program reporting in a
 /// tight loop costs at most 10 commits a second.
 const STATUS_SAVE: Duration = Duration::from_millis(100);
@@ -324,6 +329,8 @@ fn run_inner(
         status_dirty: false,
         saved: Instant::now(),
         cell: (0, 0),
+        uncompressed: 0,
+        output_at: Instant::now(),
     };
     owner.serve()
 }
@@ -366,6 +373,10 @@ struct Owner<'a> {
     saved: Instant,
     /// A cell's size in pixels, from the attached window; 0 until one says.
     cell: (u16, u16),
+    /// Output applied since the last compression pass.
+    uncompressed: usize,
+    /// When output was last applied.
+    output_at: Instant,
 }
 
 impl Owner<'_> {
@@ -380,7 +391,10 @@ impl Owner<'_> {
                 .and_then(|()| self.finish_if_ready())
             {
                 Ok(true) => return Ok(()),
-                Ok(false) => self.paused = None,
+                Ok(false) => {
+                    self.paused = None;
+                    self.reclaim();
+                }
                 Err(error) => {
                     self.paused = Some(format!("{error:#}"));
                     self.nap(Duration::from_millis(100));
@@ -590,6 +604,8 @@ impl Owner<'_> {
         }
         if let Some(bytes) = &self.pending_output {
             let (_, live) = self.session.append_live(Event::Output(bytes.clone()))?;
+            self.uncompressed += bytes.len();
+            self.output_at = Instant::now();
             self.pending_output = None;
             self.signals(live.signals);
             if live.title != self.runtime.title {
@@ -701,6 +717,18 @@ impl Owner<'_> {
             self.reporters.remove(&id);
             self.status_dirty |= self.runtime.status.ended(&id);
         }
+    }
+
+    /// Compress cold scrollback after enough output, or once output pauses.
+    /// Best effort: it changes storage only, so a failure is not a fault.
+    fn reclaim(&mut self) {
+        if self.uncompressed < COMPRESS_BYTES
+            && (self.uncompressed == 0 || self.output_at.elapsed() < COMPRESS_IDLE)
+        {
+            return;
+        }
+        self.uncompressed = 0;
+        let _ = self.session.compress();
     }
 
     fn persist_runtime(&mut self) -> Result<()> {
