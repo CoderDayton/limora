@@ -91,7 +91,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 
 ## Files and the status bar
 
-- **Files** (Ctrl+Shift+E) lists the focused session's current directory with git badges (`M`, `A`, `D`, `U`). Ignored entries are dimmed and folders expand in place. It follows `cd` within about a quarter second and switches with the focused pane. Ctrl+Shift+B hides the sidebar.
+- **Files** (Ctrl+Shift+E) lists the focused session's current directory with git badges (`M`, `A`, `D`, `U`). Ignored entries are dimmed and folders expand in place. Each file shows its type's icon in the type's colour (the `devicons` set, drawn with the built-in Nerd Font); a type it does not know gets a plain file icon. It follows `cd` within about a quarter second and switches with the focused pane. Ctrl+Shift+B hides the sidebar.
 - **The status bar** shows the current directory (shortened to 32 characters; hover for the full path, click to copy it), git branch, changed-file count, any error, and zoom. Its right end shows [plan usage](#plan-usage).
 
 ## Images

@@ -171,7 +171,7 @@ impl Shell {
             .child(div().flex_1().truncate().child(value.to_owned()))
             .child(glyph(
                 if open {
-                    icon::ARROW_UP
+                    icon::CHEVRON_UP
                 } else {
                     icon::CHEVRON_DOWN
                 },

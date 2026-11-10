@@ -25,7 +25,7 @@ pub(super) use card_header::card_header;
 pub(super) use copy_chip::copy_chip;
 pub(super) use dot::dot;
 pub(super) use empty::empty;
-pub(super) use glyph::glyph;
+pub(super) use glyph::{file_glyph, glyph};
 pub(super) use hover_button::hover_button;
 pub(super) use icon_button::icon_button;
 pub(super) use input::{Changed, Input, InputState, search_option_key, search_toggles};

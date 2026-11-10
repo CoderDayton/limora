@@ -55,7 +55,7 @@ impl Shell {
                 )),
             )
             .child(
-                menu_item("space-open", icon::FOLDER, "Open in file manager", false).on_click(
+                menu_item("space-open", icon::REVEAL, "Open in file manager", false).on_click(
                     cx.listener(move |this, _, _, cx| {
                         cx.open_with_system(&reveal);
                         this.space_menu = None;

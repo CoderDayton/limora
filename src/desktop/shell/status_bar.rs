@@ -34,7 +34,7 @@ impl Shell {
                     .child(
                         status_item(theme::WARM)
                             .gap(zpx(4.))
-                            .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::WARM)))
+                            .child(glyph(icon::CHANGES, size::ICON_SMALL, color(theme::WARM)))
                             .child(git.files.to_string()),
                     )
                     .child(

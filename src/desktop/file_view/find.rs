@@ -273,12 +273,12 @@ impl FileView {
                     .child(status),
             )
             .child(
-                button("find-previous", icon::ARROW_UP, "Previous (Shift+Enter)").on_click(
+                button("find-previous", icon::CHEVRON_UP, "Previous (Shift+Enter)").on_click(
                     cx.listener(|this, _, window, cx| this.find_again(false, window, cx)),
                 ),
             )
             .child(
-                button("find-next", icon::ARROW_DOWN, "Next (Enter)")
+                button("find-next", icon::CHEVRON_DOWN, "Next (Enter)")
                     .on_click(cx.listener(|this, _, window, cx| this.find_again(true, window, cx))),
             )
             .child(

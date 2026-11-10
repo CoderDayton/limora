@@ -385,7 +385,11 @@ impl Shell {
                     .text_size(zpx(size::SMALL))
                     .text_color(color(theme::SUBTLE))
                     .hover(|row| row.bg(color(theme::RAISED)))
-                    .child(glyph(icon::FILE, size::ICON, color(theme::MUTED)))
+                    .child(crate::desktop::components::file_glyph(
+                        &path,
+                        size::ICON,
+                        false,
+                    ))
                     .child(div().flex_none().child(name))
                     .child(
                         div()
@@ -435,15 +439,19 @@ impl Shell {
                         ))
                     }),
             )
-            .child(glyph(
-                if entry.directory {
-                    icon::FOLDER
-                } else {
-                    icon::FILE
-                },
-                size::ICON,
-                color(if dim { theme::FAINT } else { theme::MUTED }),
-            ))
+            .child(if entry.directory {
+                glyph(
+                    if entry.expanded {
+                        icon::FOLDER_OPEN
+                    } else {
+                        icon::FOLDER
+                    },
+                    size::ICON,
+                    color(if dim { theme::FAINT } else { theme::MUTED }),
+                )
+            } else {
+                crate::desktop::components::file_glyph(&entry.path, size::ICON, dim)
+            })
             .child(
                 div()
                     .flex_1()

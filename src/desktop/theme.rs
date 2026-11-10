@@ -277,29 +277,40 @@ pub mod icon {
     pub const FOLDER: &str = "hugeicons/folder-01.svg";
     pub const FILE: &str = "hugeicons/file-01.svg";
     pub const BRANCH: &str = "hugeicons/git-branch.svg";
-    pub const CHEVRON_RIGHT: &str = "hugeicons/arrow-right-01.svg";
-    pub const CHEVRON_DOWN: &str = "hugeicons/arrow-down-01.svg";
+    pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
+    pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
+    pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
     pub const AGENT: &str = "hugeicons/robot-01.svg";
     pub const REFRESH: &str = "hugeicons/refresh.svg";
     pub const PLUS: &str = "hugeicons/add-01.svg";
     pub const CLOSE: &str = "hugeicons/cancel-01.svg";
     pub const SPLIT_RIGHT: &str = "hugeicons/layout-2-column.svg";
     pub const SPLIT_DOWN: &str = "hugeicons/layout-2-row.svg";
-    pub const MAXIMIZE: &str = "hugeicons/maximize-01.svg";
-    pub const RESTORE: &str = "hugeicons/minimize-01.svg";
+    pub const MAXIMIZE: &str = "hugeicons/arrow-expand-01.svg";
+    pub const RESTORE: &str = "hugeicons/arrow-shrink-01.svg";
     pub const MORE: &str = "hugeicons/more-horizontal.svg";
     pub const PENCIL: &str = "hugeicons/pencil-edit-01.svg";
     pub const TRASH: &str = "hugeicons/delete-02.svg";
     pub const COPY: &str = "hugeicons/copy-01.svg";
-    pub const ARROW_UP: &str = "hugeicons/arrow-up-01.svg";
-    pub const ARROW_DOWN: &str = "hugeicons/arrow-down-01.svg";
+    pub const ARROW_UP: &str = "hugeicons/arrow-up-02.svg";
+    pub const ARROW_DOWN: &str = "hugeicons/arrow-down-02.svg";
     pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
     pub const SEARCH: &str = "hugeicons/search-01.svg";
     pub const FILTER: &str = "hugeicons/filter-horizontal.svg";
+    /// The funnel: marks a field that narrows a list.
+    pub const FUNNEL: &str = "hugeicons/filter.svg";
+    /// Changed files, as a count.
+    pub const CHANGES: &str = "hugeicons/plus-minus.svg";
+    /// Open something elsewhere: in the editor, or a tab.
+    pub const OPEN: &str = "hugeicons/link-square-02.svg";
+    /// Show something in the file manager.
+    pub const REVEAL: &str = "hugeicons/folder-open.svg";
+    /// A folder expanded in a tree.
+    pub const FOLDER_OPEN: &str = "hugeicons/folder-02.svg";
     pub const COLLAPSE: &str = "hugeicons/unfold-less.svg";
     pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
     pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
-    pub const WINDOW_RESTORE: &str = "hugeicons/copy-01.svg";
+    pub const WINDOW_RESTORE: &str = "hugeicons/change-screen-mode.svg";
     pub const SPINNER: &str = "ui/spinner.svg";
     pub const PIN: &str = "ui/pin.svg";
     pub const DETACH: &str = "ui/detach.svg";
@@ -310,4 +321,35 @@ pub mod icon {
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
     pub const GLOBE: &str = "hugeicons/globe.svg";
     pub const CODE: &str = "hugeicons/source-code.svg";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::icon;
+    use gpui::AssetSource;
+
+    #[test]
+    fn every_named_icon_is_bundled() {
+        let named = [
+            icon::CHEVRON_RIGHT,
+            icon::CHEVRON_DOWN,
+            icon::CHEVRON_UP,
+            icon::ARROW_UP,
+            icon::ARROW_DOWN,
+            icon::MAXIMIZE,
+            icon::RESTORE,
+            icon::WINDOW_RESTORE,
+            icon::FUNNEL,
+            icon::CHANGES,
+            icon::OPEN,
+            icon::REVEAL,
+            icon::FOLDER_OPEN,
+        ];
+        for path in named {
+            let found = super::super::assets::Assets
+                .load(path)
+                .expect("bundled assets load");
+            assert!(found.is_some(), "{path} is not bundled");
+        }
+    }
 }

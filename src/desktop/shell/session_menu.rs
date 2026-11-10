@@ -34,7 +34,7 @@ impl Shell {
             .when(running && !in_tab, |menu| {
                 let selector = selector.clone();
                 menu.child(
-                    item("session-open", icon::TERMINAL, "Open", false).on_click(cx.listener(
+                    item("session-open", icon::OPEN, "Open", false).on_click(cx.listener(
                         move |this, _, window: &mut Window, cx| {
                             this.session_menu = None;
                             this.open(selector.clone(), window, cx);

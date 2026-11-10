@@ -584,7 +584,7 @@ impl ImageView {
                         .child(
                             menu("image-menu", 240.)
                                 .child(
-                                    item("image-reveal", icon::FOLDER, "Open containing folder")
+                                    item("image-reveal", icon::REVEAL, "Open containing folder")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.menu = false;
                                             cx.reveal_path(&this.path);

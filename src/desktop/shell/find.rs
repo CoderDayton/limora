@@ -225,7 +225,7 @@ impl Shell {
         );
         self.text_field(Field::Text, cx)
             .invalid(self.find.error.is_some())
-            .prefix(glyph(icon::SEARCH, size::ICON_SMALL, color(theme::MUTED)))
+            .prefix(glyph(icon::FUNNEL, size::ICON_SMALL, color(theme::MUTED)))
             .suffix(toggles)
     }
 
@@ -339,7 +339,11 @@ impl Shell {
             .rounded(zpx(size::CONTROL_RADIUS))
             .text_size(zpx(size::SMALL))
             .hover(|row| row.bg(color(theme::RAISED)))
-            .child(glyph(icon::FILE, size::ICON, color(theme::MUTED)))
+            .child(crate::desktop::components::file_glyph(
+                &hit.path,
+                size::ICON,
+                false,
+            ))
             .child(marked(&hit.name, text, theme::TEXT))
             .child(folder_label(&hit.folder))
             .into_any_element()
@@ -369,7 +373,11 @@ impl Shell {
             .text_size(zpx(size::SMALL))
             .hover(|row| row.bg(color(theme::RAISED)))
             .child(chevron(("fold", index), !folded, color(theme::FAINT)))
-            .child(glyph(icon::FILE, size::ICON, color(theme::MUTED)))
+            .child(crate::desktop::components::file_glyph(
+                &first.path,
+                size::ICON,
+                false,
+            ))
             .child(
                 div()
                     .flex_none()

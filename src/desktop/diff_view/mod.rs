@@ -537,7 +537,11 @@ impl DiffView {
                 open,
                 color(theme::FAINT),
             ))
-            .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::MUTED)))
+            .child(crate::desktop::components::file_glyph(
+                &diff.path,
+                size::ICON_SMALL,
+                false,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -552,7 +556,7 @@ impl DiffView {
             .child(counts(diff.added, diff.removed))
             .when(diff.badge != Badge::Deleted, |head| {
                 head.child(
-                    icon_button(("diff-open", index), icon::CODE)
+                    icon_button(("diff-open", index), icon::OPEN)
                         .tooltip("Open the file")
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

@@ -36,15 +36,11 @@ impl Render for DraggedFile {
             .font_family(theme::look::font())
             .text_size(zpx(size::BODY))
             .text_color(color(theme::TEXT))
-            .child(glyph(
-                if self.directory {
-                    icon::FOLDER
-                } else {
-                    icon::FILE
-                },
-                size::ICON,
-                color(theme::MUTED),
-            ))
+            .child(if self.directory {
+                glyph(icon::FOLDER, size::ICON, color(theme::MUTED))
+            } else {
+                super::components::file_glyph(&self.path, size::ICON, false)
+            })
             .child(name)
     }
 }

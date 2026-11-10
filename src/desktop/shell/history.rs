@@ -4,7 +4,7 @@
 //! a commit's diff button, opens the diff.
 use super::{Shell, files::badge_tint, format::short_age};
 use crate::desktop::{
-    components::{chevron, glyph, icon_button, label, meta, zpx},
+    components::{chevron, file_glyph, icon_button, label, meta, zpx},
     git_diff::Source,
     git_log::{self, Commit, MAX_COMMITS},
     theme::{self, color, icon, size},
@@ -210,7 +210,7 @@ impl Shell {
         )
         .cursor_pointer()
         .hover(|row| row.bg(color(theme::RAISED)))
-        .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::MUTED)))
+        .child(file_glyph(path, size::ICON_SMALL, false))
         .child(
             div()
                 .flex_none()

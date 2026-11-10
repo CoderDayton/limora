@@ -45,17 +45,22 @@ icons!(
     "folder-01",
     "file-01",
     "git-branch",
-    "arrow-right-01",
-    "arrow-down-01",
-    "arrow-up-01",
+    "arrow-up-02",
+    "arrow-down-02",
     "robot-01",
     "refresh",
     "add-01",
     "cancel-01",
     "layout-2-column",
     "layout-2-row",
-    "maximize-01",
-    "minimize-01",
+    "arrow-expand-01",
+    "arrow-shrink-01",
+    "change-screen-mode",
+    "plus-minus",
+    "filter",
+    "link-square-02",
+    "folder-02",
+    "folder-open",
     "more-horizontal",
     "pencil-edit-01",
     "delete-02",
@@ -69,8 +74,29 @@ icons!(
 );
 
 /// Drawn for the app rather than taken from Hugeicons: a ring with a turning
-/// arc, a pushpin, and a slashed circle.
+/// arc, a pushpin, a slashed circle, and straight chevrons.
 const DRAWN: &[(&str, &[u8])] = &[
+    (
+        "ui/chevron-right.svg",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/ui/chevron-right.svg"
+        )),
+    ),
+    (
+        "ui/chevron-down.svg",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/ui/chevron-down.svg"
+        )),
+    ),
+    (
+        "ui/chevron-up.svg",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/ui/chevron-up.svg"
+        )),
+    ),
     (
         "ui/spinner.svg",
         include_bytes!(concat!(

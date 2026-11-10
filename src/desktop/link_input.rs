@@ -185,7 +185,7 @@ impl TerminalView {
             Target::File { path, .. } => {
                 let folder = path.parent().map(Path::to_path_buf);
                 panel
-                    .child(item("link-edit", icon::CODE, "Open in editor", false))
+                    .child(item("link-edit", icon::OPEN, "Open in editor", false))
                     .child(item(
                         "link-system",
                         icon::FILE,
@@ -194,7 +194,7 @@ impl TerminalView {
                     ))
                     .when_some(folder, |panel, folder| {
                         panel.child(
-                            menu_item("link-reveal", icon::FOLDER, "Show in folder", false)
+                            menu_item("link-reveal", icon::REVEAL, "Show in folder", false)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.open_with_system(&folder);
                                     this.link_menu = None;
