@@ -2,7 +2,10 @@
 //! `limora PATH` sends it what to show and exits when it answers. Each
 //! message is one JSON line, answered by `ok`.
 use super::{Shell, state, tabs::Tab};
-use crate::desktop::workspace::{self, Cwds, Snapshot, State};
+use crate::desktop::{
+    spaces,
+    workspace::{self, Cwds, Snapshot, State},
+};
 use async_channel::{Receiver, Sender};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
@@ -167,6 +170,40 @@ pub(crate) fn folder_session(root: &Path, folder: &Path) -> Option<String> {
     choose(folder, last, &saved.tabs, &snapshot, &closed)
 }
 
+/// The space a launch for `folder` opens. The launcher entry passes `home`
+/// whatever the user was doing, so that alone names no choice and the space
+/// last open wins, if it is still saved and exists; any other folder is the
+/// user's choice.
+fn launch_target(
+    folder: &Path,
+    home: Option<&Path>,
+    last: Option<&Path>,
+    saved: &[PathBuf],
+) -> PathBuf {
+    let implicit = home.is_some_and(|home| home == folder);
+    match last {
+        Some(last) if implicit && saved.iter().any(|path| path == last) && last.is_dir() => {
+            last.to_owned()
+        }
+        _ => folder.to_owned(),
+    }
+}
+
+/// The space a launch for `folder` opens, saved as a space; see
+/// [`launch_target`]. Returns its canonical path.
+pub(crate) fn launch_space(
+    root: &Path,
+    folder: &Path,
+    home: Option<&Path>,
+) -> anyhow::Result<PathBuf> {
+    let folder = folder.canonicalize()?;
+    let home = home.and_then(|home| home.canonicalize().ok());
+    let last = state::load(root).space;
+    let saved = spaces::load(root).paths();
+    let target = launch_target(&folder, home.as_deref(), last.as_deref(), &saved);
+    spaces::add(root, &target)
+}
+
 impl Shell {
     /// Show what later launches send, and bring the window forward.
     pub(super) fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -248,6 +285,55 @@ mod tests {
         let live = |pane: &str| pane == "b";
         assert_eq!(pick(src, Some("a"), &tabs, live).as_deref(), Some("b"));
         assert_eq!(pick(Path::new("/new"), None, &tabs, all), None);
+    }
+
+    #[test]
+    fn only_the_launchers_home_folder_yields_to_the_last_space() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (home, work, gone) = (
+            dir.path().join("home"),
+            dir.path().join("work"),
+            dir.path().join("gone"),
+        );
+        std::fs::create_dir(&home)?;
+        std::fs::create_dir(&work)?;
+        let saved = [home.clone(), work.clone(), gone.clone()];
+        let target =
+            |folder: &Path, last: Option<&Path>| launch_target(folder, Some(&home), last, &saved);
+        // The launcher passes home: the last open space wins.
+        assert_eq!(target(&home, Some(&work)), work);
+        // A folder the user named opens as asked.
+        assert_eq!(target(&work, Some(&home)), work);
+        // Nothing saved, an unsaved or a vanished last space: home.
+        assert_eq!(target(&home, None), home);
+        assert_eq!(target(&home, Some(&gone)), home);
+        assert_eq!(target(&home, Some(&dir.path().join("other"))), home);
+        assert_eq!(launch_target(&home, None, Some(&work), &saved), home);
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_saves_and_returns_the_space_it_opens() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("root");
+        let (home, work) = (dir.path().join("home"), dir.path().join("work"));
+        for folder in [&root, &home, &work] {
+            std::fs::create_dir(folder)?;
+        }
+        let work = work.canonicalize()?;
+        // First launch from the launcher: home, which becomes a space.
+        let first = launch_space(&root, &home, Some(&home))?;
+        assert_eq!(first, home.canonicalize()?);
+        launch_space(&root, &work, Some(&home))?;
+        let mut saved = state::load(&root);
+        saved.space = Some(work.clone());
+        state::write(&root, &state::encode(&saved)?)?;
+        assert_eq!(launch_space(&root, &home, Some(&home))?, work);
+        assert_eq!(
+            launch_space(&root, &home.join("../home"), Some(&home))?,
+            work
+        );
+        Ok(())
     }
 
     #[test]

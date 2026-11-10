@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use limora::core::{
+use limora_core::core::{
     Session,
     attach::Replica,
     coordinator::{
@@ -17,7 +17,7 @@ use limora::core::{
     },
     worker::protocol::{self, Request as WorkerRequest},
 };
-use limora::terminal::{Event, Size};
+use limora_core::terminal::{Event, Size};
 use serde_json::Value;
 
 struct Harness {
@@ -27,8 +27,15 @@ struct Harness {
 
 impl Harness {
     fn new() -> Result<Self> {
+        Self::with_config(None)
+    }
+    /// A coordinator whose root holds `core.json` with `config`.
+    fn with_config(config: Option<&str>) -> Result<Self> {
         let root = tempfile::tempdir()?;
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        if let Some(config) = config {
+            std::fs::write(root.path().join("core.json"), config)?;
+        }
         let core = spawn_core(root.path())?;
         let harness = Self { root, core };
         wait(|| Ok(coordinator::request(harness.root.path(), Request::List).is_ok()))?;
@@ -96,7 +103,7 @@ impl Drop for Harness {
 }
 
 fn spawn_core(root: &Path) -> Result<Child> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_limora"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_lc"))
         .arg("core")
         .arg(root)
         .stdout(Stdio::null())
@@ -189,7 +196,7 @@ fn discovery_and_retry_do_not_duplicate_workers_across_core_restarts() -> Result
         protocol::request(&directory, WorkerRequest::Status)?["process"]["child_pid"],
         original["process"]["child_pid"]
     );
-    let second_core = Command::new(env!("CARGO_BIN_EXE_limora"))
+    let second_core = Command::new(env!("CARGO_BIN_EXE_lc"))
         .arg("core")
         .arg(harness.root.path())
         .output()?;
@@ -219,6 +226,152 @@ fn many_attached_panes_leave_room_for_requests() -> Result<()> {
     let mut late = harness.attach(&id, None, false, None)?;
     ready(&mut late, &mut Replica::default())?;
     Ok(())
+}
+
+/// A session that stores exactly `count` raw input bytes in `out`.
+fn store_script(out: &Path, count: usize) -> String {
+    format!(
+        "stty raw -echo; printf 'ready\\n'; head -c {count} > {}; printf 'stored\\n'; sleep 30",
+        out.display()
+    )
+}
+
+fn controller(harness: &Harness, id: &str) -> Result<(UnixStream, String)> {
+    let mut stream = harness.attach(id, None, true, None)?;
+    let token = ready(&mut stream, &mut Replica::default())?.context("token")?;
+    Ok((stream, token))
+}
+
+#[test]
+fn a_large_paste_through_the_coordinator_arrives_byte_exact() -> Result<()> {
+    let harness = Harness::new()?;
+    let out = tempfile::tempdir()?;
+    let file = out.path().join("pasted.bin");
+    const SIZE: usize = 200 * 1024;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        &store_script(&file, SIZE),
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    let (_stream, token) = controller(&harness, &id)?;
+    let bytes: Vec<u8> = (0..SIZE).map(|i| (i * 31 % 251) as u8).collect();
+    send(&harness, &id, &token, &bytes)?;
+    wait(|| Ok(std::fs::read(&file).is_ok_and(|stored| stored.len() == SIZE)))?;
+    assert!(std::fs::read(&file)? == bytes, "stored input differs");
+    Ok(())
+}
+
+#[test]
+fn a_request_of_two_megabytes_is_read_whole() -> Result<()> {
+    let harness = Harness::new()?;
+    let out = tempfile::tempdir()?;
+    let file = out.path().join("big.bin");
+    // 0xFF is `255,` in JSON: 600 KiB makes a frame of about 2.4 MB.
+    const SIZE: usize = 600 * 1024;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        &store_script(&file, SIZE),
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    let (_stream, token) = controller(&harness, &id)?;
+    send(&harness, &id, &token, &vec![0xFF; SIZE])?;
+    wait(|| Ok(std::fs::read(&file).is_ok_and(|stored| stored.len() == SIZE)))?;
+    Ok(())
+}
+
+#[test]
+fn a_claimed_16_mib_request_that_never_arrives_is_dropped_at_the_deadline() -> Result<()> {
+    let harness = Harness::new()?;
+    let mut stalled = UnixStream::connect(harness.root.path().join("core.sock"))?;
+    stalled.write_all(&(16_u32 << 20).to_be_bytes())?;
+    stalled.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let started = Instant::now();
+    // The coordinator keeps answering while the claim stalls.
+    coordinator::request(harness.root.path(), Request::List)?;
+    ensure!(
+        started.elapsed() < Duration::from_secs(1),
+        "stalled behind a claim"
+    );
+    match wire::read::<Packet>(&mut stalled, false)? {
+        Packet::Error { message } => ensure!(message.contains("deadline"), "{message}"),
+        other => anyhow::bail!("unexpected {other:?}"),
+    }
+    // 250 ms plus 125 ms per MiB claimed.
+    let elapsed = started.elapsed();
+    ensure!(
+        elapsed >= Duration::from_secs(2) && elapsed < Duration::from_secs(4),
+        "dropped after {elapsed:?}"
+    );
+    coordinator::request(harness.root.path(), Request::List)?;
+    Ok(())
+}
+
+#[test]
+fn a_burst_under_small_queue_limits_reaches_every_viewer_complete_and_in_order() -> Result<()> {
+    const LINES: usize = 400_000;
+    let harness = Harness::with_config(Some(
+        r#"{ "viewer_queue_bytes": 1048576, "memory_budget": 67108864 }"#,
+    ))?;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        &format!(
+            "stty -echo; printf 'ready\\n'; IFS= read -r go; seq 1 {LINES}; printf 'END-MARK\\n'; sleep 30"
+        ),
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    let (lead, token) = controller(&harness, &id)?;
+    let mut viewers = vec![];
+    for _ in 0..3 {
+        let mut stream = harness.attach(&id, None, false, None)?;
+        ready(&mut stream, &mut Replica::default())?;
+        viewers.push(stream);
+    }
+    viewers.push(lead);
+    let mut expected = String::new();
+    for line in 1..=LINES {
+        expected.push_str(&format!("{line}\r\n"));
+    }
+    expected.push_str("END-MARK\r\n");
+    std::thread::scope(|scope| -> Result<()> {
+        let handles: Vec<_> = viewers
+            .into_iter()
+            .map(|mut stream| {
+                let expected = &expected;
+                scope.spawn(move || -> Result<()> {
+                    let (mut bytes, mut last) = (Vec::new(), None);
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    // A snapshot taken before the prompt commits streams it too.
+                    while bytes.strip_prefix(b"ready\r\n").unwrap_or(&bytes).len() < expected.len()
+                    {
+                        ensure!(Instant::now() < deadline, "burst did not arrive");
+                        if let Packet::Event { event } = wire::read::<Packet>(&mut stream, false)? {
+                            if let Some(last) = last {
+                                ensure!(event.sequence == last + 1, "sequence gap");
+                            }
+                            last = Some(event.sequence);
+                            if let Event::Output(chunk) = event.event {
+                                bytes.extend(chunk);
+                            }
+                        }
+                    }
+                    let body = bytes.strip_prefix(b"ready\r\n").unwrap_or(&bytes);
+                    ensure!(body == expected.as_bytes(), "output differs");
+                    Ok(())
+                })
+            })
+            .collect();
+        send(&harness, &id, &token, b"go\n")?;
+        for handle in handles {
+            handle.join().unwrap()?;
+        }
+        Ok(())
+    })
 }
 
 #[test]
@@ -270,7 +423,7 @@ fn damaged_recordings_do_not_hide_healthy_sessions() -> Result<()> {
 fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755))?;
-    let rejected = Command::new(env!("CARGO_BIN_EXE_limora"))
+    let rejected = Command::new(env!("CARGO_BIN_EXE_lc"))
         .arg("core")
         .arg(root.path())
         .output()?;
@@ -279,7 +432,7 @@ fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()>
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
     let socket = root.path().join("core.sock");
     std::fs::write(&socket, b"preserve")?;
-    let rejected = Command::new(env!("CARGO_BIN_EXE_limora"))
+    let rejected = Command::new(env!("CARGO_BIN_EXE_lc"))
         .arg("core")
         .arg(root.path())
         .output()?;
@@ -532,7 +685,7 @@ struct JsonClient {
 
 impl JsonClient {
     fn new(root: &Path, id: &str) -> Result<Self> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_limora"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_lc"))
             .args(["attach", root.to_str().unwrap(), id, "--json"])
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -638,6 +791,38 @@ fn directory_selected_json_client_reconnects_despite_duplicate_session_uuids() -
     Ok(())
 }
 
+#[test]
+fn recordings_sharing_a_session_id_stream_their_own_content() -> Result<()> {
+    let harness = Harness::new()?;
+    let started = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        r"stty -echo; printf 'original\n'; IFS= read -r stop",
+    )?;
+    let id = started["session_id"].as_str().unwrap();
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    wait(|| {
+        Ok(Session::open_read_only(&directory.join("session.db"))?
+            .view()?
+            .terminal
+            .text
+            .contains("original"))
+    })?;
+    duplicate_recording(harness.root.path(), id)?;
+    let name = directory.file_name().unwrap().to_str().unwrap();
+    // The first stream stays open so its hub is still registered.
+    let mut first = harness.attach(name, None, false, None)?;
+    let mut replica = Replica::default();
+    ready(&mut first, &mut replica)?;
+    assert!(replica.view()?.text.contains("original"));
+    let mut second = harness.attach("duplicate", None, false, None)?;
+    let mut other = Replica::default();
+    ready(&mut second, &mut other)?;
+    let text = other.view()?.text;
+    assert!(text.contains("different recording"), "{text}");
+    assert!(!text.contains("original"), "{text}");
+    Ok(())
+}
+
 fn duplicate_recording(root: &Path, id: &str) -> Result<()> {
     let duplicate = root.join("duplicate");
     std::fs::create_dir(&duplicate)?;
@@ -663,7 +848,7 @@ impl PtyClient {
             pixel_width: 0,
             pixel_height: 0,
         })?;
-        let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_limora"));
+        let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_lc"));
         command.arg("attach");
         command.arg(root);
         command.arg(selector);
@@ -762,7 +947,7 @@ fn directory_selected_interactive_controls_survive_reconnect_and_detach() -> Res
 
 #[test]
 fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> {
-    use limora::core::client::Client;
+    use limora_core::core::client::Client;
     let mut harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(),
         r#"stty -echo; printf 'ready\n'; while IFS= read -r line; do [ "$line" = stop ] && break; printf 'received:%s\n' "$line"; done"#)?;
@@ -836,7 +1021,7 @@ fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> 
 
 #[test]
 fn native_client_accepts_keystrokes_faster_than_round_trips() -> Result<()> {
-    use limora::core::client::Client;
+    use limora_core::core::client::Client;
     let harness = Harness::new()?;
     let started = harness.start(
         &uuid::Uuid::new_v4().to_string(),
@@ -887,7 +1072,7 @@ fn bounded_requests_give_up_on_a_stalled_coordinator() -> Result<()> {
 
 #[test]
 fn native_client_controls_do_not_block_the_ui_on_a_stopped_worker() -> Result<()> {
-    use limora::core::client::Client;
+    use limora_core::core::client::Client;
     let harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
     let mut paused = PausedWorkers(Vec::new());
@@ -905,5 +1090,44 @@ fn native_client_controls_do_not_block_the_ui_on_a_stopped_worker() -> Result<()
         start.elapsed() < Duration::from_millis(500),
         "UI calls waited for worker I/O"
     );
+    Ok(())
+}
+
+#[test]
+fn many_viewers_share_one_recording_and_a_stalled_one_costs_nothing() -> Result<()> {
+    let harness = Harness::new()?;
+    let id = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        "IFS= read -r go; i=0; while [ $i -lt 4000 ]; do echo line-$i-0123456789abcdef0123456789abcdef; i=$((i+1)); done; echo done-marker; IFS= read -r stop",
+    )?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    // Viewers that never read their sockets.
+    let _stalled: Vec<UnixStream> = (0..16)
+        .map(|_| harness.attach(&id, None, false, None))
+        .collect::<Result<_>>()?;
+    let mut readers = Vec::new();
+    for _ in 0..48 {
+        readers.push(harness.attach(&id, None, false, None)?);
+    }
+    let mut controller = harness.attach(&id, None, true, None)?;
+    let token = ready(&mut controller, &mut Replica::default())?.context("token")?;
+    send(&harness, &id, &token, b"go\n")?;
+    // Requests keep answering while the burst streams to 64 viewers.
+    let start = Instant::now();
+    coordinator::request(harness.root.path(), Request::List)?;
+    ensure!(
+        start.elapsed() < Duration::from_secs(2),
+        "listing stalled under load"
+    );
+    for mut reader in readers {
+        let mut replica = Replica::default();
+        until(&mut reader, &mut replica, |replica| {
+            replica
+                .view()
+                .is_ok_and(|view| view.text.contains("done-marker"))
+        })?;
+    }
     Ok(())
 }

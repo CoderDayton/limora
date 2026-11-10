@@ -5,12 +5,13 @@ pub mod protocol;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -22,11 +23,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Session;
+use crate::limits::limits;
 use crate::terminal::{
     Event, Size,
     status::{self, Records},
 };
-use protocol::{MAX_INPUT, Request};
+use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
 
 const DATABASE: &str = "session.db";
 /// Per-session markers Claude Code sets in its children. A shell must not
@@ -45,7 +47,45 @@ const INHERITED_SESSION_VARS: [&str; 10] = [
     "CLAUDE_PID",
 ];
 const IO_INTERVAL: Duration = Duration::from_millis(10);
-const MAX_REPLIES: usize = 256 * 1024;
+/// Wait between attempts to write queued input while the PTY is full.
+const INPUT_POLL: Duration = Duration::from_millis(1);
+/// Most bytes written for the front input per owner loop, so control and
+/// output are not starved by a PTY that drains as fast as it is filled.
+const INPUT_BURST: usize = 256 << 10;
+/// PTY chunks in flight between the reader thread and the owner; a full
+/// channel blocks the reader, which is the backpressure.
+const OUTPUT_QUEUE: usize = 8;
+/// Control requests queued for the owner; more are answered "busy".
+const CONTROL_QUEUE: usize = 16;
+/// Control connections served at once, so a stalled client costs its own
+/// timeouts and no more.
+const CONTROL_CONNECTIONS: usize = 8;
+/// How long a connection waits for the owner's answer, inputs aside.
+const CONTROL_REPLY: Duration = Duration::from_secs(10);
+
+/// What the PTY reader thread hands the owner.
+enum Output {
+    /// Bytes read, with the group credited with them (see [`FrontGroup`]).
+    Chunk(Vec<u8>, Option<i32>),
+    Eof,
+    Failed(String),
+}
+
+type Job = (Request, mpsc::SyncSender<Result<Value>>);
+
+/// An input the PTY has not fully taken. Its receipt stays `uncertain` until
+/// the outcome is known.
+struct PendingInput {
+    id: String,
+    receipt: Value,
+    bytes: Vec<u8>,
+    written: usize,
+    /// When it reached the front of the queue, for [`INPUT_CAP`].
+    front_since: Option<Instant>,
+    /// When the PTY last accepted a byte of it, or it reached the front.
+    progress: Instant,
+    reply: mpsc::SyncSender<Result<Value>>,
+}
 /// How often to check that the program behind a live status still runs.
 const STATUS_CHECK: Duration = Duration::from_millis(500);
 /// Status changes alone save at most this often, so a program reporting in a
@@ -82,8 +122,9 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
     }
     ensure!(!command[0].is_empty(), "empty command");
     ensure!(
-        serde_json::to_vec(&(&cwd, &command))?.len() <= 8 * 1024,
-        "worker command and directory exceed the prototype's control-message budget"
+        serde_json::to_vec(&(&cwd, &command))?.len() <= limits().worker_config,
+        "worker command and directory exceed the {}-byte control-message budget (raise worker_config in core.json)",
+        limits().worker_config
     );
     let parent = directory
         .parent()
@@ -119,6 +160,7 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
         .arg(size.rows.to_string())
         .arg("--")
         .args(&command)
+        .env(crate::limits::ENV, crate::limits::to_env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log)
@@ -207,7 +249,6 @@ fn run_inner(
 ) -> Result<()> {
     let listener = UnixListener::bind(directory.join("worker.sock"))?;
     let _socket = SocketGuard(directory.join("worker.sock"));
-    listener.set_nonblocking(true)?;
     let pair = portable_pty::native_pty_system().openpty(pty_size(size, (0, 0)))?;
     let master = pair.master;
     let raw = master
@@ -245,15 +286,31 @@ fn run_inner(
         "child_pid": runtime.child_pid, "database": directory.join(DATABASE), "directory": directory })
     );
     io::stdout().flush()?;
+    let seen_group = Arc::new(AtomicI32::new(0));
+    // One token wakes the owner; the reader and control threads send it after
+    // queueing, the owner checks both queues after every wake or timeout.
+    let (wake, woken) = mpsc::sync_channel::<()>(1);
+    let output = spawn_reader(
+        reader,
+        raw,
+        runtime.child_pid.and_then(|pid| i32::try_from(pid).ok()),
+        seen_group.clone(),
+        wake.clone(),
+    )?;
+    let requests = spawn_control(listener, wake)?;
     let mut owner = Owner {
         session,
         runtime,
         master,
-        reader,
         writer,
         child: &mut child,
+        output,
+        requests,
+        wake: woken,
+        pending_input: VecDeque::new(),
+        queued_input: 0,
         pending_output: None,
-        replies: VecDeque::new(),
+        replies: VecDeque::with_capacity(4096),
         pending_receipt: None,
         paused: None,
         eof: false,
@@ -262,22 +319,31 @@ fn run_inner(
         final_checkpoint_saved: false,
         reporters: HashMap::new(),
         read_group: None,
-        seen_group: None,
+        seen_group,
         checked: Instant::now(),
         status_dirty: false,
         saved: Instant::now(),
         cell: (0, 0),
     };
-    owner.serve(listener)
+    owner.serve()
 }
 
 struct Owner<'a> {
     session: &'a mut Session,
     runtime: &'a mut Runtime,
     master: Box<dyn MasterPty + Send>,
-    reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     child: &'a mut ManagedChild,
+    /// Chunks from the PTY reader thread, in read order.
+    output: mpsc::Receiver<Output>,
+    /// Requests from the control threads.
+    requests: mpsc::Receiver<Job>,
+    /// Wakes the owner when either queue gained something.
+    wake: mpsc::Receiver<()>,
+    /// Inputs awaiting the PTY, oldest first; bytes are written at most once.
+    pending_input: VecDeque<PendingInput>,
+    /// Total length of `pending_input`, capped at `max_input`.
+    queued_input: usize,
     pending_output: Option<Vec<u8>>,
     replies: VecDeque<u8>,
     pending_receipt: Option<Value>,
@@ -291,8 +357,9 @@ struct Owner<'a> {
     reporters: HashMap<String, i32>,
     /// The group credited with the output being applied.
     read_group: Option<i32>,
-    /// The last group other than the session's seen in front.
-    seen_group: Option<i32>,
+    /// The last group other than the session's seen in front, 0 for none;
+    /// the reader thread sets it, a shell prompt clears it.
+    seen_group: Arc<AtomicI32>,
     checked: Instant,
     /// Status changed since the runtime was last saved.
     status_dirty: bool,
@@ -302,29 +369,213 @@ struct Owner<'a> {
 }
 
 impl Owner<'_> {
-    fn serve(&mut self, listener: UnixListener) -> Result<()> {
+    /// Control first, then housekeeping, then at most one output chunk, so
+    /// requests wait for one apply at most.
+    fn serve(&mut self) -> Result<()> {
         loop {
-            match self.tick().and_then(|()| self.finish_if_ready()) {
+            self.drain_requests();
+            match self
+                .tick()
+                .map(|()| self.pump_input())
+                .and_then(|()| self.finish_if_ready())
+            {
                 Ok(true) => return Ok(()),
                 Ok(false) => self.paused = None,
-                Err(error) => self.paused = Some(format!("{error:#}")),
-            }
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                    stream.set_write_timeout(Some(Duration::from_millis(250)))?;
-                    let result = self.control(&mut stream);
-                    // Disconnecting or malformed clients must not end a session.
-                    let _ = protocol::respond(&mut stream, result);
+                Err(error) => {
+                    self.paused = Some(format!("{error:#}"));
+                    self.nap(Duration::from_millis(100));
+                    continue;
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error.into()),
             }
-            std::thread::sleep(if self.paused.is_some() {
-                Duration::from_millis(100)
+            if self.pending_output.is_some() {
+                continue;
+            }
+            if self.eof || self.replies.len() >= limits().max_replies / 2 {
+                self.nap(self.interval());
+                continue;
+            }
+            match self.output.try_recv() {
+                Ok(Output::Chunk(bytes, group)) => {
+                    self.pending_output = Some(bytes);
+                    self.read_group = group;
+                }
+                Ok(Output::Eof) | Err(mpsc::TryRecvError::Disconnected) => self.eof = true,
+                Ok(Output::Failed(message)) => {
+                    eprintln!("PTY read failed: {message}");
+                    self.eof = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => self.nap(self.interval()),
+            }
+        }
+    }
+
+    /// Poll promptly while input waits for the PTY.
+    fn interval(&self) -> Duration {
+        if self.pending_input.is_empty() {
+            IO_INTERVAL
+        } else {
+            INPUT_POLL
+        }
+    }
+
+    fn drain_requests(&mut self) {
+        while let Ok(job) = self.requests.try_recv() {
+            self.answer(job);
+        }
+    }
+
+    /// Wait up to `duration` for a wake; the caller's loop then checks both
+    /// queues, so a token consumed here never hides work.
+    fn nap(&mut self, duration: Duration) {
+        let _ = self.wake.recv_timeout(duration);
+    }
+
+    fn answer(&mut self, (request, reply): Job) {
+        match request {
+            Request::Input { id, bytes } => self.input(id, bytes, reply),
+            // The connection may have timed out and left.
+            request => {
+                let _ = reply.send(self.control(request));
+            }
+        }
+    }
+
+    /// Accept an input: the reply goes out now on refusal or a full write,
+    /// else when the queue has delivered it or its deadline passed.
+    fn input(&mut self, id: String, bytes: Vec<u8>, reply: mpsc::SyncSender<Result<Value>>) {
+        match self.begin_input(id, bytes, &reply) {
+            Ok(Some(receipt)) => {
+                let _ = reply.send(Ok(receipt));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+
+    fn begin_input(
+        &mut self,
+        id: String,
+        bytes: Vec<u8>,
+        reply: &mpsc::SyncSender<Result<Value>>,
+    ) -> Result<Option<Value>> {
+        ensure!(self.paused.is_none(), "worker is paused: {:?}", self.paused);
+        ensure!(!self.exited && !self.eof, "process has ended");
+        uuid::Uuid::parse_str(&id).context("input request id must be a UUID")?;
+        let max = limits().max_input;
+        ensure!(
+            !bytes.is_empty() && bytes.len() <= max,
+            "input must contain 1..={max} bytes"
+        );
+        if let Some(receipt) = self.session.input_receipt(&id)? {
+            return Ok(Some(receipt));
+        }
+        ensure!(
+            self.replies.is_empty(),
+            "terminal replies are pending; input was not written"
+        );
+        ensure!(
+            self.queued_input + bytes.len() <= max,
+            "input queue is full; input was not written"
+        );
+        let receipt = json!({ "request_id": id, "requested_bytes": bytes.len(), "written_bytes": null, "delivery": "uncertain" });
+        // A crash between a write and its recorded outcome must not cause
+        // input to be resent: the receipt is durable before the first byte
+        // and stays `uncertain` until the outcome is known. Reusing an ID
+        // returns its receipt.
+        self.session.set_input_receipt(&id, &receipt)?;
+        self.queued_input += bytes.len();
+        self.pending_input.push_back(PendingInput {
+            id,
+            receipt,
+            bytes,
+            written: 0,
+            front_since: None,
+            progress: Instant::now(),
+            reply: reply.clone(),
+        });
+        self.pump_input();
+        Ok(None)
+    }
+
+    /// Write what the PTY accepts to the oldest input, then settle it once
+    /// it is complete, its deadline passed, or the program ended. Later
+    /// inputs wait behind it, so order holds.
+    fn pump_input(&mut self) {
+        while let Some(front) = self.pending_input.front_mut() {
+            if self.pending_receipt.is_some() {
+                return;
+            }
+            let ended = self.exited || self.eof;
+            let now = Instant::now();
+            let front_since = *front.front_since.get_or_insert(now);
+            if front_since == now {
+                front.progress = now;
+            }
+            let mut budget = INPUT_BURST;
+            let mut failure = None;
+            // A terminal reply must not land inside input: tick holds them back.
+            while !ended && front.written < front.bytes.len() && budget > 0 {
+                let end = front.bytes.len().min(front.written + budget);
+                match self.writer.write(&front.bytes[front.written..end]) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        front.written += count;
+                        front.progress = Instant::now();
+                        budget -= count;
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+            let complete = front.written == front.bytes.len();
+            let now = Instant::now();
+            let expired = ended
+                || now.duration_since(front.progress) >= INPUT_STALL
+                || now.duration_since(front_since) >= INPUT_CAP;
+            if failure.is_none() && !complete && !expired {
+                return;
+            }
+            let Some(mut settled) = self.pending_input.pop_front() else {
+                return;
+            };
+            self.queued_input -= settled.bytes.len();
+            if let Some(error) = failure {
+                // Bytes may be in the PTY: the receipt stays `uncertain`.
+                let _ = settled.reply.send(Err(anyhow::Error::from(error).context(
+                    "input delivery is uncertain; query its receipt instead of retrying",
+                )));
+                continue;
+            }
+            let count = settled.written;
+            settled.receipt["written_bytes"] = json!(count);
+            settled.receipt["delivery"] = json!(if complete {
+                "written"
+            } else if count == 0 {
+                "not_written"
             } else {
-                IO_INTERVAL
+                "partial"
             });
+            self.pending_receipt = Some(settled.receipt.clone());
+            let saved = self
+                .session
+                .set_input_receipt(&settled.id, &settled.receipt)
+                .context("input may have been written; inspect its receipt");
+            if saved.is_ok() {
+                self.pending_receipt = None;
+            }
+            let _ = settled.reply.send(saved.map(|()| settled.receipt));
         }
     }
 
@@ -347,7 +598,7 @@ impl Owner<'_> {
             }
             for reply in live.replies {
                 ensure!(
-                    self.replies.len() + reply.len() <= MAX_REPLIES,
+                    self.replies.len() + reply.len() <= limits().max_replies,
                     "terminal reply queue exceeded limit"
                 );
                 self.replies.extend(reply);
@@ -355,30 +606,13 @@ impl Owner<'_> {
         }
         self.check_reporter();
         self.sync_size()?;
-        if !self.replies.is_empty() && !self.eof {
+        if !self.replies.is_empty() && !self.eof && self.pending_input.is_empty() {
             let bytes = self.replies.make_contiguous();
             match self.writer.write(bytes) {
                 Ok(count) => {
                     self.replies.drain(..count);
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        if !self.eof && self.replies.len() < MAX_REPLIES / 2 {
-            let mut buffer = [0; 4096];
-            match self.reader.read(&mut buffer) {
-                Ok(0) => self.eof = true,
-                Ok(count) => {
-                    self.pending_output = Some(buffer[..count].to_vec());
-                    self.read_group = self.front_group();
-                }
-                Err(error)
-                    if error.kind() == io::ErrorKind::WouldBlock
-                        || error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) if cfg!(target_os = "linux") && error.raw_os_error() == Some(5) => {
-                    self.eof = true
-                }
                 Err(error) => return Err(error.into()),
             }
         }
@@ -396,29 +630,12 @@ impl Owner<'_> {
         Ok(())
     }
 
-    /// The group credited with output just read: the one in front, or, with
-    /// the session's own group back in front, the program last seen there.
-    /// Output written just before an exit is often read after it. The
-    /// session's own group is never credited; its statuses end with it or at
-    /// a prompt.
-    fn front_group(&mut self) -> Option<i32> {
-        let own = self
-            .runtime
-            .child_pid
-            .and_then(|pid| i32::try_from(pid).ok());
-        let front = self
-            .master
-            .process_group_leader()
-            .filter(|group| *group > 0);
-        if front.is_some() && front != own {
-            self.seen_group = front;
-            return front;
-        }
-        self.seen_group
-    }
-
     fn finish_if_ready(&mut self) -> Result<bool> {
-        if !self.eof || !self.exited || self.pending_output.is_some() {
+        if !self.eof
+            || !self.exited
+            || self.pending_output.is_some()
+            || !self.pending_input.is_empty()
+        {
             return Ok(false);
         }
         if !self.final_checkpoint_saved {
@@ -453,7 +670,7 @@ impl Owner<'_> {
                 }
                 status::Signal::Prompt => {
                     self.reporters.clear();
-                    self.seen_group = None;
+                    self.seen_group.store(0, Ordering::Relaxed);
                     self.runtime.status.program_ended()
                 }
                 status::Signal::Reset => {
@@ -511,16 +728,7 @@ impl Owner<'_> {
         Ok(())
     }
 
-    fn control(&mut self, stream: &mut UnixStream) -> Result<Value> {
-        #[cfg(target_os = "linux")]
-        {
-            use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
-            ensure!(
-                getsockopt(stream, PeerCredentials)?.uid() == nix::unistd::getuid().as_raw(),
-                "worker peer belongs to a different user"
-            );
-        }
-        let request = protocol::receive(stream)?;
+    fn control(&mut self, request: Request) -> Result<Value> {
         if matches!(request, Request::Status) {
             return Ok(
                 json!({ "connected": true, "session_id": self.session.id(), "committed_sequence": self.session.sequence(),
@@ -540,46 +748,7 @@ impl Owner<'_> {
         ensure!(self.paused.is_none(), "worker is paused: {:?}", self.paused);
         ensure!(!self.exited && !self.eof, "process has ended");
         match request {
-            Request::Input { id, bytes } => {
-                uuid::Uuid::parse_str(&id).context("input request id must be a UUID")?;
-                ensure!(
-                    !bytes.is_empty() && bytes.len() <= MAX_INPUT,
-                    "input must contain 1..={MAX_INPUT} bytes"
-                );
-                if let Some(receipt) = self.session.input_receipt(&id)? {
-                    return Ok(receipt);
-                }
-                ensure!(
-                    self.replies.is_empty(),
-                    "terminal replies are pending; input was not written"
-                );
-                let mut receipt = json!({ "request_id": id, "requested_bytes": bytes.len(), "written_bytes": null, "delivery": "uncertain" });
-                // A crash between the syscall and its recorded outcome must not
-                // cause input to be resent. Reusing an ID returns its receipt.
-                self.session.set_input_receipt(&id, &receipt)?;
-                let count =
-                    match self.writer.write(&bytes) {
-                        Ok(count) => count,
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => 0,
-                        Err(error) => return Err(error).context(
-                            "input delivery is uncertain; query its receipt instead of retrying",
-                        ),
-                    };
-                receipt["written_bytes"] = json!(count);
-                receipt["delivery"] = json!(if count == bytes.len() {
-                    "written"
-                } else if count == 0 {
-                    "not_written"
-                } else {
-                    "partial"
-                });
-                self.pending_receipt = Some(receipt.clone());
-                self.session
-                    .set_input_receipt(&id, &receipt)
-                    .context("input may have been written; inspect its receipt")?;
-                self.pending_receipt = None;
-                Ok(receipt)
-            }
+            // Input is queued by `input`, never answered here.
             Request::Resize { size } => {
                 size.validate()?;
                 self.runtime.resize_pending = true;
@@ -608,6 +777,194 @@ impl Owner<'_> {
             _ => bail!("unsupported worker operation"),
         }
     }
+}
+
+/// Read the PTY on its own thread: wait for readability, read up to one
+/// event's worth, sample the foreground group, and queue the chunk. The full
+/// queue blocks this thread, so a slow owner slows the program, not memory.
+fn spawn_reader(
+    mut reader: Box<dyn Read + Send>,
+    raw: RawFd,
+    own: Option<i32>,
+    seen: Arc<AtomicI32>,
+    wake: mpsc::SyncSender<()>,
+) -> Result<mpsc::Receiver<Output>> {
+    let (sender, receiver) = mpsc::sync_channel(OUTPUT_QUEUE);
+    std::thread::Builder::new()
+        .name("pty-reader".into())
+        .spawn(move || {
+            let mut buffer = vec![0; crate::terminal::MAX_OUTPUT_BYTES];
+            loop {
+                wait_readable(raw, 1000);
+                // Merge what arrives within one IO_INTERVAL into a single
+                // event, so many tiny writes do not become many journal
+                // events (each is also a frame to every viewer).
+                let (mut length, mut end) = (0, None);
+                let started = Instant::now();
+                loop {
+                    match reader.read(&mut buffer[length..]) {
+                        Ok(0) => end = Some(Output::Eof),
+                        Ok(count) => length += count,
+                        Err(error)
+                            if error.kind() == io::ErrorKind::WouldBlock
+                                || error.kind() == io::ErrorKind::Interrupted => {}
+                        Err(error)
+                            if cfg!(target_os = "linux") && error.raw_os_error() == Some(5) =>
+                        {
+                            end = Some(Output::Eof)
+                        }
+                        Err(error) => end = Some(Output::Failed(error.to_string())),
+                    }
+                    let left = IO_INTERVAL.saturating_sub(started.elapsed());
+                    if end.is_some()
+                        || length == 0
+                        || length == buffer.len()
+                        || left.is_zero()
+                        || !wait_readable(raw, left.as_millis().min(2) as i32)
+                    {
+                        break;
+                    }
+                }
+                if length > 0 {
+                    let group = front_group(raw, own, &seen);
+                    if sender
+                        .send(Output::Chunk(buffer[..length].to_vec(), group))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    // Full means a wake is already waiting.
+                    let _ = wake.try_send(());
+                }
+                if let Some(end) = end {
+                    let _ = sender.send(end);
+                    let _ = wake.try_send(());
+                    return;
+                }
+            }
+        })
+        .context("start the PTY reader thread")?;
+    Ok(receiver)
+}
+
+/// Wait up to `millis` for the PTY to be readable or hung up.
+fn wait_readable(raw: RawFd, millis: i32) -> bool {
+    let mut poll = nix::libc::pollfd {
+        fd: raw,
+        events: nix::libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `poll` is valid storage for one entry for this call; the
+    // owner's master keeps `raw` open until the process ends.
+    unsafe { nix::libc::poll(&mut poll, 1, millis) > 0 }
+}
+
+/// The group credited with output just read: the one in front, or, with the
+/// session's own group back in front, the program last seen there. Output
+/// written just before an exit is often read after it. The session's own
+/// group is never credited; its statuses end with it or at a prompt. It is
+/// sampled when the chunk is read, as before the reader had its own thread.
+fn front_group(raw: RawFd, own: Option<i32>, seen: &AtomicI32) -> Option<i32> {
+    // SAFETY: tcgetpgrp only inspects the descriptor, which stays open.
+    let front = Some(unsafe { nix::libc::tcgetpgrp(raw) }).filter(|group| *group > 0);
+    if front.is_some() && front != own {
+        seen.store(front.unwrap_or(0), Ordering::Relaxed);
+        return front;
+    }
+    Some(seen.load(Ordering::Relaxed)).filter(|group| *group > 0)
+}
+
+/// Accept control connections on their own thread. Each connection is served
+/// by a short-lived thread (at most [`CONTROL_CONNECTIONS`]) that reads the
+/// request, queues it for the owner and writes the answer, so no socket
+/// I/O happens on the owner thread.
+fn spawn_control(
+    listener: UnixListener,
+    wake: mpsc::SyncSender<()>,
+) -> Result<mpsc::Receiver<Job>> {
+    let (jobs, receiver) = mpsc::sync_channel(CONTROL_QUEUE);
+    let active = Arc::new(AtomicUsize::new(0));
+    std::thread::Builder::new()
+        .name("control-accept".into())
+        .spawn(move || {
+            loop {
+                let stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        eprintln!("control accept failed: {error}");
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    }
+                };
+                while active.load(Ordering::Acquire) >= CONTROL_CONNECTIONS {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                active.fetch_add(1, Ordering::AcqRel);
+                let (jobs, slot, wake) = (jobs.clone(), Slot(active.clone()), wake.clone());
+                let spawned = std::thread::Builder::new()
+                    .name("control-conn".into())
+                    .spawn(move || {
+                        let _slot = slot;
+                        let mut stream = stream;
+                        let result = stream
+                            .set_read_timeout(Some(Duration::from_millis(250)))
+                            .and_then(|()| {
+                                stream.set_write_timeout(Some(Duration::from_millis(250)))
+                            })
+                            .map_err(anyhow::Error::from)
+                            .and_then(|()| relay(&mut stream, &jobs, &wake));
+                        // Disconnecting or malformed clients must not end a session.
+                        let _ = protocol::respond(&mut stream, result);
+                    });
+                // A failed spawn drops the closure, and with it the slot.
+                if let Err(error) = spawned {
+                    eprintln!("control thread failed: {error}");
+                }
+            }
+        })
+        .context("start the control thread")?;
+    Ok(receiver)
+}
+
+/// Frees a connection slot when its thread ends.
+struct Slot(Arc<AtomicUsize>);
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn relay(
+    stream: &mut UnixStream,
+    jobs: &mpsc::SyncSender<Job>,
+    wake: &mpsc::SyncSender<()>,
+) -> Result<Value> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+        ensure!(
+            getsockopt(stream, PeerCredentials)?.uid() == nix::unistd::getuid().as_raw(),
+            "worker peer belongs to a different user"
+        );
+    }
+    let request = protocol::receive(stream)?;
+    let wait = if matches!(request, Request::Input { .. }) {
+        INPUT_REPLY
+    } else {
+        CONTROL_REPLY
+    };
+    let (reply, answer) = mpsc::sync_channel(1);
+    match jobs.try_send((request, reply)) {
+        Ok(()) => {
+            let _ = wake.try_send(());
+        }
+        Err(mpsc::TrySendError::Full(_)) => bail!("worker is busy; retry"),
+        Err(mpsc::TrySendError::Disconnected(_)) => bail!("worker is shutting down"),
+    }
+    answer
+        .recv_timeout(wait)
+        .context("worker did not answer in time")?
 }
 
 fn unix_millis() -> u64 {

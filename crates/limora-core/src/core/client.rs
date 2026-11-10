@@ -2,7 +2,7 @@
 
 use super::{
     attach::{self, Delivery, Replica, Update, Wake},
-    worker::protocol::{MAX_INPUT, Request as WorkerRequest},
+    worker::protocol::Request as WorkerRequest,
 };
 use crate::terminal::{Engine, Size};
 use anyhow::{Result, bail, ensure};
@@ -32,10 +32,11 @@ fn merge(job: &mut Job, receiver: &Receiver<Job>) -> Option<Job> {
     let WorkerRequest::Input { bytes, .. } = &mut job.request else {
         return None;
     };
+    let max = crate::limits::limits().max_input;
     while let Ok(next) = receiver.try_recv() {
         match &next.request {
             WorkerRequest::Input { bytes: more, .. }
-                if next.generation == job.generation && bytes.len() + more.len() <= MAX_INPUT =>
+                if next.generation == job.generation && bytes.len() + more.len() <= max =>
             {
                 bytes.extend_from_slice(more);
             }

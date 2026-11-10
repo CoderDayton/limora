@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use limora::core::Session;
-use limora::terminal::{Event, Size};
+use limora_core::core::Session;
+use limora_core::terminal::{Event, Size};
 use rusqlite::{Connection, params};
 use tempfile::tempdir;
 
@@ -53,7 +53,7 @@ fn acknowledged_output_survives_kill_without_clean_shutdown() -> Result<()> {
     let path = directory.path().join("session.db");
     drop(Session::create(&path, Size::new(20, 4)?)?);
     let mut process = Process(
-        Command::new(env!("CARGO_BIN_EXE_limora"))
+        Command::new(env!("CARGO_BIN_EXE_lc"))
             .arg("record")
             .arg(&path)
             .stdin(Stdio::piped())

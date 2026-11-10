@@ -6,14 +6,14 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use limora::core::{
+use limora_core::core::{
     Session,
     worker::{
         self,
         protocol::{self, Request},
     },
 };
-use limora::terminal::Size;
+use limora_core::terminal::Size;
 use serde_json::Value;
 
 struct Live {
@@ -51,7 +51,7 @@ impl Live {
         })
     }
 
-    fn view(&self) -> Result<limora::core::SessionView> {
+    fn view(&self) -> Result<limora_core::core::SessionView> {
         Session::open_read_only(&self.directory.join("session.db"))?.view()
     }
 
@@ -88,9 +88,7 @@ impl Drop for Live {
 }
 
 fn cli(args: &[&str]) -> Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_limora"))
-        .args(args)
-        .output()?)
+    Ok(Command::new(env!("CARGO_BIN_EXE_lc")).args(args).output()?)
 }
 
 fn wait(mut condition: impl FnMut() -> Result<bool>) -> Result<()> {
@@ -466,6 +464,138 @@ fn live_size_reports_and_clipboard_denials_reach_the_program() -> Result<()> {
     Ok(())
 }
 
+fn pattern(len: usize, salt: usize) -> Vec<u8> {
+    (0..len).map(|i| ((i + salt) * 31 % 251) as u8).collect()
+}
+
+#[test]
+fn a_200_kib_paste_arrives_byte_exact_and_reports_written() -> Result<()> {
+    const SIZE: usize = 200 * 1024;
+    let out = tempfile::tempdir()?;
+    let file = out.path().join("pasted.bin");
+    let live = Live::start(&format!(
+        "stty raw -echo; printf 'ready\\n'; head -c {SIZE} > {}",
+        file.display()
+    ))?;
+    live.wait_text("ready")?;
+    let bytes = pattern(SIZE, 0);
+    let receipt = live.send(&uuid::Uuid::new_v4().to_string(), &bytes)?;
+    assert_eq!(receipt["delivery"], "written");
+    assert_eq!(receipt["written_bytes"], SIZE);
+    live.wait_exit()?;
+    assert!(std::fs::read(&file)? == bytes, "stored input differs");
+    Ok(())
+}
+
+#[test]
+fn a_paste_nobody_reads_is_partial_within_the_deadline_and_status_still_answers() -> Result<()> {
+    const SIZE: usize = 200 * 1024;
+    let live = Live::start("stty raw -echo; printf 'ready\\n'; sleep 30")?;
+    live.wait_text("ready")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let started = Instant::now();
+    let (receipt, slowest) = std::thread::scope(|scope| -> Result<_> {
+        let paste = scope.spawn(|| live.send(&id, &pattern(SIZE, 0)));
+        let mut slowest = Duration::ZERO;
+        while !paste.is_finished() {
+            let begun = Instant::now();
+            protocol::request(&live.directory, Request::Status)?;
+            slowest = slowest.max(begun.elapsed());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok((paste.join().unwrap()?, slowest))
+    })?;
+    assert_eq!(receipt["delivery"], "partial", "{receipt}");
+    assert!(receipt["written_bytes"].as_u64().unwrap() < SIZE as u64);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(
+        slowest < Duration::from_millis(500),
+        "status took {slowest:?}"
+    );
+    let recorded = protocol::request(&live.directory, Request::Receipt { id })?;
+    assert_eq!(recorded, receipt);
+    Ok(())
+}
+
+#[test]
+fn a_slow_reader_that_never_idles_for_two_seconds_gets_the_whole_paste() -> Result<()> {
+    const SIZE: usize = 300 * 1024;
+    let out = tempfile::tempdir()?;
+    let file = out.path().join("pasted.bin");
+    // 2 KiB every ~50 ms: several seconds in all, never 2 s without a read.
+    let live = Live::start(&format!(
+        "stty raw -echo; printf 'ready\\n'; n=0; \
+         while [ $n -lt {} ]; do dd bs=2048 count=1 iflag=fullblock >> {} 2>/dev/null; \
+         sleep 0.05; n=$((n+1)); done",
+        SIZE / 2048,
+        file.display()
+    ))?;
+    live.wait_text("ready")?;
+    let bytes = pattern(SIZE, 7);
+    let started = Instant::now();
+    let receipt = live.send(&uuid::Uuid::new_v4().to_string(), &bytes)?;
+    assert_eq!(receipt["delivery"], "written", "{receipt}");
+    assert_eq!(receipt["written_bytes"], SIZE);
+    assert!(
+        started.elapsed() > Duration::from_secs(3),
+        "the reader was not slow: {:?}",
+        started.elapsed()
+    );
+    live.wait_exit()?;
+    assert!(std::fs::read(&file)? == bytes, "stored input differs");
+    Ok(())
+}
+
+#[test]
+fn a_reader_that_stops_leaves_a_partial_paste_two_seconds_later() -> Result<()> {
+    const SIZE: usize = 300 * 1024;
+    let live =
+        Live::start("stty raw -echo; printf 'ready\\n'; head -c 20480 > /dev/null; sleep 30")?;
+    live.wait_text("ready")?;
+    let started = Instant::now();
+    let receipt = live.send(&uuid::Uuid::new_v4().to_string(), &pattern(SIZE, 3))?;
+    let took = started.elapsed();
+    assert_eq!(receipt["delivery"], "partial", "{receipt}");
+    let written = receipt["written_bytes"].as_u64().unwrap();
+    assert!((20480..SIZE as u64).contains(&written), "{receipt}");
+    assert!(
+        took >= Duration::from_millis(1900) && took < Duration::from_secs(5),
+        "settled after {took:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn inputs_sent_back_to_back_arrive_in_order() -> Result<()> {
+    const FIRST: usize = 200 * 1024;
+    const SECOND: usize = 16;
+    let out = tempfile::tempdir()?;
+    let file = out.path().join("ordered.bin");
+    // The reader starts late, so the first input is still pending when the
+    // second arrives.
+    let live = Live::start(&format!(
+        "stty raw -echo; printf 'ready\\n'; sleep 0.6; head -c {} > {}",
+        FIRST + SECOND,
+        file.display()
+    ))?;
+    live.wait_text("ready")?;
+    let (first, second) = (pattern(FIRST, 0), pattern(SECOND, 7));
+    std::thread::scope(|scope| -> Result<()> {
+        let one = scope.spawn(|| live.send(&uuid::Uuid::new_v4().to_string(), &first));
+        std::thread::sleep(Duration::from_millis(200));
+        let two = live.send(&uuid::Uuid::new_v4().to_string(), &second)?;
+        assert_eq!(two["delivery"], "written");
+        assert_eq!(one.join().unwrap()?["delivery"], "written");
+        Ok(())
+    })?;
+    live.wait_exit()?;
+    assert!(
+        std::fs::read(&file)? == [first, second].concat(),
+        "order broken"
+    );
+    Ok(())
+}
+
 impl Live {
     /// The program's root status record, as the worker saved it.
     fn status(&self) -> Result<Value> {
@@ -583,5 +713,61 @@ fn the_last_of_a_burst_of_reports_is_saved() -> Result<()> {
     )?;
     live.wait_text("sent")?;
     wait(|| Ok(live.status()?["progress"] == 100))?;
+    Ok(())
+}
+
+#[test]
+fn a_silent_control_client_does_not_stop_output_from_being_committed() -> Result<()> {
+    let live = Live::start(
+        "printf 'ready\\n'; sleep 0.3; printf 'later\\n'; sleep 0.3; printf 'last\\n'; sleep 5",
+    )?;
+    live.wait_text("ready")?;
+    let before = live.view()?.committed_sequence;
+    // Connected, nothing sent: held for longer than the 250 ms frame timeout
+    // would let a single-threaded worker go on.
+    let _silent: Vec<_> = (0..4)
+        .map(|_| std::os::unix::net::UnixStream::connect(live.directory.join("worker.sock")))
+        .collect::<std::io::Result<_>>()?;
+    live.wait_text("last")?;
+    assert!(live.view()?.committed_sequence > before);
+    // Other clients are answered while the silent ones are still open.
+    assert_eq!(
+        protocol::request(&live.directory, Request::Status)?["connected"],
+        true
+    );
+    Ok(())
+}
+
+#[test]
+fn a_burst_is_committed_complete_and_in_order() -> Result<()> {
+    use limora_core::storage::Store;
+    use limora_core::terminal::Event;
+    const LINES: usize = 60_000;
+    let live = Live::start(&format!("seq 1 {LINES}; echo end-marker; sleep 5"))?;
+    live.wait_text("end-marker")?;
+    let mut store = Store::open(&live.directory.join("session.db"), false)?;
+    let (mut after, mut bytes) = (0, Vec::new());
+    loop {
+        let updates = store.updates(after)?;
+        if updates.events.is_empty() {
+            break;
+        }
+        for event in updates.events {
+            assert_eq!(event.sequence, after + 1, "sequence gap");
+            after = event.sequence;
+            if let Event::Output(chunk) = event.event {
+                bytes.extend(chunk);
+            }
+        }
+    }
+    let mut expected = String::new();
+    for line in 1..=LINES {
+        expected.push_str(&format!("{line}\r\n"));
+    }
+    expected.push_str("end-marker\r\n");
+    assert!(
+        bytes == expected.as_bytes(),
+        "output differs from the burst"
+    );
     Ok(())
 }

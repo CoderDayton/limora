@@ -1,7 +1,7 @@
 //! Terminal emulation and complete-state snapshots, without host side effects.
 
 #[cfg(unix)]
-pub(crate) mod presentation;
+pub mod presentation;
 pub mod status;
 #[cfg(unix)]
 pub mod surface;
@@ -315,8 +315,11 @@ impl Engine {
         struct Limited(Vec<u8>);
         impl std::io::Write for Limited {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                if self.0.len() + bytes.len() > 64 * 1024 * 1024 {
-                    return Err(std::io::Error::other("attachment snapshot exceeds 64 MiB"));
+                let limit = crate::limits::limits().max_snapshot;
+                if self.0.len() + bytes.len() > limit {
+                    return Err(std::io::Error::other(format!(
+                        "attachment snapshot exceeds {limit} bytes"
+                    )));
                 }
                 self.0.extend_from_slice(bytes);
                 Ok(bytes.len())
@@ -327,7 +330,7 @@ impl Engine {
         }
         let mut bytes = Limited(Vec::new());
         snapshot::encode_to(&self.terminal, &mut bytes)
-            .context("encode attachment snapshot (64 MiB maximum)")?;
+            .context("encode attachment snapshot (max_snapshot limit)")?;
         Ok(bytes.0)
     }
 
@@ -373,7 +376,7 @@ impl Engine {
         })
     }
 
-    pub(crate) fn size(&self) -> Result<Size> {
+    pub fn size(&self) -> Result<Size> {
         Size::new(self.terminal.cols()?, self.terminal.rows()?)
     }
 }

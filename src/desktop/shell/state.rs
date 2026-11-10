@@ -27,6 +27,8 @@ pub(super) struct State {
     pub window: Option<WindowState>,
     /// The focused pane's session selector.
     pub focus: Option<String>,
+    /// The open space's folder, reopened by a launch that names no folder.
+    pub space: Option<PathBuf>,
     /// Every space's tabs, in strip order.
     pub tabs: Vec<Tab>,
     /// Each space's last focused pane, so reopening a space returns to it.
@@ -54,6 +56,7 @@ impl Default for State {
             version: VERSION,
             window: None,
             focus: None,
+            space: None,
             tabs: Vec::new(),
             space_focus: BTreeMap::new(),
             maximized: None,
@@ -327,6 +330,7 @@ mod tests {
                 mode: WindowMode::Maximized,
             }),
             focus: Some("b".into()),
+            space: Some("/src".into()),
             tabs: vec![tab],
             space_focus: BTreeMap::from([("/src".into(), "b".into())]),
             closed: BTreeSet::from(["c".into()]),
@@ -428,6 +432,15 @@ mod tests {
         let state: State = serde_json::from_str(r#"{"sidebar_width": 10}"#).unwrap();
         assert_eq!(state.sidebar_width, 10.);
         assert_eq!(state.files_width, State::default().files_width);
+    }
+
+    #[test]
+    fn a_state_saved_before_the_open_space_was_kept_still_loads() {
+        let state: State =
+            serde_json::from_str(r#"{"focus": "a", "space_focus": {"/p": "a"}}"#).unwrap();
+        assert_eq!(state.space, None);
+        assert_eq!(state.focus.as_deref(), Some("a"));
+        assert_eq!(state.space_focus.len(), 1);
     }
 
     #[test]

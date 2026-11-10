@@ -1059,9 +1059,10 @@ impl Render for TerminalView {
     }
 }
 
-/// Save `folder` as a space under `root`; returns its canonical path.
-pub fn add_space(root: &Path, folder: &Path) -> Result<std::path::PathBuf> {
-    spaces::add(root, folder)
+/// Save the space a launch for `folder` opens and return its canonical
+/// path. `home` is the launcher's folder: it reopens the last open space.
+pub fn launch_space(root: &Path, folder: &Path, home: Option<&Path>) -> Result<std::path::PathBuf> {
+    shell::launch_space(root, folder, home)
 }
 
 /// Show the space `folder` in the root's open window. False when no window

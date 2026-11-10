@@ -8,7 +8,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 </div>
 
-Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window and an interactive CLI attach to the same sessions.
+Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
 The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, a Files panel, an image viewer and agent status, and has only been run under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
 
@@ -20,7 +20,7 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 
 - **Survives restarts.** Killing the coordinator or closing a client leaves workers and shells running. Attachments resume after their last fully applied event, from a binary snapshot plus the committed journal. See [design](docs/design.md).
 - **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused.
-- **Input is never retried.** Paste is capped at 4096 bytes, and delivery is reported as written, partial or uncertain.
+- **Input is never retried.** A paste of up to 1 MiB is queued in the worker until the program has read nothing of it for 2 seconds (at most 30 seconds in all), each byte is written once, and delivery is reported as written, partial or uncertain.
 - **Lossless compaction.** Archive blocks hold at most 16 events, gzip-compressed and checksummed; original bytes survive. Nothing compacts automatically.
 - **Agent status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab.
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes.
@@ -37,14 +37,14 @@ The full behavior of the window is in the [desktop guide](docs/desktop.md).
 - Network access for the first build: the Ghostty binding downloads its pinned, checksum-verified source and Zig fetches its build dependencies.
 
 ```sh
-cargo build --locked                         # desktop app (default)
-cargo build --locked --no-default-features   # core and CLI only
-cargo run -- --help
+cargo build --locked                  # desktop app (limora) and core (lc)
+cargo build --locked -p limora-core   # core and CLI only
+cargo run -p limora-core --bin lc -- --help
 ```
 
 The desktop build needs GPUI's Linux system libraries (see Zed's Linux build documentation). The lockfile pins the Ghostty snapshot implementation; session stores record its source commit and the adapter version, and incompatible codecs are rejected instead of opened with unverified semantics.
 
-Install, run from login and the launcher entry are covered in [Run from login](docs/desktop.md#run-from-login).
+The window starts `lc` itself, so keep it next to `limora` or on `PATH`. Install, run from login and the launcher entry are covered in [Run from login](docs/desktop.md#run-from-login).
 
 ## Usage
 
@@ -57,24 +57,24 @@ limora .
 Or drive sessions from the CLI. Start the coordinator, then create a shell and attach with the `session_id` from its receipt:
 
 ```sh
-cargo run -- core /tmp/limora-demo
-cargo run -- new /tmp/limora-demo -- /bin/sh
-cargo run -- attach /tmp/limora-demo SESSION_ID
+lc core /tmp/limora-demo
+lc new /tmp/limora-demo -- /bin/sh
+lc attach /tmp/limora-demo SESSION_ID
 ```
 
 Press Ctrl-] to detach; the shell keeps running.
 
 | Command | What it does |
 | --- | --- |
-| `limora FOLDER` | Save the folder as a space and open the window |
-| `core ROOT` | Run the coordinator on a private root |
-| `new ROOT -- CMD` | Create a session; `--request-id` makes it idempotent |
-| `sessions ROOT` | List sessions |
-| `attach ROOT SESSION` | Attach interactively, or `--json` to observe |
-| `start`, `send`, `status`, `set-size`, `terminate` | Direct worker controls |
-| `init`, `record`, `checkpoint`, `resize`, `compact`, `show`, `verify` | Offline recordings |
+| `limora FOLDER` | Save the folder as a space and open the window (the only `limora` command) |
+| `lc core ROOT` | Run the coordinator on a private root |
+| `lc new ROOT -- CMD` | Create a session; `--request-id` makes it idempotent |
+| `lc sessions ROOT` | List sessions |
+| `lc attach ROOT SESSION` | Attach interactively, or `--json` to observe |
+| `lc start`, `send`, `status`, `set-size`, `terminate` | Direct worker controls |
+| `lc init`, `record`, `checkpoint`, `resize`, `compact`, `show`, `verify` | Offline recordings |
 
-Operational notes: the root must be owned by you with mode 0700; at most 16 concurrent connections and 256 recordings per root; worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
+Operational notes: the root must be owned by you with mode 0700; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
 
 ## When not to use this
 
@@ -84,7 +84,7 @@ Operational notes: the root must be owned by you with mode 0700; at most 16 conc
 | You need power-loss guarantees | A system with a journaled workflow of its own | Tests cover process crashes, not power loss |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You need native Wayland or the Kitty keyboard protocol | Another terminal for now | Native Wayland startup is untested; the Kitty keyboard protocol and alternate-scroll mode are not supported |
-| You need hard resource isolation | Containers or cgroups | The limits (16 connections, 32 KiB requests, 64 MiB snapshots) are prototype bounds, not guarantees |
+| You need hard resource isolation | Containers or cgroups | The limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
 | You record very long sessions | Plan around memory | Memory grows with scrollback; disk-backed paging is pending |
 
 ## Contributing
@@ -101,9 +101,10 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 
 ## Docs
 
-- [CLI](docs/cli.md): every command, the coordinator, worker controls, recordings and compaction
+- [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
 - [Desktop window](docs/desktop.md): spaces, tabs, panes, images, zoom, settings, agent status and plan usage
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
+- [Performance](docs/performance.md): measured output throughput, latency and memory, and what limits them
 
 ## License
 

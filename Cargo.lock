@@ -3452,24 +3452,21 @@ dependencies = [
  "async-channel",
  "clap",
  "crossterm",
- "flate2",
  "futures-lite",
  "ghostty-vt",
  "git2",
  "gpui-fast",
  "gpui-fast-platform",
  "image",
+ "limora-core",
  "lru",
  "lsp-types",
  "nix 0.31.3",
- "portable-pty",
  "raw-window-handle",
  "regex",
  "ropey",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "syntect",
  "tempfile",
  "two-face",
@@ -3478,6 +3475,26 @@ dependencies = [
  "uuid",
  "wayland-client",
  "x11rb",
+]
+
+[[package]]
+name = "limora-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm",
+ "flate2",
+ "ghostty-vt",
+ "nix 0.31.3",
+ "portable-pty",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -6342,7 +6359,12 @@ version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
+ "bytes",
+ "libc",
+ "mio",
  "pin-project-lite",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

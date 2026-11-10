@@ -1,3 +1,6 @@
+[workspace]
+members = ["crates/limora-core"]
+
 [package]
 name = "limora"
 version = "0.1.0"
@@ -5,75 +8,49 @@ edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
 
-[features]
-# The desktop app is the default build; `--no-default-features` builds the
-# core and CLI alone, without GPUI.
-default = ["desktop"]
-desktop = [
-    "dep:gpui",
-    "dep:gpui_platform",
-    "dep:async-channel",
-    "dep:wayland-client",
-    "dep:x11rb",
-    "dep:raw-window-handle",
-    "dep:git2",
-    "dep:futures-lite",
-    "dep:lru",
-    "dep:lsp-types",
-    "dep:ropey",
-    "dep:syntect",
-    "dep:two-face",
-    "dep:unicode-segmentation",
-    "dep:unicode-width",
-    "dep:regex",
-]
-
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-flate2 = "1"
+limora-core = { path = "crates/limora-core" }
 # The lockfile pins the bundled Ghostty source and snapshot implementation.
-# `png` decodes Kitty graphics PNGs, with the png crate GPUI already builds.
 ghostty-vt = { version = "=0.8.0", features = ["png"] }
-# GPUI's image type; the same version GPUI builds, for drawing Kitty images.
+# GPUI's image type; the same version GPUI builds, for drawing Kitty images
+# and the image viewer.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "dds"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(unix)'.dependencies]
 # GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.
-gpui = { package = "gpui-fast", version = "=0.1.14", optional = true }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.14", features = ["wayland", "x11"], optional = true }
+gpui = { package = "gpui-fast", version = "=0.1.14" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.14", features = ["wayland", "x11"] }
 # Wakes the native view on output instead of polling; already locked via GPUI.
-async-channel = { version = "2.5", optional = true }
+async-channel = "2.5"
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
 nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
-portable-pty = "0.9"
 # Branch, status, and diff counts for the sidebar and Files; no network.
-git2 = { version = "0.21", default-features = false, optional = true }
+git2 = { version = "0.21", default-features = false }
 # The built-in code editor (src/desktop/editor): rope text, grammars and
 # language-server messages.
-futures-lite = { version = "2", optional = true }
-lru = { version = "0.16", optional = true }
-lsp-types = { version = "0.97", optional = true }
-ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"], optional = true }
-syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"], optional = true }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"], optional = true }
-unicode-segmentation = { version = "1.12", optional = true }
-unicode-width = { version = "0.2", optional = true }
+futures-lite = "2"
+lru = "0.16"
+lsp-types = "0.97"
+ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
 # Regex search in the find bar and the Files panel; already locked.
-regex = { version = "1.13", optional = true }
+regex = "1.13"
 
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-wayland-client = { version = "0.31", optional = true }
-x11rb = { version = "0.13", features = ["randr"], optional = true }
+wayland-client = "0.31"
+x11rb = { version = "0.13", features = ["randr"] }
 # GPUI's X11 window id, to find the monitor it is on.
-raw-window-handle = { version = "0.6", optional = true }
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 tempfile = "3"

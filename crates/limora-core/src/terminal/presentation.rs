@@ -17,7 +17,7 @@ use ghostty_vt::{
 };
 use std::io::Write;
 
-pub(crate) fn draw(
+pub fn draw(
     engine: Option<&Engine>,
     output: &mut impl Write,
     width: u16,
@@ -183,7 +183,7 @@ fn char_key(character: char) -> key::Key {
     }
 }
 
-pub(crate) fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
+pub fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
     use key::Key;
     let mut encoder = key::Encoder::new()?;
     encoder.set_options_from_terminal(&engine.terminal);
@@ -275,7 +275,7 @@ pub(crate) fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn encode_paste(engine: &Engine, text: &str) -> Result<Vec<u8>> {
+pub fn encode_paste(engine: &Engine, text: &str) -> Result<Vec<u8>> {
     let mut bytes = text.as_bytes().to_vec();
     if engine
         .terminal

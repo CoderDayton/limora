@@ -26,16 +26,18 @@ limora .
 
 `limora FOLDER` saves the folder as a space and shows it: the shell last used there if it still runs, else a new `$SHELL`.
 
+- The window remembers the open space and each space's last session. The launcher entry passes your home folder, which names no choice, so it reopens the space you last had open; any other folder opens as asked, on its own last session. A session that is gone starts a new shell.
 - There is one window per root. When one is open it takes the folder and comes forward; otherwise a window opens detached, so the terminal gets its prompt back.
 - The root is `$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700). A core starts there when none is running, and the window keeps its tabs, splits, panel sizes and position in `state.json`.
-- A name that matches a subcommand is read as the subcommand; write `./core` for a folder called `core`.
+- `limora` takes only a folder. The core's commands live in `lc` (see the [CLI reference](cli.md)); a folder called `core` is just a folder.
+- The window starts `lc core ROOT` itself when no core answers, using the `lc` beside `limora`, else the first on `PATH`.
 
 ## Run from login
 
 To keep the core running from login and put Limora in the app launcher with its icon:
 
 ```sh
-cargo install --locked --path .
+cargo install --locked --path crates/limora-core --path .
 mkdir -p ~/.config/systemd/user ~/.local/share/applications ~/.local/share/icons
 cp assets/limora-core.service ~/.config/systemd/user/
 systemctl --user enable --now limora-core
@@ -178,6 +180,6 @@ The right end of the status bar shows the plan usage of the accounts Claude Code
 ## Platform notes
 
 - The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`; native Wayland startup is untested.
-- A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Restart `limora core` to pick up a new build.
+- A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Restart `lc core` to pick up a new build.
 - Native mouse reporting, drag-to-copy and real IME composition have unit or headless coverage but no automated native-window test.
 - Not supported: the Kitty keyboard protocol and alternate-scroll mode. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.

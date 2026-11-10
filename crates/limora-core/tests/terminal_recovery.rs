@@ -1,5 +1,5 @@
 use anyhow::Result;
-use limora::terminal::{Engine, Event, Size};
+use limora_core::terminal::{Engine, Event, Size};
 
 fn compare(left: &Engine, right: &Engine) -> Result<()> {
     assert_eq!(left.view()?, right.view()?);

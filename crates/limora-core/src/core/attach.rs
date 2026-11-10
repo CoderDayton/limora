@@ -19,7 +19,7 @@ use super::{
         self,
         wire::{self, Cursor, Packet, Request, VERSION},
     },
-    worker::protocol::{MAX_INPUT, Request as WorkerRequest},
+    worker::protocol::{self, Request as WorkerRequest},
 };
 use crate::terminal::{Engine, Size, codec_id, presentation, status::Records};
 
@@ -32,16 +32,16 @@ struct Bookmark {
 
 #[derive(Default)]
 pub struct Replica {
-    pub(crate) engine: Option<Engine>,
+    pub engine: Option<Engine>,
     bookmark: Bookmark,
     snapshot: Option<(i64, Vec<u8>)>,
     connected: bool,
     awaiting_ready: bool,
     /// What programs report, as of the last heartbeat or end.
-    pub(crate) status: Records,
+    pub status: Records,
     /// Engines queue bells, clipboard writes and notifications for a
     /// window that drains them; a plain attach never does.
-    pub(crate) watch: bool,
+    pub watch: bool,
 }
 
 impl Replica {
@@ -119,7 +119,7 @@ impl Replica {
                     .as_mut()
                     .context("snapshot data without a snapshot boundary")?;
                 ensure!(
-                    snapshot.len() + bytes.len() <= wire::MAX_SNAPSHOT,
+                    snapshot.len() + bytes.len() <= crate::limits::limits().max_snapshot,
                     "attachment snapshot exceeds limit"
                 );
                 snapshot.extend(bytes);
@@ -217,13 +217,13 @@ impl Replica {
     }
 }
 
-pub(crate) struct Delivery {
+pub struct Delivery {
     packet: std::result::Result<Packet, String>,
     ack: SyncSender<Bookmark>,
 }
 
 impl Delivery {
-    pub(crate) fn receive(self, replica: &mut Replica) -> Result<Update> {
+    pub fn receive(self, replica: &mut Replica) -> Result<Update> {
         let update = match self.packet {
             Ok(packet) => {
                 let update = match &packet {
@@ -250,7 +250,7 @@ impl Delivery {
     }
 }
 
-pub(crate) enum Update {
+pub enum Update {
     Pending,
     Ready,
     Changed,
@@ -259,17 +259,12 @@ pub(crate) enum Update {
 }
 
 /// Called from transport threads before a delivery or result is handed over.
-pub(crate) type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// How long closing a view waits for the coordinator to release its controller.
-pub(crate) const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
+pub const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
 
-pub(crate) fn subscribe(
-    root: &Path,
-    session: &str,
-    interactive: bool,
-    wake: Wake,
-) -> Receiver<Delivery> {
+pub fn subscribe(root: &Path, session: &str, interactive: bool, wake: Wake) -> Receiver<Delivery> {
     let (sender, receiver) = mpsc::sync_channel(0);
     let root = root.to_owned();
     let session = session.to_owned();
@@ -278,7 +273,7 @@ pub(crate) fn subscribe(
 }
 
 /// Bounded best-effort release of the controller lease.
-pub(crate) fn detach(root: &Path, session: &str, token: String) {
+pub fn detach(root: &Path, session: &str, token: String) {
     let _ = coordinator::request_within(
         root,
         Request::Detach {
@@ -289,30 +284,39 @@ pub(crate) fn detach(root: &Path, session: &str, token: String) {
     );
 }
 
-pub(crate) fn control(
+pub fn control(
     root: &Path,
     session: &str,
     token: Option<String>,
     request: WorkerRequest,
 ) -> Result<serde_json::Value> {
-    coordinator::request(
+    // An input may take up to its 30 s cap in the worker, inside the
+    // coordinator's worker exchange.
+    let timeout = if matches!(request, WorkerRequest::Input { .. }) {
+        protocol::INPUT_CONTROL_TIMEOUT
+    } else {
+        Duration::from_secs(3)
+    };
+    coordinator::request_within(
         root,
         Request::Control {
             session: session.into(),
             token,
             request,
         },
+        timeout,
     )
 }
 
 /// A labelled input request, or `None` for nothing to send.
-pub(crate) fn input_request(bytes: Vec<u8>) -> Result<Option<(WorkerRequest, String)>> {
+pub fn input_request(bytes: Vec<u8>) -> Result<Option<(WorkerRequest, String)>> {
     if bytes.is_empty() {
         return Ok(None);
     }
+    let max = crate::limits::limits().max_input;
     ensure!(
-        bytes.len() <= MAX_INPUT,
-        "input/paste exceeds {MAX_INPUT} bytes; nothing sent"
+        bytes.len() <= max,
+        "input/paste exceeds {max} bytes; nothing sent"
     );
     let id = uuid::Uuid::new_v4().to_string();
     Ok(Some((
@@ -325,7 +329,7 @@ pub(crate) fn input_request(bytes: Vec<u8>) -> Result<Option<(WorkerRequest, Str
 }
 
 /// A notice for any control outcome other than a full write. Never retried.
-pub(crate) fn control_notice(label: &str, result: Result<serde_json::Value>) -> Option<String> {
+pub fn control_notice(label: &str, result: Result<serde_json::Value>) -> Option<String> {
     match result {
         Ok(value)
             if value
@@ -340,7 +344,7 @@ pub(crate) fn control_notice(label: &str, result: Result<serde_json::Value>) -> 
 }
 
 impl Replica {
-    pub(crate) fn controller_token(&self) -> Option<String> {
+    pub fn controller_token(&self) -> Option<String> {
         self.bookmark.token.clone()
     }
 }

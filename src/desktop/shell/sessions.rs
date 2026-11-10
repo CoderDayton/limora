@@ -515,10 +515,9 @@ impl Shell {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match started {
                 Ok(value) => {
-                    let selector = value["directory"]
-                        .as_str()
-                        .and_then(|directory| Path::new(directory).file_name())
-                        .map(|name| name.to_string_lossy().into_owned());
+                    let selector = limora_core::api::Started::parse(value)
+                        .and_then(|started| started.selector())
+                        .ok();
                     if let Some(selector) = selector {
                         this.place_new(selector, split, window, cx);
                     }

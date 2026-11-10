@@ -1,0 +1,38 @@
+[package]
+name = "limora-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+description = "Limora's headless core: coordinator, PTY workers, durable terminal recordings and the lc CLI."
+
+[lib]
+name = "limora_core"
+
+[[bin]]
+name = "lc"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+# The lockfile pins the bundled Ghostty source and snapshot implementation.
+# `png` decodes Kitty graphics PNGs.
+ghostty-vt = { version = "=0.8.0", features = ["png"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[target.'cfg(unix)'.dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
+nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
+portable-pty = "0.9"
+# The coordinator's async runtime: one task per connection, one tailer per
+# watched recording. Clients and workers stay on plain threads.
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

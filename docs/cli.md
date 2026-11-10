@@ -1,28 +1,28 @@
 # CLI
 
-Every command of the `limora` binary: the coordinator and its sessions, direct worker controls, and offline recordings.
+Every command of the `lc` binary (the `limora-core` crate): the coordinator and its sessions, direct worker controls, and offline recordings.
 
 - [Sessions and the coordinator](#sessions-and-the-coordinator)
 - [Direct worker controls](#direct-worker-controls)
 - [Durable recordings](#durable-recordings)
 - [Compaction](#compaction)
 
-Examples use `cargo run --`; an installed build runs them as `limora`.
+Examples run an installed `lc`; from a checkout use `cargo run -p limora-core --bin lc --`.
 
 ## Sessions and the coordinator
 
 Start the coordinator in one terminal:
 
 ```sh
-cargo run -- core /tmp/limora-demo
+lc core /tmp/limora-demo
 ```
 
 In another terminal, create a shell and attach with the `session_id` from its JSON receipt:
 
 ```sh
-cargo run -- new /tmp/limora-demo -- /bin/sh
-cargo run -- sessions /tmp/limora-demo
-cargo run -- attach /tmp/limora-demo SESSION_ID
+lc new /tmp/limora-demo -- /bin/sh
+lc sessions /tmp/limora-demo
+lc attach /tmp/limora-demo SESSION_ID
 ```
 
 Press **Ctrl-]** to detach. Closing a client leaves the worker and shell running. Ended sessions remain readable until you detach.
@@ -33,7 +33,7 @@ Press **Ctrl-]** to detach. Closing a client leaves the worker and shell running
 - The session selector accepts its stable UUID or directory name. If copied recordings share a UUID, use the directory name; reconnects and controls keep that selector while checking the pinned recording identity.
 - One interactive attachment controls input and geometry per session. Reconnection replaces its controller token and stale tokens cannot submit new controls. Other attachments may observe with `--json`.
 - Direct worker commands stay available as administrative controls and bypass this ownership policy.
-- Input is disabled while disconnected and is never queued or retried. Paste is limited to 4096 bytes, including bracketed-paste delimiters.
+- Input is disabled while disconnected. Each paste is one request of at most `max_input` bytes (1 MiB by default), including bracketed-paste delimiters. The worker writes what the PTY accepts and keeps the rest queued until the PTY has accepted nothing of it for 2 seconds, or 30 seconds after it reached the front of the queue; no byte is written twice or resent. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow for the 30 s cap (`not_written` if none). Later inputs wait behind it in order.
 - The CLI renders emulator cells; it does not replay raw program output or terminal effects onto the host terminal. It supports basic keyboard input, colors, Unicode, resizing and bracketed paste. Selection, scrollback navigation and mouse reporting exist only in the desktop window.
 
 ### The root
@@ -49,22 +49,49 @@ Press **Ctrl-]** to detach. Closing a client leaves the worker and shell running
 - Initial attachment restores a binary snapshot, including unfinished parser input, then streams committed journal events. Archived events stay available to reconnecting clients. A stalled viewer never blocks the worker's recording.
 - `new --request-id UUID` deduplicates creation, including concurrent requests and coordinator restarts. If a response is lost, reuse the same ID. An existing but incomplete directory is reported for inspection and never starts another command.
 
+## Limits
+
+Resource limits come from `ROOT/core.json`, read when `lc core` starts and by the window on launch. Omitted fields keep their default; unknown fields, or values outside their range, stop the coordinator with the file named. The coordinator passes its limits to the workers it starts, so both ends agree.
+
+```json
+{ "max_recordings": 4096, "response_frame": 33554432 }
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_requests` | 256 | Short coordinator requests handled at once; extra connections are closed |
+| `max_attached` | 2048 | Attached panes streaming at once |
+| `max_recordings` | 4096 | Recordings under one root |
+| `viewer_queue_events` | 1024 | Journal events a recording's viewers may trail by before they resume from the journal; each event is at most 64 KiB and shared by all viewers, so the queue is bounded per recording, not per viewer |
+| `viewer_queue_bytes` | 16 MiB | Encoded event frames one recording's shared queue retains (at least 1 MiB); a frame is the event's JSON, several times its output bytes. Past it, events are announced without payload and viewers read them from the journal |
+| `memory_budget` | 0 | Payload all queues and cached snapshots retain together. 0 is one eighth of system memory, at least 256 MiB; otherwise at least 64 MiB. A snapshot over the budget is served uncached |
+| `parser_threads` | 0 | Terminal-state rebuilds (ANSI/VT replay) run at once; 0 is half the CPUs, at least 2 |
+| `request_frame` | 16 MiB | Largest client request frame. A request has 250 ms for its header and first bytes plus 125 ms per MiB it claims (8 MiB/s), so 16 MiB gets 2.25 s; the buffer grows 64 KiB at a time as bytes arrive |
+| `response_frame` | 16 MiB | Largest response or update frame |
+| `max_snapshot` | 256 MiB | Largest terminal snapshot sent to an attaching pane |
+| `worker_frame` | 16 MiB | Largest worker control frame; read with the same deadline as `request_frame` |
+| `max_input` | 1 MiB | Largest input or paste per request, 4096 to 16 MiB. JSON writes each byte as up to 4 characters, so `request_frame` and `worker_frame` must be at least `4 * max_input + 1024`; the file is refused otherwise |
+| `worker_config` | 64 KiB | Serialized command and directory a worker may be started with |
+| `max_replies` | 1 MiB | Terminal replies a worker queues for the program |
+
+Limits that change what a recording means (terminal size, image storage, output event size) are fixed in the engine and not configurable. `lc sessions`, `new` and `attach` read the same file from their root, so a custom frame size applies to both ends.
+
 ## Direct worker controls
 
 ```sh
 limora_live_root="$(mktemp -d)"
-cargo run -- start "$limora_live_root/session" -- /bin/sh
-printf 'pwd\n' | cargo run -- send "$limora_live_root/session"
-cargo run -- status "$limora_live_root/session"
-cargo run -- set-size "$limora_live_root/session" --cols 100 --rows 30
-cargo run -- show "$limora_live_root/session/session.db"
-cargo run -- terminate "$limora_live_root/session"
+lc start "$limora_live_root/session" -- /bin/sh
+printf 'pwd\n' | lc send "$limora_live_root/session"
+lc status "$limora_live_root/session"
+lc set-size "$limora_live_root/session" --cols 100 --rows 30
+lc show "$limora_live_root/session/session.db"
+lc terminate "$limora_live_root/session"
 ```
 
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `start DIR -- CMD` | Creates a private session directory and launches a worker in a separate OS session | Returns after its readiness receipt; the worker outlives the launcher |
-| `send DIR` | Sends stdin to the PTY | At most 4096 bytes; records a request ID and delivery receipt |
+| `send DIR` | Sends stdin to the PTY | At most `max_input` bytes; records a request ID and delivery receipt; waits until the PTY has accepted nothing for 2 s, at most 30 s per input (the command allows 40 s) |
 | `input-receipt DIR UUID` | Shows a delivery receipt | For inspecting a send after a lost response |
 | `status DIR` | Shows the worker and recording state | Separates a connected worker from a recovered recording |
 | `set-size DIR --cols N --rows N` | Records the emulator resize and syncs the kernel PTY | Pending kernel changes stay visible in status |
@@ -87,14 +114,14 @@ cargo run -- terminate "$limora_live_root/session"
 
 ```sh
 limora_demo_dir="$(mktemp -d)"
-cargo run -- init "$limora_demo_dir/session.db" --cols 80 --rows 24
+lc init "$limora_demo_dir/session.db" --cols 80 --rows 24
 printf '\033[32mSaved terminal state\033[0m\r\n' |
-  cargo run -- record "$limora_demo_dir/session.db"
-cargo run -- checkpoint "$limora_demo_dir/session.db"
-cargo run -- resize "$limora_demo_dir/session.db" --cols 100 --rows 30
-cargo run -- compact "$limora_demo_dir/session.db"
-cargo run -- show "$limora_demo_dir/session.db"
-cargo run -- verify "$limora_demo_dir/session.db"
+  lc record "$limora_demo_dir/session.db"
+lc checkpoint "$limora_demo_dir/session.db"
+lc resize "$limora_demo_dir/session.db" --cols 100 --rows 30
+lc compact "$limora_demo_dir/session.db"
+lc show "$limora_demo_dir/session.db"
+lc verify "$limora_demo_dir/session.db"
 ```
 
 - `record` reads raw output bytes from stdin. Each JSON receipt is flushed only after its SQLite transaction commits and the emulator applies the event.

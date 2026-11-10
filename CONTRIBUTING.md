@@ -13,10 +13,16 @@ cargo test --workspace
 These cover the desktop app. To check the build without it:
 
 ```sh
-cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+cargo clippy -p limora-core --all-targets -- -D warnings
 ```
 
 With `cgs`, the shortcuts are `cgs fmt-check`, `cgs lint` and `cgs test`; `cgs lint-headless` checks the build without the desktop app. `cgs test-core`, `cgs test-recovery`, `cgs test-worker` and `cgs test-coordinator` run focused suites.
+
+The throughput and latency benchmark is an ignored test (3 s of test time in release on the author's machine, 33 sessions, a 32 MiB burst):
+
+```sh
+cargo test --release -p limora-core --test bench -- --ignored --nocapture
+```
 
 Run `cgs hooks-install` after cloning to install the Lefthook checks (fmt and clippy before commit, the test suite before push).
 

@@ -8,11 +8,27 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::limits::limits;
 use crate::terminal::Size;
 
 const VERSION: u16 = 1;
-const MAX_FRAME: usize = 32 * 1024;
-pub const MAX_INPUT: usize = 4096;
+/// An input expires when the PTY has accepted none of it for this long; what
+/// it has not taken is dropped and the input is reported `partial`. An input
+/// behind another starts this clock when it reaches the front.
+pub const INPUT_STALL: Duration = Duration::from_secs(2);
+/// The most one input may take from reaching the front, however steadily the
+/// PTY accepts it.
+pub const INPUT_CAP: Duration = Duration::from_secs(30);
+/// How long the worker holds a connection for an input's answer: the cap
+/// and a margin.
+pub const INPUT_REPLY: Duration = Duration::from_secs(35);
+/// Whole-exchange budget for a request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+/// Whole-exchange budget for an input, past [`INPUT_REPLY`].
+const INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
+/// What a client allows the coordinator for an input, past its own
+/// [`INPUT_REQUEST_TIMEOUT`] exchange with the worker.
+pub const INPUT_CONTROL_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -53,11 +69,12 @@ struct Response {
 pub fn request(directory: &Path, request: Request) -> Result<Value> {
     let mut stream =
         UnixStream::connect(directory.join("worker.sock")).context("connect to session worker")?;
-    exchange(
-        &mut stream,
-        request,
-        Instant::now() + Duration::from_secs(3),
-    )
+    let timeout = if matches!(request, Request::Input { .. }) {
+        INPUT_REQUEST_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    };
+    exchange(&mut stream, request, Instant::now() + timeout)
 }
 
 /// Sample status within one absolute budget, including connect and frame I/O.
@@ -116,7 +133,7 @@ fn exchange(stream: &mut UnixStream, request: Request, deadline: Instant) -> Res
     })?;
     write_before(stream, &(bytes.len() as u32).to_be_bytes(), deadline)?;
     write_before(stream, &bytes, deadline)?;
-    let response: Response = read_until(stream, deadline)?;
+    let response: Response = read_until(stream, deadline, false)?;
     ensure!(response.version == VERSION, "incompatible worker protocol");
     if let Some(error) = response.error {
         bail!("{error}");
@@ -125,7 +142,8 @@ fn exchange(stream: &mut UnixStream, request: Request, deadline: Instant) -> Res
 }
 
 pub fn receive(stream: &mut UnixStream) -> Result<Request> {
-    let envelope: Envelope = read(stream, Duration::from_millis(250))?;
+    // 250 ms for the header and first bytes, plus 125 ms per MiB of body.
+    let envelope: Envelope = read_until(stream, Instant::now() + Duration::from_millis(250), true)?;
     ensure!(envelope.version == VERSION, "incompatible worker protocol");
     Ok(envelope.request)
 }
@@ -156,29 +174,39 @@ fn write(stream: &mut UnixStream, value: &impl Serialize) -> Result<()> {
 fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(value)?;
     ensure!(
-        bytes.len() <= MAX_FRAME,
-        "worker message exceeds size limit"
+        bytes.len() <= limits().worker_frame,
+        "worker message of {} bytes exceeds the {}-byte limit",
+        bytes.len(),
+        limits().worker_frame
     );
     Ok(bytes)
-}
-
-fn read<T: serde::de::DeserializeOwned>(stream: &mut UnixStream, budget: Duration) -> Result<T> {
-    read_until(stream, Instant::now() + budget)
 }
 
 fn read_until<T: serde::de::DeserializeOwned>(
     stream: &mut UnixStream,
     deadline: Instant,
+    scaled: bool,
 ) -> Result<T> {
     let mut header = [0; 4];
     read_before(stream, &mut header, deadline)?;
     let length = u32::from_be_bytes(header) as usize;
     ensure!(
-        length > 0 && length <= MAX_FRAME,
-        "invalid worker frame length"
+        length > 0 && length <= limits().worker_frame,
+        "worker frame length {length} is outside 1..={}",
+        limits().worker_frame
     );
-    let mut bytes = vec![0; length];
-    read_before(stream, &mut bytes, deadline)?;
+    let deadline = if scaled {
+        deadline + crate::limits::body_time(length)
+    } else {
+        deadline
+    };
+    // Grow as bytes arrive: a claimed length costs nothing until it is sent.
+    let mut bytes = Vec::new();
+    while bytes.len() < length {
+        let at = bytes.len();
+        bytes.resize(at + (length - at).min(crate::limits::READ_STEP), 0);
+        read_before(stream, &mut bytes[at..], deadline)?;
+    }
     Ok(serde_json::from_slice(&bytes)?)
 }
 

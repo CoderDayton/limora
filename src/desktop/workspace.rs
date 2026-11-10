@@ -5,6 +5,7 @@ use super::spaces as store;
 use crate::core::coordinator::{self, wire::Request};
 use crate::terminal::status::Records;
 use git2::{DiffOptions, Repository, Status, StatusOptions};
+use limora_core::api::Recording;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -271,10 +272,16 @@ fn settle(spaces: &mut [Space], cwds: &std::sync::Mutex<Cwds>) {
 pub fn gather(request: Query) -> Snapshot {
     let mut snapshot = Snapshot::default();
     match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2)) {
-        Ok(value) => snapshot.spaces = spaces(&request.root, &value),
+        Ok(value) => match limora_core::api::entries(value) {
+            Ok(list) => snapshot.spaces = spaces(&request.root, &list),
+            Err(error) => {
+                snapshot.spaces = spaces(&request.root, &[]);
+                snapshot.core_error = Some(format!("{error:#}"));
+            }
+        },
         Err(error) => {
             // Saved spaces still show while the core is down.
-            snapshot.spaces = spaces(&request.root, &Value::Null);
+            snapshot.spaces = spaces(&request.root, &[]);
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }
@@ -307,14 +314,12 @@ pub fn gather(request: Query) -> Snapshot {
 /// running session started outside every space saves its git project (or
 /// folder) as a new space, so nothing running is hidden; old ended
 /// recordings never add spaces.
-fn spaces(root: &Path, list: &Value) -> Vec<Space> {
+fn spaces(root: &Path, list: &[Recording]) -> Vec<Space> {
     let started: Vec<(PathBuf, Session)> = list
-        .as_array()
-        .into_iter()
-        .flatten()
+        .iter()
         .filter_map(|entry| {
             // Empty when unreported: such a session joins no space and adds none.
-            let start = PathBuf::from(entry["last_process"]["cwd"].as_str().unwrap_or(""));
+            let start = PathBuf::from(entry.last_process["cwd"].as_str().unwrap_or(""));
             // Saved spaces are canonical; a symlinked start must match them.
             let start = start.canonicalize().unwrap_or(start);
             Some((start, session(entry)?))
@@ -383,12 +388,12 @@ fn spaces(root: &Path, list: &Value) -> Vec<Space> {
     spaces
 }
 
-fn session(entry: &Value) -> Option<Session> {
-    let selector = entry["name"].as_str()?.to_owned();
-    let process = &entry["last_process"];
+fn session(entry: &Recording) -> Option<Session> {
+    let selector = entry.name.clone()?;
+    let process = &entry.last_process;
     let phase = process["phase"].as_str().unwrap_or("");
     let running = matches!(phase, "starting" | "running");
-    let state = match (entry["connected"].as_bool().unwrap_or(false), running) {
+    let state = match (entry.connected, running) {
         (true, true) => State::Live,
         (_, false) => State::Ended,
         (false, true) => State::Recovered,
@@ -422,14 +427,15 @@ fn session(entry: &Value) -> Option<Session> {
     if state != State::Live {
         status.program_ended();
     }
-    let created = entry["directory"]
-        .as_str()
+    let created = entry
+        .directory
+        .as_ref()
         .and_then(|directory| std::fs::metadata(directory).ok())
         .and_then(|metadata| metadata.created().ok())
         .unwrap_or(SystemTime::UNIX_EPOCH);
     Some(Session {
         selector,
-        id: entry["session_id"].as_str().unwrap_or_default().to_owned(),
+        id: entry.session_id.clone().unwrap_or_default(),
         program,
         cwd,
         start,
@@ -866,6 +872,10 @@ mod tests {
         Ok(())
     }
 
+    fn typed(list: &Value) -> Vec<Recording> {
+        serde_json::from_value(list.clone()).unwrap()
+    }
+
     #[test]
     fn sessions_join_saved_spaces_and_unknown_folders_become_spaces() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
@@ -888,7 +898,11 @@ mod tests {
         };
         let mut old = entry("c", &root.path().join("gone"));
         old["last_process"]["phase"] = json!("exited");
-        let list = json!([entry("a", &project.join("src")), entry("b", &other), old]);
+        let list = typed(&json!([
+            entry("a", &project.join("src")),
+            entry("b", &other),
+            old
+        ]));
         let found = spaces(root.path(), &list);
         let summary: Vec<_> = found
             .iter()
@@ -928,17 +942,15 @@ mod tests {
             json!({ "name": "s", "connected": connected,
                 "last_process": { "phase": phase, "cwd": "/tmp", "command": ["/usr/bin/zsh"] } })
         };
-        assert_eq!(session(&entry(true, "running")).unwrap().state, State::Live);
+        let session = |value: Value| session(&serde_json::from_value(value).unwrap());
+        assert_eq!(session(entry(true, "running")).unwrap().state, State::Live);
         assert_eq!(
-            session(&entry(false, "running")).unwrap().state,
+            session(entry(false, "running")).unwrap().state,
             State::Recovered
         );
-        assert_eq!(session(&entry(true, "exited")).unwrap().state, State::Ended);
-        assert_eq!(
-            session(&entry(false, "failed")).unwrap().state,
-            State::Ended
-        );
-        assert_eq!(session(&entry(true, "running")).unwrap().program, "zsh");
+        assert_eq!(session(entry(true, "exited")).unwrap().state, State::Ended);
+        assert_eq!(session(entry(false, "failed")).unwrap().state, State::Ended);
+        assert_eq!(session(entry(true, "running")).unwrap().program, "zsh");
     }
 
     #[test]
@@ -950,7 +962,7 @@ mod tests {
                             "review": { "state": "done", "at": 2 } } } })
         };
         let ids = |connected| -> Vec<String> {
-            let session = session(&entry(connected)).unwrap();
+            let session = session(&serde_json::from_value(entry(connected)).unwrap()).unwrap();
             session.status.iter().map(|(id, _)| id.to_owned()).collect()
         };
         assert_eq!(ids(true), ["", "review"]);

@@ -210,6 +210,8 @@ pub(super) struct Shell {
     display_seen: Option<gpui::DisplayId>,
     /// Each space's last focused pane.
     space_focus: HashMap<PathBuf, String>,
+    /// The last space shown, kept until the first refresh knows the current one.
+    last_space: Option<PathBuf>,
     /// The window's size and place, kept for the saved state.
     window_state: Option<state::WindowState>,
     /// The saved state's version and fields this build does not know.
@@ -243,7 +245,7 @@ pub(super) struct Shell {
 }
 
 pub(super) use files::badge_tint;
-pub(super) use handoff::{Message, folder_session, send as hand_off};
+pub(super) use handoff::{Message, folder_session, launch_space, send as hand_off};
 
 /// The root's saved state, read once at start for the window and its shell.
 pub(super) struct Saved(state::State);
@@ -387,6 +389,7 @@ impl Shell {
             screen_check: Task::ready(()),
             display_seen,
             space_focus: saved.space_focus.into_iter().collect(),
+            last_space: saved.space,
             window_state: Some(state::WindowState::of(window.window_bounds())),
             state_other: saved.other,
             saved: Vec::new(),
@@ -424,6 +427,7 @@ impl Shell {
             version: state::VERSION,
             window: self.window_state,
             focus: Some(self.focus.clone()).filter(|focus| !focus.is_empty()),
+            space: self.last_space.clone(),
             tabs: self.tabs.clone(),
             space_focus: self.space_focus.clone().into_iter().collect(),
             maximized: self.maximized.clone(),
@@ -455,8 +459,11 @@ impl Shell {
     /// Write the state now if it changed since the last write.
     fn persist(&mut self) {
         self.save_pending = false;
-        if let Some(space) = self.space_now().filter(|_| !self.focus.is_empty()) {
-            self.space_focus.insert(space, self.focus.clone());
+        if let Some(space) = self.space_now() {
+            if !self.focus.is_empty() {
+                self.space_focus.insert(space.clone(), self.focus.clone());
+            }
+            self.last_space = Some(space);
         }
         let bytes = match state::encode(&self.state()) {
             Ok(bytes) if bytes != self.saved => bytes,

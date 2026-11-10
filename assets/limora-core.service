@@ -6,7 +6,7 @@ Type=simple
 # The user manager's PATH rarely includes cargo's bin directory.
 Environment=PATH=%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin
 # Same root `limora FOLDER` uses; the core requires mode 0700.
-ExecStart=/bin/sh -c 'r="$${XDG_DATA_HOME:-%h/.local/share}/limora"; mkdir -p "$$r" && chmod 700 "$$r" && exec limora core "$$r"'
+ExecStart=/bin/sh -c 'r="$${XDG_DATA_HOME:-%h/.local/share}/limora"; mkdir -p "$$r" && chmod 700 "$$r" && exec lc core "$$r"'
 # Stop only the core: session workers outlive it, and a restarted core
 # finds them again.
 KillMode=process
