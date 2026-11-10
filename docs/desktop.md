@@ -1,0 +1,183 @@
+# Desktop window
+
+How the GPUI window behaves: launching, spaces, tabs, panes, panels, images, zoom, settings, agent status and plan usage.
+
+- [Launching](#launching)
+- [Run from login](#run-from-login)
+- [Layout](#layout)
+- [Spaces](#spaces)
+- [Tabs](#tabs)
+- [Panes](#panes)
+- [Files and the status bar](#files-and-the-status-bar)
+- [Images](#images)
+- [Zoom and default size](#zoom-and-default-size)
+- [Settings](#settings)
+- [The terminal](#the-terminal)
+- [Closing and reconnecting](#closing-and-reconnecting)
+- [Agent status](#agent-status)
+- [Plan usage](#plan-usage)
+- [Platform notes](#platform-notes)
+
+## Launching
+
+```sh
+limora .
+```
+
+`limora FOLDER` saves the folder as a space and shows it: the shell last used there if it still runs, else a new `$SHELL`.
+
+- There is one window per root. When one is open it takes the folder and comes forward; otherwise a window opens detached, so the terminal gets its prompt back.
+- The root is `$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700). A core starts there when none is running, and the window keeps its tabs, splits, panel sizes and position in `state.json`.
+- A name that matches a subcommand is read as the subcommand; write `./core` for a folder called `core`.
+
+## Run from login
+
+To keep the core running from login and put Limora in the app launcher with its icon:
+
+```sh
+cargo install --locked --path .
+mkdir -p ~/.config/systemd/user ~/.local/share/applications ~/.local/share/icons
+cp assets/limora-core.service ~/.config/systemd/user/
+systemctl --user enable --now limora-core
+cp assets/limora.desktop ~/.local/share/applications/
+cp -r assets/icons/hicolor ~/.local/share/icons/
+```
+
+The service stops only the core (`KillMode=process`), so shells keep running across restarts. The launcher opens your home folder. App icons for macOS (`.icns`) and Windows (`.ico`) are in `assets/icons/`.
+
+## Layout
+
+The window is three cards (the sidebar, the terminal and Files) above a status bar fixed along the bottom edge. The terminal card holds the tabs on top. Saved screens have no cursor.
+
+## Spaces
+
+Spaces are folders saved in `ROOT/spaces.json`, listed in the order they were added with a count of live sessions.
+
+- A session belongs to the deepest space it started in. A running session started outside every space saves its git project (or folder) as a new space.
+- Clicking a space opens its newest running session, or its empty pane when nothing runs there; Files then shows the space's folder.
+- The focused space opens as a card: its branch and the lines changed since the last commit, new unignored files included (`+443 −124`, or its folder outside git), and its sessions. `Ctrl+Shift+T` starts a new one there. Other spaces are one-line rows with their running count.
+- Each session shows its program's icon (coding agents such as `claude` or `codex` and shells such as `zsh` or `fish`, a terminal for anything else, read from the program in front, so `claude` inside a shell counts), a state light, where it is, its age and the number of the tab that holds it. A session in no tab is dimmed and has no number; clicking it opens it in a new tab.
+- Hovering a session shows `×`, which ends it. Right-click a session for Open, Detach (closes its pane and leaves the shell running), Rename and End session.
+- The `+` beside SPACES opens the "Add a space" dialog. Browse folder (Enter) opens the system folder picker and focuses the new space. Cloning and new projects are not built yet.
+- Drag a space to reorder it: an expanded space collapses while dragged, a line marks where it lands, and the order is saved.
+- Hovering a space shows `⋯` (right-click works too) for Rename, Copy path, Open in file manager, Move up, Move down and Remove space. Double-clicking a space also renames it (a second click that lands on another row after the list moves does nothing); an empty name restores the folder's.
+- Removing asks first, ends the space's running sessions and leaves the folder on disk. Sessions that started before the removal never bring the space back.
+- Fields in `spaces.json` this build does not know are kept, so newer per-space settings survive an older build.
+- The Agents row counts sessions whose agent reports status (see [Agent status](#agent-status)).
+
+## Tabs
+
+Each tab holds one or more panes, one session per pane. Every running session gets a tab of its own unless its pane was closed.
+
+- A tab shows a small glyph of its layout with the focused pane filled, the focused pane's name (a custom name, else the title the program set, paths skipped, else the program), and how many panes it holds when more than one. Past four panes the glyph shows only its frame.
+- Double-click a tab to rename its focused session; Enter saves, Escape cancels, and an empty name restores the automatic one. Names are saved in `ROOT/tab-names.json`.
+- `+` or Ctrl+Shift+T starts a new `$SHELL` in the space's folder in a new tab. Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. Panes stay attached while hidden, so switching back is instant.
+- Hovering a tab shows `×`, which closes the tab but leaves its sessions running in the sidebar; closing the focused tab moves to its neighbour.
+- Closing the last tab leaves an empty pane with a button that starts your login shell (Ctrl+Shift+T also works); its menu is where other session kinds will go.
+- The pointer stays an arrow over the terminal.
+
+## Panes
+
+- Ctrl+Shift+D starts a shell beside the focused pane, Ctrl+Shift+S below it. Ctrl+Shift+[ and ] move focus between a tab's panes, and clicking a pane focuses it.
+- Each pane, a tab's only one too, has a thin header with its program's icon, name and folder (and a state light once it is no longer live), then buttons to split right, split down, maximize and close.
+- Maximize fills the tab with that pane until restored. Close takes the pane out and the session runs on in the sidebar. A shell that exits closes its pane; other programs' ended sessions keep theirs until closed.
+- Ctrl+Shift+L switches a tab between two layouts of the same panes: **tiled**, splitting the area in rows and columns, and **scrolling**, full-height columns at half the width in reading order on a strip that scrolls sideways and follows focus. Layouts last until the window closes.
+- Drag a pane by its header onto another to move it into that place; the panes in between shift along and the layout keeps its shape.
+- Ctrl+Shift+W (rebindable in Settings) ends the focused pane's session and closes the pane, asking first when an agent or a program is running.
+- Popup menus close on a click outside them. A right-click outside also closes one, and a right-click on another session, tab or space opens that target's menu in place.
+
+## Files and the status bar
+
+- **Files** (Ctrl+Shift+E) lists the focused session's current directory with git badges (`M`, `A`, `D`, `U`). Ignored entries are dimmed and folders expand in place. It follows `cd` within about a quarter second and switches with the focused pane. Ctrl+Shift+B hides the sidebar.
+- **The status bar** shows the current directory (shortened to 32 characters; hover for the full path, click to copy it), git branch, changed-file count, any error, and zoom. Its right end shows [plan usage](#plan-usage).
+
+## Images
+
+PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and DDS files open in a viewer tab instead of the text editor.
+
+| Input | Action |
+| --- | --- |
+| Wheel | Zoom around the pointer |
+| Drag | Pan |
+| Double-click | Toggle real size and fit |
+| `+` / `-` | Zoom in / out |
+| `0` or `F` | Fit |
+| `1` | Real size |
+| Arrows | Pan |
+| `B` | Cycle the background behind transparent areas |
+| `R` | Reload |
+| Ctrl+C | Copy the image |
+
+- Zoom runs from 2% to 3200%, where 100% is one image pixel per screen pixel. A large image opens fitted and is never enlarged beyond real size.
+- Panning may move the image past the edges until 96 logical pixels of it remain in view.
+- The status bar shows size, aspect ratio, megapixels, format, colour depth and file size, plus the coordinates and colour of the pixel under the pointer.
+- Photos are turned upright by their EXIF orientation. The tab reloads when the file changes.
+- The `…` menu offers Open containing folder, Open in default app, Copy image, Copy path and Reload.
+- Files over 512 MB or 150 megapixels are refused, with an option to open them in the default app.
+- Only the first frame of an animated GIF shows. SVG opens as text. There is no rotate or flip, and zoomed-in pixels are smoothed rather than blocky.
+
+## Zoom and default size
+
+- **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+- when focus is outside the terminal (click the sidebar or a panel first; inside the terminal those keys go to the program). Zoom is remembered per monitor; Ctrl+0 returns that monitor to its default.
+- Ctrl+Shift+= / Ctrl+Shift+- change only the terminal text size, a point at a time, and Ctrl+Shift+0 puts it back.
+- **Default size** follows the monitor's physical density on Wayland and X11, so text keeps the same apparent size: 100% at about 110 logical pixels per inch on a desktop monitor (135 on a laptop panel, 30.5 on a TV), between 80% and 160%. The terminal font starts at 17px times that factor.
+- When a monitor reports no believable physical size, Wayland falls back to logical height (100% at 1440 pixels tall) and X11 to 100%.
+
+## Settings
+
+Settings live in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/limora/settings.json`):
+
+| Key | Meaning |
+| --- | --- |
+| `display_zoom` | Per-monitor zoom |
+| `ui_zoom` | 0.5 to 2.5, used where no monitor zoom is saved |
+| `terminal_font_size` | 8 to 40 |
+
+Unset values follow the monitor. Terminal rows are 1.3x the font size. Box-drawing, block and Powerline characters are drawn to fill the whole cell, so TUI borders join without gaps.
+
+## The terminal
+
+- The terminal renders the engine's cells with colors, text styles, wide and combined Unicode, and the cursor. The grid follows the pane size.
+- Keyboard input and paste go through the engine's encoders. Wheel and Shift+PageUp/PageDown scroll local scrollback. Mouse reports go to programs that enable mouse tracking; hold Shift to select text instead. Ctrl+Shift+C/V copy and paste.
+- IME composition is shown at the cursor and sent on commit.
+- Geist, JetBrains Mono and Symbols Nerd Font are built into the app (`assets/fonts/`), so nothing needs installing. Nerd Font icons in the terminal are drawn from Symbols Nerd Font and fitted to their cells.
+- Recorded clipboard and other terminal effects never reach the host clipboard, live or on replay.
+
+## Closing and reconnecting
+
+- Closing the window detaches everything: the shell keeps running and the next `limora PATH` reattaches to it.
+- While the coordinator is unreachable the window keeps the last state, disables input and reconnects on its own. Input is never queued or retried. Closing waits at most half a second for the coordinator before giving up.
+- Ended or offline sessions stay readable.
+- Like the CLI, the window takes the session's single controller, so a second window on the same session is refused.
+
+## Agent status
+
+Programs report what they are doing through the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501): idle, working, blocked (with `permission`, `question` or `auth`), done or error, with an optional message and progress.
+
+- The worker answers the protocol's feature query, so Claude Code (2.1.295 and later), Codex and OpenCode 2 report on their own. OpenCode 1.x does not and has no status.
+- An idle report that replaces working or blocked counts as a finished turn, since some programs, OpenCode 2 among them, report idle rather than done.
+- Reports are saved with the session and appear as `process.status` in `status`, keyed by record id.
+- Working, blocked and idle records end with their program: on exit, at the next shell prompt (`OSC 133;A`), or within half a second of the reporting process group disappearing. Each record keeps its own reporter, so one program ending leaves another's status; a report read after its program exited, with the shell back in front, goes to that program. Done and error stay until replaced or cleared.
+- A program that reports nothing has no status, which is not the same as idle. Status changes alone are saved at most ten times a second.
+- `tests/fixtures/fake-agent.sh` runs one scripted turn for trying this by hand.
+
+The window shows each session's most urgent record beside it in the sidebar and on its tab: amber while it needs you, green while it works, and the accent (red for an error) for a result you have not seen. A result counts as seen once its session is focused with the window in front; that is kept in `state.json`.
+
+The Agents row counts reporting sessions, shows how many are waiting on you (or, with none, how many results are new), and opens the one that most needs you.
+
+The title a program sets (Claude Code's and Codex's conversation titles) is saved with its session as `process.title`, so the sidebar and tabs keep it for sessions not open in the window and across restarts. A name you give a tab still wins.
+
+## Plan usage
+
+The right end of the status bar shows the plan usage of the accounts Claude Code and Codex are signed in with: for each, the 5-hour and weekly windows as stacked bars, their shares, and when the tightest resets. A model's own limit (such as Fable) joins them past 70%. Clicking it opens every limit with its reset time.
+
+- Usage is read every five minutes, on refresh, and when the popover opens on data over a minute old.
+- It uses the token in `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and `~/.codex/auth.json` (or `$CODEX_HOME`), sent only to `api.anthropic.com` and `chatgpt.com` through `curl` with the headers on its stdin. Tokens are never saved or logged.
+- A provider that is not signed in is left out. Claude Code on macOS keeps its token in the keychain, which this does not read.
+
+## Platform notes
+
+- The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`; native Wayland startup is untested.
+- A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Restart `limora core` to pick up a new build.
+- Native mouse reporting, drag-to-copy and real IME composition have unit or headless coverage but no automated native-window test.
+- Not supported: the Kitty keyboard protocol and alternate-scroll mode. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.
