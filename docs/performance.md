@@ -44,6 +44,15 @@ The third column is a single run of the same bench after two changes: the worker
 
 Control latency did not change: both runs sit at about 10 ms. The bench does not measure an idle worker, so where that floor comes from is not established, and the after run has only 36 samples because the burst lasts under a second. Attach latency is a coordinator path the change does not touch; the 5% difference is run-to-run variation until repeated runs say otherwise. The coordinator's after-burst RSS is 50,624 KiB higher; the 17 viewers on the burst session receive the same bytes in under a second instead of over 86 s, but the bench does not isolate which structure holds the memory.
 
+## Keystroke echo latency
+
+| Metric (200 single-byte inputs, 25-35 ms apart) | Journal polled every 25 ms | Worker hints each commit |
+| --- | --- | --- |
+| Input to the viewer receiving the echo, median / p95 / max | 23.09 / 27.43 / 29.44 ms | 0.83 / 1.84 / 2.19 ms |
+| Input to its receipt, median / p95 / max | 1.24 / 1.80 / 2.11 ms | 0.63 / 1.27 / 1.54 ms |
+
+One run each of the `echo_latency` bench in `tests/bench.rs`, same machine and build profile as above: a raw-mode `cat` session with one controlling viewer on the coordinator's socket. The time is taken at the viewer's socket, so it excludes the window's own parsing and drawing. The coordinator used to notice a commit only at its next 25 ms journal poll; the worker now sends a datagram after each commit and the tailer reads at once. The same run's burst throughput (47.2 MiB/s), control latency under burst (0.5 ms median, 7.6 ms max) and memory rows did not move beyond earlier run-to-run variation.
+
 ## Worker memory after a burst
 
 The worker applies output with `Engine::apply` into a ghostty-vt 0.8.0 terminal with unbounded scrollback. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each):
@@ -71,6 +80,38 @@ Worker bench, three runs each, same tree (baseline has the passes disabled):
 | Control latency under burst, median / max | 0.3 ms / 2.4, 1.3, 2.4 ms | 0.3-0.4 ms / 5.8, 6.0, 7.8 ms |
 
 `malloc_trim(0)` after each pass was tried and not kept: two runs without it read 25,580 and 25,476 KiB. The bench's output is one repeated line, so the ratio is the best case; with random printable lines the in-process engine went from about 388 MiB to about 107 MiB (144,384 KiB total with the 32 MiB of input events still held), a 72% cut, not measured through the worker.
+
+## Window replica memory
+
+The desktop keeps one engine per attached session (`Replica`, applied on that attachment's mirror thread, never on the UI thread), capped by the Scrollback rows setting (10k, 25k, 50k or 5k; default 10k). The replica now runs the worker's policy through `Replica::reclaim`, once per tick: a pass after 4 MiB of applied output or once the engine has been quiet for 2 s. Quiet means no output and no history read back, tracked with ghostty's `compression_activity` token, which output and scrolling into compressed pages change and `compress` does not. A tick spends at most 1 ms in incremental steps and continues on the next tick.
+
+What the mirror reads for the window (`core/client.rs`, `terminal/surface.rs`): a per-frame viewport capture, a link lookup for each rebuilt cell that has one, the scrollbar query behind wheel scrolling, viewport scrolling, key/paste/mouse encoders (mode flags), and Kitty placements when images are on. Selection and copy work on the captured viewport frame. The desktop has no terminal find and no full-history read; `view()` and `comparison_state()` are used by the CLI and tests, not by the window.
+
+In-process, release, 130x40, a replica engine driven as the window drives it (`crates/limora-core/tests/memory.rs`, `replica_reads`, one run each, 32 MiB in 64 KiB events, frames captured every 32 events; RSS includes the 32 MiB of input events still held, 70,028 KiB base for the repeated line and 44,728 KiB for random printable 62-column lines; the numbers are after `malloc_trim(0)`):
+
+| Scrollback, content | After burst | After `compress(Full)` | 200 frames at bottom | Scrolled up 5 screens | 105 screens | To top | `view()` over history | Recompressed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10k, repeated | 82,456 KiB | 72,680 KiB (0.9 ms) | 72,588 | 73,052 | 77,288 | 77,676 | 83,248 (3.5 ms) | 72,804 (1.2 ms) |
+| 50k, repeated | 123,880 KiB | 73,520 KiB (7.8 ms) | 73,592 | 74,472 | 78,788 | 78,780 | 128,376 (24.1 ms) | 74,472 (6.8 ms) |
+| unbounded, repeated | 612,848 KiB | 83,284 KiB (79.9 ms) | 83,172 | 83,584 | 87,884 | 88,360 | 652,872 (253.0 ms) | 88,848 (80.8 ms) |
+| 10k, random | 55,584 KiB | 47,504 KiB (5.2 ms) | 47,588 | 47,504 | 51,424 | 51,760 | 56,244 (4.7 ms) | 47,512 (5.3 ms) |
+| 50k, random | 96,400 KiB | 55,084 KiB (27.8 ms) | 55,096 | 55,084 | 59,020 | 59,348 | 99,748 (33.1 ms) | 55,112 (27.3 ms) |
+| unbounded, random | 590,188 KiB | 142,064 KiB (302.6 ms) | 142,040 | 142,072 | 146,776 | 147,092 | 641,688 (374.7 ms) | 157,636 (295.2 ms) |
+
+Per-frame work (capture, link probe, scrollbar query) did not decompress anything: 200 frames at the bottom moved RSS by under 100 KiB and the worst frame was 0.33-0.42 ms. Decompression is per page touched: scrolling up 105 screens (4,200 rows) brought back 3,800-5,200 KiB, and going to the top 4,200-5,200 KiB, not the history. Pages read stay decompressed until the next pass. Only a read of all history (`view()` as the stand-in for a find) undoes the saving, and the next pass after it recompresses to within 124-15,572 KiB of the first pass (the unbounded random case kept the most, 15,572 KiB more). The tool has no find over scrollback to measure; the window has none.
+
+Through `Replica` (`replica_policy`: 130x40, 32 MiB of random printable lines, `reclaim()` and a frame capture every 8 events, events dropped before reading, one run each):
+
+| Scrollback | RSS at burst end, no reclaim | With reclaim, burst end | With reclaim, after 2.1 s idle and 2000 ticks | Burst ticks, worst / total | Idle ticks, worst / total |
+| --- | --- | --- | --- | --- | --- |
+| 10k | 16,988 KiB | 17,208 KiB | 9,132 KiB | 1.21 ms / 63.5 ms | 1.44 ms / 11.7 ms |
+| 50k | 58,272 KiB | 58,424 KiB | 16,816 KiB | 1.19 ms / 65.8 ms | 1.93 ms / 38.9 ms |
+
+The saving arrives after the burst, once the engine is quiet; the pages in the retained history are all recent during a burst. At the default 10k rows the saving is about 8 MiB per session, which is small; it grows with the scrollback setting (about 41 MiB at 50k) and with a replica restored from a long recording before the setting prunes it. A tick's compression ran on the UI thread: `Client::poll` applies the stream there, and the engine is not moved off it. With the 1 ms budget the worst tick measured was 1.2-1.9 ms.
+
+`reclaiming_replica_equals_one_that_never_does` and `history_read_back_is_compressed_again_once_quiet` (in `core/attach.rs`, part of the normal run) check that a replica that compresses gives the same `view()`, `comparison_state()`, captured frames (cells, wraps, cursor, colours), selected text and scrollbar answers at the bottom and scrolled up as one that never does, through SGR, wrapped lines, a resize, a scroll region, tab stops, the alternate screen and further output after compression, and that history read back is compressed again once quiet.
+
+Not measured: the real GPUI process (its RSS, GPU and text-shaping memory, frame times with the pass running), a replica restored from a long recording, Kitty image memory, a live attached worker, several attached sessions at once, and the bytes held by compressed pages (ghostty's memory-usage figures are not bound in 0.8.0; RSS was used).
 
 ## Coordinator memory after a burst
 

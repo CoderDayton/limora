@@ -7,7 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
@@ -31,6 +31,8 @@ use crate::terminal::{
 use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
 
 const DATABASE: &str = "session.db";
+/// The coordinator's commit-hint socket, in the root above each recording.
+pub(super) const HINT_SOCKET: &str = "notify.sock";
 /// Per-session markers Claude Code sets in its children. A shell must not
 /// inherit them: `claude` run in it would think it is a child session and
 /// turn transcript saving off. User settings such as token limits stay.
@@ -90,9 +92,10 @@ struct PendingInput {
 const STATUS_CHECK: Duration = Duration::from_millis(500);
 /// Applied output after which cold scrollback is compressed; each pass only
 /// meets the pages written since the last, so it stays a few milliseconds.
-const COMPRESS_BYTES: usize = 4 << 20;
+/// A window's replica uses the same policy.
+pub(super) const COMPRESS_BYTES: usize = 4 << 20;
 /// Output idle this long also triggers a pass, for what is left under the above.
-const COMPRESS_IDLE: Duration = Duration::from_secs(2);
+pub(super) const COMPRESS_IDLE: Duration = Duration::from_secs(2);
 /// Status changes alone save at most this often, so a program reporting in a
 /// tight loop costs at most 10 commits a second.
 const STATUS_SAVE: Duration = Duration::from_millis(100);
@@ -331,6 +334,7 @@ fn run_inner(
         cell: (0, 0),
         uncompressed: 0,
         output_at: Instant::now(),
+        hint: Hinter::new(directory),
     };
     owner.serve()
 }
@@ -377,6 +381,41 @@ struct Owner<'a> {
     uncompressed: usize,
     /// When output was last applied.
     output_at: Instant,
+    hint: Hinter,
+}
+
+/// Tells the coordinator, after a commit, which recording to read. A hint
+/// only: it never blocks or fails the worker, and losing it costs the
+/// coordinator's fallback poll.
+struct Hinter {
+    socket: Option<UnixDatagram>,
+    target: PathBuf,
+    name: Vec<u8>,
+}
+
+impl Hinter {
+    fn new(directory: &Path) -> Self {
+        let root = directory
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Self {
+            socket: UnixDatagram::unbound()
+                .and_then(|socket| socket.set_nonblocking(true).map(|()| socket))
+                .ok(),
+            target: root.join(HINT_SOCKET),
+            name: directory
+                .file_name()
+                .map(|name| name.as_encoded_bytes().to_vec())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn send(&self) {
+        if let Some(socket) = &self.socket {
+            let _ = socket.send_to(&self.name, &self.target);
+        }
+    }
 }
 
 impl Owner<'_> {
@@ -607,6 +646,7 @@ impl Owner<'_> {
             self.uncompressed += bytes.len();
             self.output_at = Instant::now();
             self.pending_output = None;
+            self.hint.send();
             self.signals(live.signals);
             if live.title != self.runtime.title {
                 self.runtime.title = live.title;
@@ -668,6 +708,7 @@ impl Owner<'_> {
             .set_runtime(&finished)
             .context("persist process exit")?;
         *self.runtime = finished;
+        self.hint.send();
         Ok(true)
     }
 
@@ -734,6 +775,7 @@ impl Owner<'_> {
     fn persist_runtime(&mut self) -> Result<()> {
         self.runtime_dirty = true;
         self.session.set_runtime(self.runtime)?;
+        self.hint.send();
         self.runtime_dirty = false;
         self.status_dirty = false;
         self.saved = Instant::now();
@@ -782,6 +824,7 @@ impl Owner<'_> {
                 self.runtime.resize_pending = true;
                 self.persist_runtime()?;
                 let (_, live) = self.session.append_live(Event::Resize(size))?;
+                self.hint.send();
                 for reply in live.replies {
                     self.replies.extend(reply);
                 }
@@ -822,6 +865,7 @@ fn spawn_reader(
         .name("pty-reader".into())
         .spawn(move || {
             let mut buffer = vec![0; crate::terminal::MAX_OUTPUT_BYTES];
+            let mut flushed = Instant::now();
             loop {
                 wait_readable(raw, 1000);
                 // Merge what arrives within one IO_INTERVAL into a single
@@ -829,6 +873,10 @@ fn spawn_reader(
                 // events (each is also a frame to every viewer).
                 let (mut length, mut end) = (0, None);
                 let started = Instant::now();
+                // After a quiet spell the first read is a lone interactive
+                // write, such as an echo: send it now. Steady streams are
+                // not quiet, so they still merge.
+                let lone = flushed.elapsed() >= IO_INTERVAL;
                 loop {
                     match reader.read(&mut buffer[length..]) {
                         Ok(0) => end = Some(Output::Eof),
@@ -848,6 +896,7 @@ fn spawn_reader(
                         || length == 0
                         || length == buffer.len()
                         || left.is_zero()
+                        || lone
                         || !wait_readable(raw, left.as_millis().min(2) as i32)
                     {
                         break;
@@ -863,6 +912,7 @@ fn spawn_reader(
                     }
                     // Full means a wake is already waiting.
                     let _ = wake.try_send(());
+                    flushed = Instant::now();
                 }
                 if let Some(end) = end {
                     let _ = sender.send(end);

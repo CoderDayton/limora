@@ -55,11 +55,8 @@ impl TerminalView {
         }
         if key.modifiers.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let rows = self.frame.as_ref().map_or(24, |frame| frame.cells.len()) as isize;
-            if let Some(engine) = self.client.engine_mut() {
-                engine.scroll_view(if key.key == "pageup" { -rows } else { rows });
-            }
+            self.scroll_view(if key.key == "pageup" { -rows } else { rows });
             self.selection = None;
-            self.stale = true;
             cx.notify();
             cx.stop_propagation();
             return;
@@ -113,20 +110,19 @@ impl TerminalView {
         if key.modifiers.platform {
             modifiers |= KeyModifiers::SUPER;
         }
-        if let Some(engine) = self.client.engine() {
-            let kind = if event.is_held {
-                KeyEventKind::Repeat
-            } else {
-                KeyEventKind::Press
-            };
-            match presentation::encode_key(engine, KeyEvent::new_with_kind(code, modifiers, kind)) {
-                Ok(bytes) => self.send(bytes, cx),
-                Err(error) => {
-                    self.error = Some(error.to_string());
-                    cx.notify();
-                }
-            }
-        }
+        let kind = if event.is_held {
+            KeyEventKind::Repeat
+        } else {
+            KeyEventKind::Press
+        };
+        let event = KeyEvent::new_with_kind(code, modifiers, kind);
+        self.send_with(
+            move |mirror| match mirror.engine() {
+                Some(engine) => presentation::encode_key(engine, event),
+                None => Ok(Vec::new()),
+            },
+            cx,
+        );
         cx.stop_propagation();
     }
 }

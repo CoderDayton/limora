@@ -946,6 +946,61 @@ fn directory_selected_interactive_controls_survive_reconnect_and_detach() -> Res
 }
 
 #[test]
+fn a_burst_of_output_never_holds_the_view_thread() -> Result<()> {
+    use limora_core::core::client::Client;
+    let harness = Harness::new()?;
+    let started = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        r#"IFS= read -r go; i=0; while [ $i -lt 20000 ]; do printf 'line %d of a long burst\n' $i; i=$((i+1)); done; printf 'burst-done\n'; IFS= read -r stop"#,
+    )?;
+    let mut client = Client::connect(harness.root.path(), started["session_id"].as_str().unwrap());
+    wait(|| {
+        client.poll();
+        Ok(client.connected())
+    })?;
+    client.input(b"go\n".to_vec())?;
+    let mut polls = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let begun = Instant::now();
+        let changed = client.poll();
+        polls.push(begun.elapsed());
+        let done = changed
+            && client.view().frame.as_ref().is_some_and(|frame| {
+                frame.cells.iter().any(|line| {
+                    let text: String = line.iter().map(|cell| cell.text.as_str()).collect();
+                    text.contains("burst-done")
+                })
+            });
+        if done {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the burst never reached the view"
+        );
+        std::thread::sleep(Duration::from_micros(500));
+    }
+    polls.sort();
+    let median = polls[polls.len() / 2];
+    // The view only swaps a pointer; parsing and capture run on the mirror.
+    assert!(
+        median < Duration::from_micros(200),
+        "poll took {median:?} at the median"
+    );
+    client.input(b"\n".to_vec())?;
+    Ok(())
+}
+
+/// The client's whole terminal text and grid, read on its mirror thread.
+fn screen(client: &limora_core::core::client::Client) -> Option<(String, Size)> {
+    client.ask(|mirror| {
+        let view = mirror.engine()?.view().ok()?;
+        Some((view.text, view.size))
+    })?
+}
+
+#[test]
 fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> {
     use limora_core::core::client::Client;
     let mut harness = Harness::new()?;
@@ -964,10 +1019,8 @@ fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> 
     client.input("native🙂\n".as_bytes().to_vec())?;
     wait(|| {
         client.poll();
-        Ok(client.engine().is_some_and(|engine| {
-            engine.view().is_ok_and(|view| {
-                view.text.contains("received:native🙂") && view.size == Size::new(40, 8).unwrap()
-            })
+        Ok(screen(&client).is_some_and(|(text, size)| {
+            text.contains("received:native🙂") && size == Size::new(40, 8).unwrap()
         }))
     })?;
     harness.core.kill()?;
@@ -988,13 +1041,9 @@ fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> 
     wait(|| {
         client.poll();
         Ok(client.connected()
-            && client.engine().is_some_and(|engine| {
-                engine
-                    .view()
-                    .is_ok_and(|view| view.text.contains("received:offline"))
-            }))
+            && screen(&client).is_some_and(|(text, _)| text.contains("received:offline")))
     })?;
-    let text = client.engine().unwrap().view()?.text;
+    let text = screen(&client).unwrap().0;
     assert_eq!(text.matches("received:native🙂").count(), 1);
     assert!(!text.contains("never-send"));
     drop(client);
@@ -1008,14 +1057,7 @@ fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> 
         reopened.poll();
         Ok(reopened.notice().starts_with("Session ended"))
     })?;
-    assert!(
-        reopened
-            .engine()
-            .unwrap()
-            .view()?
-            .text
-            .contains("received:offline")
-    );
+    assert!(screen(&reopened).unwrap().0.contains("received:offline"));
     Ok(())
 }
 
@@ -1041,11 +1083,7 @@ fn native_client_accepts_keystrokes_faster_than_round_trips() -> Result<()> {
     let expected = format!("got:{typed}:end");
     wait(|| {
         client.poll();
-        Ok(client.engine().is_some_and(|engine| {
-            engine
-                .view()
-                .is_ok_and(|view| view.text.replace('\n', "").contains(&expected))
-        }))
+        Ok(screen(&client).is_some_and(|(text, _)| text.replace('\n', "").contains(&expected)))
     })?;
     client.input(b"\n".to_vec())?;
     Ok(())
@@ -1128,6 +1166,67 @@ fn many_viewers_share_one_recording_and_a_stalled_one_costs_nothing() -> Result<
                 .view()
                 .is_ok_and(|view| view.text.contains("done-marker"))
         })?;
+    }
+    Ok(())
+}
+
+/// Type `text` and time how long the viewer takes to show it.
+fn echo(
+    harness: &Harness,
+    id: &str,
+    token: &str,
+    stream: &mut UnixStream,
+    replica: &mut Replica,
+    text: &str,
+) -> Result<Duration> {
+    let start = Instant::now();
+    send(harness, id, token, text.as_bytes())?;
+    until(stream, replica, |replica| {
+        replica.view().is_ok_and(|view| view.text.contains(text))
+    })?;
+    Ok(start.elapsed())
+}
+
+#[test]
+fn an_echo_reaches_a_viewer_on_the_workers_hint_not_the_poll() -> Result<()> {
+    // With hints the timed read only happens at the 500 ms heartbeat, so an
+    // echo that waited for it would take 250 ms on average.
+    let harness = Harness::with_config(Some(r#"{"tail_fallback_ms": 10000}"#))?;
+    let id = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    let mut stream = harness.attach(&id, None, true, None)?;
+    let mut replica = Replica::default();
+    let token = ready(&mut stream, &mut replica)?.context("token")?;
+    echo(&harness, &id, &token, &mut stream, &mut replica, "warm")?;
+    for (index, pause) in [130, 210, 290, 370, 450].into_iter().enumerate() {
+        std::thread::sleep(Duration::from_millis(pause));
+        let text = format!("k{index}q");
+        let took = echo(&harness, &id, &token, &mut stream, &mut replica, &text)?;
+        ensure!(
+            took < Duration::from_millis(100),
+            "echo {index} took {took:?}; it waited for the fallback read"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_recording_without_hints_still_streams() -> Result<()> {
+    let harness = Harness::new()?;
+    // A worker from before hints existed, or one that cannot reach the socket.
+    std::fs::remove_file(harness.root.path().join("notify.sock"))?;
+    let id = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?["session_id"]
+        .as_str()
+        .context("session id")?
+        .to_owned();
+    let mut stream = harness.attach(&id, None, true, None)?;
+    let mut replica = Replica::default();
+    let token = ready(&mut stream, &mut replica)?.context("token")?;
+    for text in ["one", "two", "three"] {
+        let took = echo(&harness, &id, &token, &mut stream, &mut replica, text)?;
+        ensure!(took < Duration::from_secs(1), "echo took {took:?}");
     }
     Ok(())
 }

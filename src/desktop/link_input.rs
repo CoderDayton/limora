@@ -36,15 +36,15 @@ impl TerminalView {
             return link.clone();
         }
         let frame = self.frame.clone()?;
-        let engine = self.client.engine()?;
-        let mut link = links::hyperlink(engine, &frame, at.row, at.col);
+        let mut link = links::hyperlink(&frame, at.row, at.col);
         if link.is_none() {
             if !self
                 .link_line
                 .as_ref()
                 .is_some_and(|line| line.covers(at.row))
             {
-                let cwd = engine.reported_directory().or_else(|| self.cwd.clone());
+                let reported = self.client.view().directory.clone();
+                let cwd = reported.or_else(|| self.cwd.clone());
                 self.link_line = Some(links::line(&frame, at.row, cwd.as_deref()));
             }
             link = self

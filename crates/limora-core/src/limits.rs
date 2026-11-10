@@ -68,6 +68,10 @@ pub struct Limits {
     pub worker_config: usize,
     /// Terminal replies a worker queues for the program, in bytes.
     pub max_replies: usize,
+    /// How long a quiet recording's tailer waits for a worker's commit hint
+    /// before it reads the journal anyway, in milliseconds. Hints are
+    /// optional; this bounds the delay when one is lost or never sent.
+    pub tail_fallback_ms: u64,
 }
 
 impl Default for Limits {
@@ -87,6 +91,7 @@ impl Default for Limits {
             max_input: 1 << 20,
             worker_config: 64 << 10,
             max_replies: 1 << 20,
+            tail_fallback_ms: 250,
         }
     }
 }
@@ -146,6 +151,10 @@ impl Limits {
         ensure!(
             self.max_replies >= 4096,
             "max_replies must be at least 4096 bytes"
+        );
+        ensure!(
+            (25..=60_000).contains(&self.tail_fallback_ms),
+            "tail_fallback_ms must be 25..=60000"
         );
         Ok(())
     }

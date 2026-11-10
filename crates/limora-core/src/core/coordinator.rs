@@ -13,7 +13,7 @@ pub mod wire;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
@@ -137,6 +137,16 @@ pub fn serve(root: &Path) -> Result<()> {
     }
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
+    // Workers' commit hints; the coordinator works, more slowly, without them.
+    let hints = root.join(worker::HINT_SOCKET);
+    let replaceable = match fs::symlink_metadata(&hints) {
+        Ok(metadata) => metadata.file_type().is_socket() && fs::remove_file(&hints).is_ok(),
+        Err(_) => true,
+    };
+    let hints = replaceable
+        .then(|| UnixDatagram::bind(&hints).ok())
+        .flatten()
+        .filter(|socket| socket.set_nonblocking(true).is_ok());
     let state = Arc::new(ContextState {
         registry: Registry::new(root),
         controllers: Mutex::new(HashMap::new()),
@@ -164,7 +174,41 @@ pub fn serve(root: &Path) -> Result<()> {
         .context("start the coordinator runtime")?;
     // The lock stays held for the process's life.
     let _lock = lock;
-    runtime.block_on(accept(listener, state))
+    runtime.block_on(async {
+        if let Some(hints) = hints {
+            tokio::spawn(hint_loop(hints, Arc::clone(&state)));
+        }
+        accept(listener, state).await
+    })
+}
+
+/// Wake the tailer of each recording a worker says it committed to. The
+/// datagram is the recording directory's name and nothing else; it carries no
+/// data the tailer trusts, so a stray or forged one costs a journal read at
+/// worst, and only the user can reach the 0700 root. Unknown names, and
+/// names that are not a single path component, are dropped.
+async fn hint_loop(socket: UnixDatagram, state: Arc<ContextState>) {
+    let Ok(socket) = tokio::net::UnixDatagram::from_std(socket) else {
+        return;
+    };
+    let mut buffer = [0_u8; 256];
+    loop {
+        match socket.recv(&mut buffer).await {
+            Ok(length) => {
+                let Ok(name) = std::str::from_utf8(&buffer[..length]) else {
+                    continue;
+                };
+                let mut parts = Path::new(name).components();
+                if let (Some(std::path::Component::Normal(name)), None) =
+                    (parts.next(), parts.next())
+                {
+                    state.hubs.hint(&state.registry.root().join(name));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
 }
 
 async fn accept(listener: UnixListener, state: Arc<ContextState>) -> Result<()> {

@@ -16,6 +16,8 @@ pub struct Cell {
     pub foreground: RgbColor,
     pub background: RgbColor,
     pub style: Style,
+    /// The cell's OSC 8 hyperlink; neighbours on one link share it.
+    pub link: Option<Arc<[u8]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -115,7 +117,11 @@ impl Surface {
             cursor_color: colors.cursor.unwrap_or(colors.foreground),
         };
         let mut iter = rows.update(&snapshot)?;
+        let mut buffer = Vec::new();
+        let mut y = 0u16;
         while let Some(row) = iter.next() {
+            let at = y;
+            y = y.saturating_add(1);
             let id = row.id()?;
             result.ids.push(id);
             result.wraps.push(row.raw_row()?.is_wrapped()?);
@@ -128,7 +134,7 @@ impl Surface {
             }
             row.set_dirty(false)?;
             let mut iter = cells.update(row)?;
-            let mut line = Vec::new();
+            let mut line: Vec<Cell> = Vec::new();
             while let Some(cell) = iter.next() {
                 let mut text = String::new();
                 cell.graphemes_utf8(&mut text)?;
@@ -144,7 +150,19 @@ impl Surface {
                 if style.inverse {
                     std::mem::swap(&mut foreground, &mut background);
                 }
-                let width = match cell.raw_cell()?.wide()? {
+                let raw = cell.raw_cell()?;
+                let link =
+                    if raw.has_hyperlink()? {
+                        engine.hyperlink_at(line.len() as u16, at, &mut buffer).map(
+                            |uri| match line.last().and_then(|cell| cell.link.as_ref()) {
+                                Some(last) if &last[..] == uri => Arc::clone(last),
+                                _ => Arc::from(uri),
+                            },
+                        )
+                    } else {
+                        None
+                    };
+                let width = match raw.wide()? {
                     CellWide::SpacerTail | CellWide::SpacerHead => 0,
                     CellWide::Wide => 2,
                     _ => 1,
@@ -155,6 +173,7 @@ impl Surface {
                     foreground,
                     background,
                     style,
+                    link,
                 });
             }
             result.cells.push(Arc::new(line));
@@ -192,7 +211,7 @@ pub struct Placement {
     pub source: (u32, u32, u32, u32),
     pub image_size: (u32, u32),
     /// RGBA, when the caller did not already hold this image.
-    pub pixels: Option<Vec<u8>>,
+    pub pixels: Option<std::sync::Arc<[u8]>>,
 }
 
 /// An image's pixels as 8-bit RGBA.
@@ -336,7 +355,7 @@ impl Engine {
             let pixels = if known(id, generation) {
                 None
             } else {
-                Some(rgba(&image)?)
+                Some(rgba(&image)?.into())
             };
             placements.push(Placement {
                 id,
@@ -468,6 +487,27 @@ mod tests {
         assert_eq!(to_rgba(&[1, 2, 3], 3, 1)?, [1, 2, 3, 255]);
         assert_eq!(to_rgba(&[9, 128], 2, 1)?, [9, 9, 9, 128]);
         assert!(to_rgba(&[1, 2], 3, 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_carries_each_cells_hyperlink() -> Result<()> {
+        use crate::terminal::{Event, Size};
+        let mut engine = Engine::new(Size::new(20, 2)?)?;
+        engine.apply(&Event::Output(
+            b"\x1b]8;;https://x.io\x1b\\link\x1b]8;;\x1b\\ plain".to_vec(),
+        ))?;
+        let frame = Surface::new()?.capture(&engine)?;
+        let line = &frame.cells[0];
+        for cell in &line[..4] {
+            assert_eq!(cell.link.as_deref(), Some(&b"https://x.io"[..]));
+        }
+        // One link is one allocation, however many cells it covers.
+        assert!(Arc::ptr_eq(
+            line[0].link.as_ref().unwrap(),
+            line[3].link.as_ref().unwrap()
+        ));
+        assert!(line[4].link.is_none() && line[6].link.is_none());
         Ok(())
     }
 

@@ -1,17 +1,29 @@
-//! Nonblocking attachment driver shared by native views. The worker remains the writer.
+//! Attachment driver for native views. The worker remains the writer.
+//!
+//! Each attachment has a mirror thread that owns the terminal engine: it
+//! applies the stream, encodes input, captures frames and compresses cold
+//! scrollback. The view's thread only swaps in the newest published [`View`]
+//! and sends closures to run on the mirror, so it never parses, decodes or
+//! waits on the engine.
 
 use super::{
     attach::{self, Delivery, Replica, Update, Wake},
     worker::protocol::Request as WorkerRequest,
 };
-use crate::terminal::{Engine, Size};
+use crate::terminal::{
+    Effect, Engine, Size,
+    status::Records,
+    surface::{Frame, Placement, Surface},
+};
 use anyhow::{Result, bail, ensure};
+use ghostty_vt::mouse;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, Sender, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -25,6 +37,10 @@ struct Job {
 
 /// Pending control requests; sized so fast typing never fills it between round trips.
 const QUEUE: usize = 256;
+/// While output streams, frames are captured at most this often.
+const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+/// How long the mirror sleeps with nothing to do before it rechecks.
+const IDLE: Duration = Duration::from_millis(500);
 
 /// Folds input already waiting behind `job` into one request, up to the input limit.
 /// Returns the first job that could not be folded.
@@ -59,12 +75,80 @@ pub enum Phase {
     Failed,
 }
 
-/// UI-owned passive replica with bounded background control requests.
-/// No socket I/O runs in `poll`, `input`, or `resize`.
-pub struct Client {
+/// What the mirror last published: everything a view reads, as plain data.
+#[derive(Clone)]
+pub struct View {
+    /// Grows with every publication.
+    pub version: u64,
+    /// The captured screen; `None` until an engine exists.
+    pub frame: Option<Arc<Frame>>,
+    /// Changes whenever the attachment is replaced, reconnects, or ends.
+    pub generation: u64,
+    pub connected: bool,
+    pub phase: Phase,
+    pub notice: String,
+    /// What programs in the session report, as of the last heartbeat.
+    pub status: Records,
+    pub sequence: Option<i64>,
+    pub size: Option<Size>,
+    pub title: Option<String>,
+    pub directory: Option<PathBuf>,
+    pub mouse_tracking: bool,
+    /// Whether the view can scroll up, and down.
+    pub scroll: (bool, bool),
+    /// Kitty images on screen, each with its pixels; empty unless asked for.
+    pub placements: Arc<Vec<Placement>>,
+    /// The last error of work run on the mirror.
+    pub fault: Option<String>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            frame: None,
+            generation: 0,
+            connected: false,
+            phase: Phase::Connecting,
+            notice: "Connecting…".into(),
+            status: Records::default(),
+            sequence: None,
+            size: None,
+            title: None,
+            directory: None,
+            mouse_tracking: false,
+            scroll: (false, false),
+            placements: Arc::default(),
+            fault: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    view: Mutex<Arc<View>>,
+    effects: Mutex<Vec<Effect>>,
+}
+
+type Task = Box<dyn FnOnce(&mut Mirror) + Send>;
+type Setup = Box<dyn FnMut(&mut Mirror) + Send>;
+
+enum Message {
+    Run(Task),
+    /// A delivery is about to be handed over.
+    Stream,
+    /// A control result is waiting.
+    Notice,
+    Stop,
+}
+
+/// The engine's side of an attachment; lives on the mirror thread only.
+pub struct Mirror {
     root: PathBuf,
     selector: String,
     replica: Replica,
+    surface: Surface,
+    mouse: mouse::Encoder,
     subscription: Option<Receiver<Delivery>>,
     jobs: Option<SyncSender<Job>>,
     results: Receiver<(u64, String)>,
@@ -72,185 +156,55 @@ pub struct Client {
     connected: bool,
     phase: Phase,
     notice: String,
+    fault: Option<String>,
+    /// Something a view shows changed since the last publication.
+    dirty: bool,
+    /// The attachment changed: the surface and the view's settings start over.
+    fresh: bool,
+    images: bool,
+    pixels: HashMap<u32, (u64, Arc<[u8]>)>,
+    setup: Option<Setup>,
+    frame: Option<Arc<Frame>>,
+    version: u64,
+    shared: Arc<Shared>,
+    wake: Wake,
 }
 
-impl Client {
-    pub fn connect(root: &Path, selector: &str) -> Self {
-        Self::connect_with_wake(root, selector, Arc::new(|| {}))
-    }
-
-    /// `wake` runs on a transport thread whenever `poll` has new work.
-    pub fn connect_with_wake(
-        root: &Path,
-        selector: &str,
-        wake: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
-        let wake: Wake = wake;
-        let job_wake = Arc::clone(&wake);
-        let (jobs, receiver) = mpsc::sync_channel::<Job>(QUEUE);
-        let (results, completed) = mpsc::channel();
-        let generation = Arc::new(AtomicU64::new(0));
-        let current = Arc::clone(&generation);
-        let request_root = root.to_owned();
-        let request_selector = selector.to_owned();
-        std::thread::spawn(move || {
-            let mut carried = None;
-            while let Some(mut job) = carried.take().or_else(|| receiver.recv().ok()) {
-                carried = merge(&mut job, &receiver);
-                if job.generation != current.load(Ordering::SeqCst) {
-                    // Accepted, then the attachment changed: report it, never resend.
-                    let notice = format!("{} dropped by reconnect; not sent", job.label);
-                    if results
-                        .send((current.load(Ordering::SeqCst), notice))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    job_wake();
-                    continue;
-                }
-                // A worker from an older build refuses the cell size; it
-                // only means no images there, so it goes unannounced.
-                let quiet = matches!(job.request, WorkerRequest::CellSize { .. });
-                let result = attach::control(
-                    &request_root,
-                    &request_selector,
-                    Some(job.token),
-                    job.request,
-                );
-                if let Some(notice) = attach::control_notice(&job.label, result).filter(|_| !quiet)
-                {
-                    if results.send((job.generation, notice)).is_err() {
-                        break;
-                    }
-                    job_wake();
-                }
-            }
-        });
-        Self {
-            root: root.into(),
-            selector: selector.into(),
-            replica: Replica::watching(),
-            subscription: Some(attach::subscribe(root, selector, true, wake)),
-            jobs: Some(jobs),
-            results: completed,
-            generation,
-            connected: false,
-            phase: Phase::Connecting,
-            notice: "Connecting…".into(),
-        }
-    }
-
-    /// Drain only a bounded amount of transport work per UI tick.
-    pub fn poll(&mut self) -> bool {
-        let until = Instant::now() + Duration::from_millis(4);
-        let mut changed = false;
-        for index in 0..64 {
-            let Some(receiver) = &self.subscription else {
-                break;
-            };
-            // Deliveries are rendezvous handoffs and the wake fires just before
-            // one; a short first wait covers that gap. After that a stream with
-            // gaps under 1 ms drains in one batch within the budget, and an
-            // idle one releases the UI thread: the next delivery fires its own
-            // wake.
-            let wait = if index == 0 {
-                Duration::from_millis(1)
-            } else {
-                until
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(1))
-            };
-            let received = receiver.recv_timeout(wait);
-            let delivery = match received {
-                Ok(delivery) => delivery,
-                Err(mpsc::RecvTimeoutError::Timeout) => break,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    self.fail(Phase::Failed, "Attachment stream ended unexpectedly".into());
-                    return true;
-                }
-            };
-            match delivery.receive(&mut self.replica) {
-                Ok(Update::Pending) => {}
-                Ok(Update::Changed) => changed = true,
-                Ok(Update::Ready) => {
-                    self.generation.fetch_add(1, Ordering::SeqCst);
-                    self.connected = true;
-                    self.phase = Phase::Live;
-                    self.notice = "Connected".into();
-                    changed = true;
-                }
-                Ok(Update::Reconnecting(error)) => {
-                    self.generation.fetch_add(1, Ordering::SeqCst);
-                    self.connected = false;
-                    self.phase = Phase::Reconnecting;
-                    self.notice = format!("Reconnecting; input disabled · {error}");
-                    changed = true;
-                }
-                Ok(Update::Ended { offline }) => {
-                    let (phase, notice) = if offline {
-                        (Phase::Offline, "Worker offline · recovered recording")
-                    } else {
-                        (Phase::Ended, "Session ended · saved recording")
-                    };
-                    self.fail(phase, notice.into());
-                    return true;
-                }
-                Err(error) => {
-                    self.fail(Phase::Failed, format!("Attachment failed: {error:#}"));
-                    return true;
-                }
-            }
-            if Instant::now() >= until {
-                break;
-            }
-        }
-        while let Ok((generation, notice)) = self.results.try_recv() {
-            // An ended attachment keeps its final notice.
-            if generation == self.generation.load(Ordering::SeqCst) && self.subscription.is_some() {
-                self.notice = notice;
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    fn fail(&mut self, phase: Phase, notice: String) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        self.subscription = None;
-        self.replica.disconnected();
-        self.connected = false;
-        self.phase = phase;
-        self.notice = notice;
-    }
-
-    pub fn phase(&self) -> Phase {
-        self.phase
-    }
-
-    /// What programs in the session report, as of the last heartbeat.
-    pub fn status(&self) -> &crate::terminal::status::Records {
-        &self.replica.status
-    }
-
+impl Mirror {
     pub fn engine(&self) -> Option<&Engine> {
         self.replica.engine.as_ref()
     }
+
+    /// The engine, for a change the next frame must show.
     pub fn engine_mut(&mut self) -> Option<&mut Engine> {
+        self.dirty = true;
         self.replica.engine.as_mut()
     }
-    /// Changes whenever the attachment is replaced, reconnects, or ends.
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
+
+    /// The engine with the mouse encoder that reports against it.
+    pub fn pointer(&mut self) -> Option<(&Engine, &mut mouse::Encoder)> {
+        Some((self.replica.engine.as_ref()?, &mut self.mouse))
     }
-    pub fn connected(&self) -> bool {
-        self.connected
+
+    pub fn mouse(&mut self) -> &mut mouse::Encoder {
+        &mut self.mouse
     }
-    pub fn notice(&self) -> &str {
-        &self.notice
+
+    pub fn surface(&mut self) -> &mut Surface {
+        self.dirty = true;
+        &mut self.surface
     }
-    pub fn sequence(&self) -> Option<i64> {
-        self.replica.cursor().map(|cursor| cursor.sequence)
+
+    /// Whether Kitty images are read out for the view.
+    pub fn set_images(&mut self, on: bool) {
+        self.images = on;
+        self.dirty = true;
+    }
+
+    /// Show `error` to the view; `None` clears it.
+    pub fn report(&mut self, error: Option<String>) {
+        self.fault = error;
+        self.dirty = true;
     }
 
     fn submit(&self, request: WorkerRequest, label: String) -> Result<()> {
@@ -270,22 +224,35 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("control queue is full; nothing sent"))
     }
 
-    pub fn input(&self, bytes: Vec<u8>) -> Result<()> {
+    pub fn input(&mut self, bytes: Vec<u8>) -> Result<()> {
         match attach::input_request(bytes)? {
             Some((request, label)) => self.submit(request, label),
             None => Ok(()),
         }
     }
 
-    pub fn resize(&self, size: Size) -> Result<()> {
+    /// Send typed bytes and show the live screen again. Nothing is sent
+    /// for no bytes.
+    pub fn send(&mut self, bytes: Vec<u8>) -> Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.input(bytes)?;
+        if let Some(engine) = self.engine_mut() {
+            engine.follow_output();
+        }
+        Ok(())
+    }
+
+    pub fn resize(&mut self, size: Size) -> Result<()> {
         size.validate()?;
         self.submit(WorkerRequest::Resize { size }, "Resize".into())
     }
 
-    /// Tell the worker a cell's size in pixels, and size this window's own
-    /// replica the same way, so Kitty images place alike on both.
+    /// Tell the worker a cell's size in pixels, and size this replica the
+    /// same way, so Kitty images place alike on both.
     pub fn cell_size(&mut self, width: u16, height: u16) -> Result<()> {
-        if let Some(engine) = self.replica.engine.as_mut() {
+        if let Some(engine) = self.engine_mut() {
             engine.set_cell_pixels(u32::from(width), u32::from(height))?;
         }
         self.submit(
@@ -293,15 +260,457 @@ impl Client {
             "Cell size".into(),
         )
     }
-}
 
-impl Drop for Client {
-    fn drop(&mut self) {
+    fn bump(&mut self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.fresh = true;
+        self.dirty = true;
+    }
+
+    fn fail(&mut self, phase: Phase, notice: String) {
+        self.bump();
+        self.subscription = None;
+        self.replica.disconnected();
+        self.connected = false;
+        self.phase = phase;
+        self.notice = notice;
+    }
+
+    /// Take one delivery, waiting `wait` for it. False when none came.
+    fn deliver(&mut self, wait: Duration) -> bool {
+        let Some(receiver) = &self.subscription else {
+            return false;
+        };
+        let delivery = match receiver.recv_timeout(wait) {
+            Ok(delivery) => delivery,
+            Err(mpsc::RecvTimeoutError::Timeout) => return false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.fail(Phase::Failed, "Attachment stream ended unexpectedly".into());
+                return false;
+            }
+        };
+        match delivery.receive(&mut self.replica) {
+            Ok(Update::Pending) => {}
+            Ok(Update::Changed) => self.dirty = true,
+            Ok(Update::Ready) => {
+                self.bump();
+                self.connected = true;
+                self.phase = Phase::Live;
+                self.notice = "Connected".into();
+            }
+            Ok(Update::Reconnecting(error)) => {
+                self.bump();
+                self.connected = false;
+                self.phase = Phase::Reconnecting;
+                self.notice = format!("Reconnecting; input disabled · {error}");
+            }
+            Ok(Update::Ended { offline }) => {
+                let (phase, notice) = if offline {
+                    (Phase::Offline, "Worker offline · recovered recording")
+                } else {
+                    (Phase::Ended, "Session ended · saved recording")
+                };
+                self.fail(phase, notice.into());
+            }
+            Err(error) => self.fail(Phase::Failed, format!("Attachment failed: {error:#}")),
+        }
+        true
+    }
+
+    fn notices(&mut self) {
+        while let Ok((generation, notice)) = self.results.try_recv() {
+            // An ended attachment keeps its final notice.
+            if generation == self.generation.load(Ordering::SeqCst) && self.subscription.is_some() {
+                self.notice = notice;
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// The Kitty images on screen, each carrying its pixels: a view that
+    /// skips a publication still finds them in the next.
+    fn placements(&mut self) -> Arc<Vec<Placement>> {
+        let Some(engine) = self.replica.engine.as_ref().filter(|_| self.images) else {
+            self.pixels.clear();
+            return Arc::default();
+        };
+        let cache = &self.pixels;
+        let known = |id, generation| cache.get(&id).is_some_and(|(have, _)| *have == generation);
+        let mut placements = engine.kitty_placements(&known).unwrap_or_default();
+        for placement in &mut placements {
+            match &placement.pixels {
+                Some(pixels) => {
+                    self.pixels
+                        .insert(placement.id, (placement.generation, Arc::clone(pixels)));
+                }
+                None => {
+                    placement.pixels = self
+                        .pixels
+                        .get(&placement.id)
+                        .map(|(_, pixels)| Arc::clone(pixels));
+                }
+            }
+        }
+        self.pixels
+            .retain(|id, _| placements.iter().any(|placement| placement.id == *id));
+        Arc::new(placements)
+    }
+
+    /// Capture and publish what changed, then wake the view.
+    fn publish(&mut self) {
+        if self.fresh {
+            self.fresh = false;
+            // A new attachment may carry a new engine; row ids do not carry over.
+            if let Err(error) = self.surface.reset() {
+                self.fault = Some(format!("Render failed: {error:#}"));
+            }
+            if let Some(mut setup) = self.setup.take() {
+                setup(self);
+                self.setup.get_or_insert(setup);
+            }
+        }
+        if let Some(engine) = self.replica.engine.as_mut() {
+            let effects = engine.take_effects();
+            if !effects.is_empty() {
+                self.shared.effects.lock().unwrap().extend(effects);
+            }
+            match self.surface.capture(engine) {
+                Ok(frame) => self.frame = Some(Arc::new(frame)),
+                Err(error) => self.fault = Some(format!("Render failed: {error:#}")),
+            }
+        }
+        let placements = self.placements();
+        let engine = self.replica.engine.as_ref();
+        self.version += 1;
+        let view = View {
+            version: self.version,
+            frame: self.frame.clone(),
+            generation: self.generation.load(Ordering::SeqCst),
+            connected: self.connected,
+            phase: self.phase,
+            notice: self.notice.clone(),
+            status: self.replica.status.clone(),
+            sequence: self.replica.cursor().map(|cursor| cursor.sequence),
+            size: engine.and_then(|engine| engine.size().ok()),
+            title: engine.and_then(Engine::title),
+            directory: engine.and_then(Engine::reported_directory),
+            mouse_tracking: engine.is_some_and(|engine| engine.mouse_tracking().unwrap_or(false)),
+            scroll: engine.map_or((false, false), |engine| {
+                (engine.can_scroll(-1), engine.can_scroll(1))
+            }),
+            placements,
+            fault: self.fault.clone(),
+        };
+        *self.shared.view.lock().unwrap() = Arc::new(view);
+        self.dirty = false;
+        (self.wake)();
+    }
+
+    /// Serve the attachment until the client goes. Tasks run before the
+    /// stream, so a burst of output delays a keystroke by one event at most.
+    fn serve(mut self, inbox: Receiver<Message>) {
+        let mut streaming = true;
+        // Wakes seen less deliveries taken. Each wake precedes one handoff,
+        // so while this is positive a delivery is still on its way.
+        let mut owed: i64 = 0;
+        let mut published = Instant::now();
+        let mut reclaimed = Instant::now();
+        loop {
+            let mut worked = false;
+            loop {
+                match inbox.try_recv() {
+                    Ok(Message::Run(task)) => {
+                        task(&mut self);
+                        worked = true;
+                    }
+                    Ok(Message::Stream) => {
+                        streaming = true;
+                        owed += 1;
+                    }
+                    Ok(Message::Notice) => worked = true,
+                    Ok(Message::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
+                        return self.close();
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                }
+            }
+            if streaming {
+                // The wake fires just before a delivery; a short wait covers
+                // that gap, and a stream with gaps under 1 ms keeps draining.
+                if self.deliver(Duration::from_millis(1)) {
+                    owed -= 1;
+                    worked = true;
+                } else if self.subscription.is_none() {
+                    owed = 0;
+                    streaming = false;
+                } else {
+                    // A handoff slower than the wait is not stranded.
+                    streaming = owed > 0;
+                }
+            }
+            self.notices();
+            // Once per frame while streaming, not once per delivery.
+            if !streaming || reclaimed.elapsed() >= FRAME_INTERVAL {
+                self.replica.reclaim();
+                reclaimed = Instant::now();
+            }
+            let pending = self.replica.reclaiming();
+            if self.dirty && (!streaming || published.elapsed() >= FRAME_INTERVAL) {
+                self.publish();
+                published = Instant::now();
+            }
+            if worked || streaming {
+                continue;
+            }
+            let wait = if pending {
+                Duration::from_millis(1)
+            } else {
+                IDLE
+            };
+            match inbox.recv_timeout(wait) {
+                Ok(Message::Run(task)) => task(&mut self),
+                Ok(Message::Stream) => {
+                    streaming = true;
+                    owed += 1;
+                }
+                Ok(Message::Notice) => {}
+                Ok(Message::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return self.close();
+                }
+                // A missed wake must not strand a delivery.
+                Err(mpsc::RecvTimeoutError::Timeout) => streaming = !pending,
+            }
+        }
+    }
+
+    fn close(mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.subscription = None;
         self.jobs = None;
         if let Some(token) = self.replica.controller_token() {
             attach::detach(&self.root, &self.selector, token);
         }
+    }
+}
+
+/// A view's handle on its attachment. Nothing here touches the engine or
+/// does socket I/O: reads come from the last published [`View`], and
+/// everything else is queued for the mirror thread.
+pub struct Client {
+    inbox: Sender<Message>,
+    shared: Arc<Shared>,
+    view: Arc<View>,
+}
+
+impl Client {
+    pub fn connect(root: &Path, selector: &str) -> Self {
+        Self::connect_with_wake(root, selector, Arc::new(|| {}))
+    }
+
+    /// `wake` runs on the mirror thread whenever a new [`View`] is published.
+    pub fn connect_with_wake(
+        root: &Path,
+        selector: &str,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let (inbox, messages) = mpsc::channel::<Message>();
+        let (jobs, receiver) = mpsc::sync_channel::<Job>(QUEUE);
+        let (results, completed) = mpsc::channel();
+        let generation = Arc::new(AtomicU64::new(0));
+        let current = Arc::clone(&generation);
+        let request_root = root.to_owned();
+        let request_selector = selector.to_owned();
+        let noticed = inbox.clone();
+        std::thread::spawn(move || {
+            let mut carried = None;
+            while let Some(mut job) = carried.take().or_else(|| receiver.recv().ok()) {
+                carried = merge(&mut job, &receiver);
+                if job.generation != current.load(Ordering::SeqCst) {
+                    // Accepted, then the attachment changed: report it, never resend.
+                    let notice = format!("{} dropped by reconnect; not sent", job.label);
+                    if results
+                        .send((current.load(Ordering::SeqCst), notice))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let _ = noticed.send(Message::Notice);
+                    continue;
+                }
+                // A worker from an older build refuses the cell size; it
+                // only means no images there, so it goes unannounced.
+                let quiet = matches!(job.request, WorkerRequest::CellSize { .. });
+                let result = attach::control(
+                    &request_root,
+                    &request_selector,
+                    Some(job.token),
+                    job.request,
+                );
+                if let Some(notice) = attach::control_notice(&job.label, result).filter(|_| !quiet)
+                {
+                    if results.send((job.generation, notice)).is_err() {
+                        break;
+                    }
+                    let _ = noticed.send(Message::Notice);
+                }
+            }
+        });
+        let shared = Arc::new(Shared::default());
+        let (root, selector) = (root.to_owned(), selector.to_owned());
+        let (published, stream) = (Arc::clone(&shared), inbox.clone());
+        std::thread::Builder::new()
+            .name("mirror".into())
+            .spawn(move || {
+                // Engine handles are tied to their thread, so they are made here.
+                let made = Surface::new().and_then(|surface| Ok((surface, mouse::Encoder::new()?)));
+                let (surface, mouse) = match made {
+                    Ok(made) => made,
+                    Err(error) => {
+                        let view = View {
+                            version: 1,
+                            phase: Phase::Failed,
+                            notice: format!("Render failed: {error:#}"),
+                            ..View::default()
+                        };
+                        *published.view.lock().unwrap() = Arc::new(view);
+                        return wake();
+                    }
+                };
+                let stream: Wake = Arc::new(move || {
+                    let _ = stream.send(Message::Stream);
+                });
+                Mirror {
+                    subscription: Some(attach::subscribe(&root, &selector, true, stream)),
+                    root,
+                    selector,
+                    replica: Replica::watching(),
+                    surface,
+                    mouse,
+                    jobs: Some(jobs),
+                    results: completed,
+                    generation,
+                    connected: false,
+                    phase: Phase::Connecting,
+                    notice: "Connecting…".into(),
+                    fault: None,
+                    dirty: false,
+                    fresh: false,
+                    images: false,
+                    pixels: HashMap::new(),
+                    setup: None,
+                    frame: None,
+                    version: 0,
+                    shared: published,
+                    wake,
+                }
+                .serve(messages);
+            })
+            .expect("start the mirror thread");
+        Self {
+            inbox,
+            shared,
+            view: Arc::default(),
+        }
+    }
+
+    /// Swap in the newest published view. True when it is a new one.
+    pub fn poll(&mut self) -> bool {
+        let latest = Arc::clone(&self.shared.view.lock().unwrap());
+        let changed = latest.version != self.view.version;
+        self.view = latest;
+        changed
+    }
+
+    /// The view as of the last [`poll`](Self::poll).
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// What output asked of the window since the last call.
+    pub fn take_effects(&self) -> Vec<Effect> {
+        std::mem::take(&mut *self.shared.effects.lock().unwrap())
+    }
+
+    /// Run `task` on the mirror thread, after everything queued before it.
+    pub fn run(&self, task: impl FnOnce(&mut Mirror) + Send + 'static) {
+        let _ = self.inbox.send(Message::Run(Box::new(task)));
+    }
+
+    /// Run `task` on the mirror thread and wait for its answer. For tests
+    /// and tools; a view must not wait on the engine.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&mut Mirror) -> T + Send + 'static,
+    ) -> Option<T> {
+        let (answer, answered) = mpsc::channel();
+        self.run(move |mirror| {
+            let _ = answer.send(task(mirror));
+        });
+        answered.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    /// Run `setup` now and again for every new attachment, before its first
+    /// frame: the view's colors and settings, which live in the engine.
+    pub fn setup(&self, mut setup: impl FnMut(&mut Mirror) + Send + 'static) {
+        self.run(move |mirror| {
+            setup(mirror);
+            mirror.setup = Some(Box::new(setup));
+            mirror.dirty = true;
+        });
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.view.phase
+    }
+    pub fn status(&self) -> &Records {
+        &self.view.status
+    }
+    pub fn generation(&self) -> u64 {
+        self.view.generation
+    }
+    pub fn connected(&self) -> bool {
+        self.view.connected
+    }
+    pub fn notice(&self) -> &str {
+        &self.view.notice
+    }
+    pub fn sequence(&self) -> Option<i64> {
+        self.view.sequence
+    }
+
+    /// Queue work that talks to the session; refused while disconnected.
+    /// An error found later, on the mirror, shows as the view's `fault`,
+    /// and the next success clears it.
+    pub fn attempt(
+        &self,
+        task: impl FnOnce(&mut Mirror) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        ensure!(self.view.connected, "input disabled while disconnected");
+        self.run(move |mirror| match task(mirror) {
+            Err(error) => mirror.report(Some(error.to_string())),
+            Ok(()) if mirror.fault.is_some() => mirror.report(None),
+            Ok(()) => {}
+        });
+        Ok(())
+    }
+
+    pub fn input(&self, bytes: Vec<u8>) -> Result<()> {
+        self.attempt(move |mirror| mirror.input(bytes))
+    }
+
+    pub fn resize(&self, size: Size) -> Result<()> {
+        size.validate()?;
+        self.attempt(move |mirror| mirror.resize(size))
+    }
+
+    pub fn cell_size(&self, width: u16, height: u16) -> Result<()> {
+        self.attempt(move |mirror| mirror.cell_size(width, height))
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // The mirror detaches on its own thread; nothing waits here.
+        let _ = self.inbox.send(Message::Stop);
     }
 }

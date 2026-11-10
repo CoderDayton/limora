@@ -10,7 +10,8 @@ use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
 use ghostty_vt::terminal::{
-    ClipboardWritePolicy, CompressionMode, CompressionResult, Mode, Point, PointCoordinate,
+    ClipboardWritePolicy, CompressionActivity, CompressionMode, CompressionResult, Mode, Point,
+    PointCoordinate,
 };
 use ghostty_vt::{Terminal, TerminalOptions, snapshot};
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,11 @@ impl Engine {
             CompressionMode::Incremental
         };
         Ok(self.terminal.compress(mode)?)
+    }
+
+    /// Changes whenever a pass could find new work: output, or history read back.
+    pub fn compression_activity(&self) -> Result<CompressionActivity> {
+        Ok(self.terminal.compression_activity()?)
     }
 
     pub fn restore(bytes: &[u8]) -> Result<Self> {

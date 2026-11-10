@@ -65,6 +65,7 @@ Resource limits come from `ROOT/core.json`, read when `lc core` starts and by th
 | `viewer_queue_events` | 1024 | Journal events a recording's viewers may trail by before they resume from the journal; each event is at most 64 KiB and shared by all viewers, so the queue is bounded per recording, not per viewer |
 | `viewer_queue_bytes` | 16 MiB | Encoded event frames one recording's shared queue retains (at least 1 MiB); a frame is the event's JSON, several times its output bytes. Past it, events are announced without payload and viewers read them from the journal |
 | `memory_budget` | 0 | Payload all queues and cached snapshots retain together. 0 is one eighth of system memory, at least 256 MiB; otherwise at least 64 MiB. A snapshot over the budget is served uncached |
+| `tail_fallback_ms` | 250 | How long the coordinator waits before reading a recording's journal without a commit hint from its worker (25 to 60000). It only bounds the delay after a lost hint; a worker that sends no hints is polled every 25 ms |
 | `parser_threads` | 0 | Terminal-state rebuilds (ANSI/VT replay) run at once; 0 is half the CPUs, at least 2 |
 | `request_frame` | 16 MiB | Largest client request frame. A request has 250 ms for its header and first bytes plus 125 ms per MiB it claims (8 MiB/s), so 16 MiB gets 2.25 s; the buffer grows 64 KiB at a time as bytes arrive |
 | `response_frame` | 16 MiB | Largest response or update frame |

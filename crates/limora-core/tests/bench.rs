@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -29,6 +30,10 @@ const STALLED_VIEWERS: usize = 16;
 const BURST_BYTES: usize = 32 * 1024 * 1024;
 const MARKER: &[u8] = b"BURST-END";
 const DEADLINE: Duration = Duration::from_secs(300);
+const ECHO_SAMPLES: usize = 200;
+
+/// The benches measure latency, so they must not run side by side.
+static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Harness {
     root: tempfile::TempDir,
@@ -148,6 +153,9 @@ fn ms(duration: Duration) -> f64 {
 #[test]
 #[ignore = "benchmark; run explicitly"]
 fn pipeline() -> Result<()> {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let harness = Harness::new()?;
     let root = harness.root.path().to_owned();
     let core_pid = harness.core.id();
@@ -346,5 +354,101 @@ fn pipeline() -> Result<()> {
         "coordinator_rss state=after_burst_all_viewers_gone_5s kib={}",
         rss_kib(core_pid)?
     );
+    Ok(())
+}
+
+fn percentile(sorted: &[Duration], fraction: f64) -> Duration {
+    let index = ((sorted.len() as f64 * fraction).ceil() as usize).clamp(1, sorted.len());
+    sorted[index - 1]
+}
+
+fn print_latency(name: &str, samples: &mut [Duration]) {
+    samples.sort();
+    println!(
+        "{name} samples={} median_ms={:.2} p95_ms={:.2} max_ms={:.2}",
+        samples.len(),
+        ms(samples[samples.len() / 2]),
+        ms(percentile(samples, 0.95)),
+        ms(samples[samples.len() - 1])
+    );
+}
+
+/// One keystroke at a time into a raw-mode `cat`, timed from sending the
+/// input request to the controlling viewer receiving the event with the echo.
+#[test]
+#[ignore = "benchmark; run explicitly"]
+fn echo_latency() -> Result<()> {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let harness = Harness::new()?;
+    let root = harness.root.path().to_owned();
+    let started = harness.start("stty raw -echo; printf 'ready\\n'; exec cat")?;
+    let id = started["session_id"].as_str().unwrap().to_owned();
+    let mut stream = attach(&root, &id, true)?;
+    let token = until_ready(&mut stream)?.context("controller token")?;
+    let (sender, events) = mpsc::channel::<(Instant, Vec<u8>)>();
+    // Stamps each output event the moment this side reads it.
+    std::thread::spawn(move || {
+        while let Ok(packet) = wire::read::<Packet>(&mut stream, false) {
+            if let Packet::Event { event } = packet
+                && let Event::Output(bytes) = event.event
+                && sender.send((Instant::now(), bytes)).is_err()
+            {
+                return;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    while !seen.windows(5).any(|w| w == b"ready") {
+        ensure!(Instant::now() < deadline, "session never became ready");
+        if let Ok((_, bytes)) = events.recv_timeout(Duration::from_millis(50)) {
+            seen.extend(bytes);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    while events.try_recv().is_ok() {}
+
+    let mut state = Instant::now().elapsed().as_nanos() as u64 | 1;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let (mut echoes, mut receipts) = (Vec::new(), Vec::new());
+    for index in 0..ECHO_SAMPLES {
+        // About 30 ms apart, at a random phase against the coordinator's timers.
+        std::thread::sleep(Duration::from_micros(25_000 + random() % 10_000));
+        while events.try_recv().is_ok() {}
+        let byte = b'a' + (index % 26) as u8;
+        let begun = Instant::now();
+        let receipt = coordinator::request(
+            &root,
+            Request::Control {
+                session: id.clone(),
+                token: Some(token.clone()),
+                request: WorkerRequest::Input {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    bytes: vec![byte],
+                },
+            },
+        )?;
+        receipts.push(begun.elapsed());
+        ensure!(receipt["delivery"] == "written", "input was not written");
+        loop {
+            let left = Duration::from_secs(5).saturating_sub(begun.elapsed());
+            let (at, bytes) = events
+                .recv_timeout(left)
+                .context("the echo never reached the viewer")?;
+            if bytes.contains(&byte) {
+                echoes.push(at.saturating_duration_since(begun));
+                break;
+            }
+        }
+    }
+    print_latency("echo_latency", &mut echoes);
+    print_latency("input_receipt_latency", &mut receipts);
     Ok(())
 }

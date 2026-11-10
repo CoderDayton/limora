@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
 use serde_json::Value;
-use tokio::sync::{Semaphore, broadcast};
+use tokio::sync::{Notify, Semaphore, broadcast};
 
 use super::wire::{self, EventRef};
 use crate::core::worker::protocol;
@@ -24,7 +24,10 @@ use crate::limits::limits;
 use crate::storage::{JournalEvent, Store};
 
 const STATUS_PROBE_BUDGET: Duration = Duration::from_millis(100);
+/// Journal poll interval for a recording whose worker sends no commit hints.
 const POLL: Duration = Duration::from_millis(25);
+/// Least time between hinted reads while events keep coming.
+const BURST_GAP: Duration = Duration::from_millis(4);
 const HEARTBEAT: Duration = Duration::from_millis(500);
 /// How long a rebuilt snapshot serves new viewers before it is rebuilt.
 const SNAPSHOT_TTL: Duration = Duration::from_secs(2);
@@ -185,6 +188,8 @@ pub(super) struct Hub {
     pub(super) id: String,
     tx: broadcast::Sender<Tail>,
     snapshot: tokio::sync::Mutex<Option<Cached>>,
+    /// Set by a worker's commit hint; see [`Hubs::hint`].
+    wake: Notify,
 }
 
 impl Hub {
@@ -197,6 +202,7 @@ impl Hub {
             id: id.to_owned(),
             tx,
             snapshot: tokio::sync::Mutex::new(None),
+            wake: Notify::new(),
         });
         (hub, receiver)
     }
@@ -272,10 +278,20 @@ impl Hubs {
             id: id.to_owned(),
             tx,
             snapshot: tokio::sync::Mutex::new(None),
+            wake: Notify::new(),
         });
         map.insert(path.to_owned(), Arc::downgrade(&hub));
         tokio::spawn(tail(Arc::clone(self), Arc::clone(&hub)));
         (hub, receiver)
+    }
+
+    /// A worker says the recording at `path` committed. Only a hint: it wakes
+    /// that recording's tailer if one runs, and the journal stays the truth.
+    pub(super) fn hint(&self, path: &Path) {
+        let hub = self.map.lock().unwrap().get(path).and_then(Weak::upgrade);
+        if let Some(hub) = hub {
+            hub.wake.notify_one();
+        }
     }
 
     /// Forget `hub`; with `only_if_unwatched`, only when nobody listens.
@@ -413,10 +429,16 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
         limits().viewer_queue_bytes,
         budget(),
     ));
+    // Whether this recording's worker sends commit hints at all; one from
+    // an older build never does, and keeps the fast poll.
+    let mut hinted = false;
     loop {
         if hubs.release(&hub, true) {
             return;
         }
+        // A hint that came before this read is covered by it.
+        discard_hint(&hub.wake).await;
+        let read_at = Instant::now();
         let path = path.clone();
         let polled = tokio::task::spawn_blocking(move || {
             let result = step(&mut store, &path, &mut sequence, &mut last_status);
@@ -424,6 +446,7 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
         })
         .await;
         let result;
+        let had_events;
         match polled {
             Ok((returned, at, status, outcome)) => {
                 store = returned;
@@ -437,6 +460,9 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
             Ok((mut tails, done)) => {
                 // The terminal tail goes last, after the hub leaves the map.
                 let last = if done { tails.pop() } else { None };
+                had_events = tails
+                    .iter()
+                    .any(|tail| matches!(tail, Tail::Event(_) | Tail::Advance { .. }));
                 for tail in tails {
                     // No receivers is fine: the next loop stops the tailer.
                     let _ = hub.tx.send(account(&mut retained, tail));
@@ -457,8 +483,31 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
             // Drop releases the snapshot's bytes.
             *cached = None;
         }
-        tokio::time::sleep(POLL).await;
+        // Wait for the worker's hint. The timed read is only a fallback for a
+        // lost hint, so it is slow once hints are known to arrive, and never
+        // later than the next heartbeat is due.
+        let fallback = if hinted {
+            Duration::from_millis(limits().tail_fallback_ms)
+        } else {
+            POLL
+        };
+        let wait = fallback.min(HEARTBEAT.saturating_sub(last_status.elapsed()));
+        let woke = tokio::time::timeout(wait, hub.wake.notified())
+            .await
+            .is_ok();
+        hinted |= woke;
+        // A lone commit (a keystroke's echo) is read at once; a stream of
+        // them is read in batches.
+        if woke && had_events {
+            tokio::time::sleep_until((read_at + BURST_GAP).into()).await;
+        }
     }
+}
+
+/// Consume a stored hint without waiting for one.
+async fn discard_hint(wake: &Notify) {
+    let mut notified = std::pin::pin!(wake.notified());
+    let _ = std::future::poll_fn(|cx| std::task::Poll::Ready(notified.as_mut().poll(cx))).await;
 }
 
 fn fail(hubs: &Hubs, hub: &Arc<Hub>, message: String) {

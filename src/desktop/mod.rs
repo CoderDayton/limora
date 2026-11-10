@@ -31,10 +31,10 @@ mod usage;
 mod workspace;
 
 use crate::{
-    core::client::{Client, Phase},
+    core::client::{Client, Mirror, Phase},
     terminal::{
         Effect, Size, presentation,
-        surface::{Anchor, Frame, Position, Selection, Surface},
+        surface::{Anchor, Frame, Position, Selection},
     },
 };
 use anyhow::Result;
@@ -72,7 +72,6 @@ const REVEAL_POLL: Duration = Duration::from_millis(10);
 struct TerminalView {
     client: Client,
     generation: u64,
-    surface: Surface,
     focus: FocusHandle,
     frame: Option<Arc<Frame>>,
     bounds: Bounds<Pixels>,
@@ -89,19 +88,17 @@ struct TerminalView {
     revealing: bool,
     /// Counts output wakes, to tell when the shell has finished redrawing.
     outputs: u64,
-    /// The engine changed since the last capture. Capturing waits for the
-    /// next paint, so a burst costs one capture and hidden panes none.
-    stale: bool,
     was_connected: bool,
+    /// The mirror's last error, as last shown.
+    fault: Option<String>,
     anchors: Option<(Anchor, Anchor)>,
     selection: Option<Selection>,
     selecting: bool,
     /// Where the left button went down; a selection starts only once the
     /// pointer leaves that cell, so a plain click selects nothing.
     press: Option<Anchor>,
-    mouse: mouse::Encoder,
     pressed: Option<mouse::Button>,
-    pending_motion: Option<Vec<u8>>,
+    pending_motion: Option<Report>,
     wheel_remainder: f32,
     /// Whether a blinking cursor is in its shown half.
     blink_shown: bool,
@@ -139,19 +136,31 @@ fn cell_width(window: &Window, text: &settings::TerminalFont) -> f32 {
 }
 
 impl TerminalView {
-    /// Scrollback length and bright bold, which live in the engine and the
-    /// surface rather than in painting.
-    fn apply_screen_settings(&mut self) {
-        let result = self
-            .surface
-            .set_bold_bright(self.text.bold_bright)
-            .and_then(|()| match self.client.engine_mut() {
-                Some(engine) => engine.set_scrollback_lines(Some(self.text.scrollback)),
-                None => Ok(()),
-            });
-        if let Err(error) = result {
-            self.error = Some(format!("Settings not applied: {error:#}"));
-        }
+    /// Colors, scrollback length, bright bold and images, which live in the
+    /// engine and the surface rather than in painting. The mirror applies
+    /// them now and to every new attachment.
+    fn apply_screen_settings(&self) {
+        let colors = theme::terminal_colors();
+        let (bold_bright, scrollback, images) = (
+            self.text.bold_bright,
+            self.text.scrollback,
+            self.text.images,
+        );
+        self.client.setup(move |mirror| {
+            mirror.set_images(images);
+            let result = mirror
+                .surface()
+                .set_bold_bright(bold_bright)
+                .and_then(|()| match mirror.engine_mut() {
+                    Some(engine) => engine
+                        .set_default_colors(&colors)
+                        .and_then(|()| engine.set_scrollback_lines(Some(scrollback))),
+                    None => Ok(()),
+                });
+            if let Err(error) = result {
+                mirror.report(Some(format!("Settings not applied: {error:#}")));
+            }
+        });
     }
 
     /// Apply the terminal font settings; the grid follows on the next layout.
@@ -166,7 +175,6 @@ impl TerminalView {
         self.text = text;
         self.apply_screen_settings();
         self.sync_blink(window, cx);
-        self.stale = true;
         cx.notify();
     }
 
@@ -241,7 +249,7 @@ impl TerminalView {
             }
         })
         .detach();
-        Self {
+        let this = Self {
             client: Client::connect_with_wake(
                 root,
                 selector,
@@ -250,7 +258,6 @@ impl TerminalView {
                 }),
             ),
             generation: 0,
-            surface: Surface::new().expect("create render state"),
             focus,
             frame: None,
             bounds: Bounds::default(),
@@ -264,13 +271,12 @@ impl TerminalView {
             revealed: false,
             revealing: false,
             outputs: 0,
-            stale: false,
             was_connected: false,
+            fault: None,
             anchors: None,
             selection: None,
             selecting: false,
             press: None,
-            mouse: mouse::Encoder::new().expect("create mouse encoder"),
             pressed: None,
             pending_motion: None,
             wheel_remainder: 0.,
@@ -287,9 +293,13 @@ impl TerminalView {
             preedit: String::new(),
             preedit_selection: 0..0,
             error: None,
-        }
+        };
+        this.apply_screen_settings();
+        this
     }
 
+    /// Take the mirror's newest view: its frame, images, effects and state.
+    /// Nothing here parses output or waits on the engine.
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.client.poll() {
             self.outputs += 1;
@@ -298,21 +308,12 @@ impl TerminalView {
                 // A new attachment may carry a new engine; row ids do not carry over.
                 self.generation = self.client.generation();
                 self.sent_cell = None;
-                if let Err(error) = self.surface.reset() {
-                    self.error = Some(format!("Render failed: {error:#}"));
-                }
                 self.anchors = None;
                 self.selecting = false;
-                if let Some(engine) = self.client.engine_mut()
-                    && let Err(error) = engine.set_default_colors(&theme::terminal_colors())
-                {
-                    self.error = Some(format!("Theme failed: {error:#}"));
-                }
-                self.apply_screen_settings();
             }
             if self.client.connected() != self.was_connected {
                 self.last_size = None;
-                self.mouse.reset();
+                self.client.run(|mirror| mirror.mouse().reset());
                 self.pressed = None;
                 self.pending_motion = None;
                 self.preedit.clear();
@@ -323,38 +324,35 @@ impl TerminalView {
                     self.resize(target);
                 }
             }
-            self.stale = true;
-            cx.notify();
-        }
-    }
-
-    /// Capture the screen if output changed since the last capture. A new
-    /// error re-renders, so the status bar shows it.
-    fn capture(&mut self, cx: &mut Context<Self>) {
-        if !self.stale {
-            return;
-        }
-        self.stale = false;
-        if let Some(engine) = self.client.engine() {
+            let view = self.client.view();
+            let (frame, fault, placements) = (
+                view.frame.clone(),
+                view.fault.clone(),
+                Arc::clone(&view.placements),
+            );
+            if fault != self.fault {
+                self.error = fault.clone();
+                self.fault = fault;
+            }
             if self.text.images {
                 let cell = (self.cell_width, self.line_height);
                 self.images
-                    .update(engine, cell, self.sent_cell.unwrap_or((0, 0)));
+                    .update(&placements, cell, self.sent_cell.unwrap_or((0, 0)));
             } else {
                 self.images.clear();
             }
-            match self.surface.capture(engine) {
-                Ok(frame) => {
-                    self.frame = Some(Arc::new(frame));
-                    self.forget_links();
-                }
-                Err(error) => {
-                    self.error = Some(format!("Render failed: {error:#}"));
-                    cx.notify();
-                }
+            let same = match (&self.frame, &frame) {
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                self.frame = frame;
+                self.forget_links();
             }
+            self.relocate();
+            cx.notify();
         }
-        self.relocate();
     }
 
     /// Re-derive the painted selection from its row anchors; drop it once off screen.
@@ -399,7 +397,7 @@ impl TerminalView {
         };
         self.target = Some(size);
         if self.last_size.is_none() {
-            let current = self.client.engine().and_then(|engine| engine.size().ok());
+            let current = self.client.view().size;
             self.resize(size);
             if self.revealed || current == Some(size) {
                 self.revealed = true;
@@ -437,8 +435,7 @@ impl TerminalView {
             loop {
                 cx.background_executor().timer(REVEAL_POLL).await;
                 let Ok((resized, outputs)) = this.update(cx, |this, _| {
-                    let current = this.client.engine().and_then(|engine| engine.size().ok());
-                    (current == Some(size), this.outputs)
+                    (this.client.view().size == Some(size), this.outputs)
                 }) else {
                     return;
                 };
@@ -501,19 +498,21 @@ impl TerminalView {
         self.deliver(bytes, cx);
     }
 
-    fn flush_motion(&mut self, cx: &mut Context<Self>) {
-        if let Some(bytes) = self.pending_motion.take() {
-            self.deliver(bytes, cx);
+    /// Send the latest pointer motion. It neither clears the selection nor
+    /// shows the cursor, as typing does.
+    fn flush_motion(&mut self, _: &mut Context<Self>) {
+        if let Some(report) = self.pending_motion.take() {
+            let _ = self.client.attempt(move |mirror| {
+                let bytes = report.encode(mirror, 1)?;
+                mirror.send(bytes)
+            });
         }
     }
 
     /// Act on what new output asked of the window: bells, clipboard writes
     /// and notifications.
     fn carry_out(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = self.client.engine_mut() else {
-            return;
-        };
-        for effect in engine.take_effects() {
+        for effect in self.client.take_effects() {
             match effect {
                 Effect::Bell => cx.emit(PaneCommand::Bell),
                 Effect::Clipboard { text, primary } if self.text.osc52 => {
@@ -536,19 +535,37 @@ impl TerminalView {
     }
 
     fn deliver(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        if !self.client.connected() {
-            self.error = Some("Input disabled while disconnected".into());
-        } else if let Err(error) = self.client.input(bytes) {
-            self.error = Some(error.to_string());
-        } else {
-            self.error = None;
-            self.anchors = None;
-            // Typing shows the cursor again.
-            self.blink_shown = true;
-            if let Some(engine) = self.client.engine_mut() {
-                engine.follow_output();
+        self.deliver_with(move |_| Ok(bytes), cx);
+    }
+
+    /// Send what `encode` makes of the engine's modes. It runs on the
+    /// mirror, in the order typed, so this thread never touches the engine.
+    fn send_with(
+        &mut self,
+        encode: impl FnOnce(&mut Mirror) -> Result<Vec<u8>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_motion(cx);
+        self.deliver_with(encode, cx);
+    }
+
+    fn deliver_with(
+        &mut self,
+        encode: impl FnOnce(&mut Mirror) -> Result<Vec<u8>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let queued = self.client.attempt(move |mirror| {
+            let bytes = encode(mirror)?;
+            mirror.send(bytes)
+        });
+        match queued {
+            Err(_) => self.error = Some("Input disabled while disconnected".into()),
+            Ok(()) => {
+                self.error = None;
+                self.anchors = None;
+                // Typing shows the cursor again.
+                self.blink_shown = true;
             }
-            self.stale = true;
         }
         cx.notify();
     }
@@ -593,15 +610,14 @@ impl TerminalView {
     }
 
     fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if let Some(engine) = self.client.engine() {
-            match presentation::encode_paste(engine, text) {
-                Ok(bytes) => self.send(bytes, cx),
-                Err(error) => {
-                    self.error = Some(error.to_string());
-                    cx.notify();
-                }
-            }
-        }
+        let text = text.to_owned();
+        self.send_with(
+            move |mirror| match mirror.engine() {
+                Some(engine) => presentation::encode_paste(engine, &text),
+                None => Ok(Vec::new()),
+            },
+            cx,
+        );
     }
 
     fn position(&self, point: Point<Pixels>) -> Position {
@@ -632,21 +648,18 @@ impl TerminalView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        if let Some(bytes) = self.encode_mouse(action, button, position, modifiers, cx) {
-            self.send(bytes, cx);
-        }
+        let report = self.mouse_report(action, button, position, modifiers);
+        self.send_with(move |mirror| report.encode(mirror, 1), cx);
     }
 
-    fn encode_mouse(
-        &mut self,
+    /// A pointer event as plain data; the mirror encodes it.
+    fn mouse_report(
+        &self,
         action: mouse::Action,
         button: Option<mouse::Button>,
         position: Point<Pixels>,
         modifiers: Modifiers,
-        cx: &mut Context<Self>,
-    ) -> Option<Vec<u8>> {
-        let engine = self.client.engine()?;
-        let mut event = mouse::Event::new().ok()?;
+    ) -> Report {
         // The encoder takes integer cell sizes; scale x so columns match the painted grid.
         let cell_width = self.cell_width.round().max(1.);
         let scale = cell_width / self.cell_width;
@@ -660,14 +673,6 @@ impl TerminalView {
         if modifiers.alt {
             mods |= ghostty_vt::key::Mods::ALT;
         }
-        event
-            .set_action(action)
-            .set_button(button)
-            .set_mods(mods)
-            .set_position(mouse::Position {
-                x: (f32::from(position.x - self.bounds.left()) * scale).max(0.),
-                y: f32::from(position.y - self.bounds.top()).max(0.),
-            });
         let geometry = mouse::EncoderSize {
             screen_width: (f32::from(self.bounds.size.width) * scale).round().max(1.) as u32,
             screen_height: f32::from(self.bounds.size.height).round().max(1.) as u32,
@@ -678,31 +683,26 @@ impl TerminalView {
             padding_left: 0,
             padding_right: 0,
         };
-        match engine.encode_mouse(&mut self.mouse, &event, geometry, self.pressed.is_some()) {
-            Ok(bytes) if !bytes.is_empty() => Some(bytes),
-            Err(error) => {
-                self.error = Some(error.to_string());
-                cx.notify();
-                None
-            }
-            _ => None,
+        Report {
+            action,
+            button,
+            mods,
+            x: (f32::from(position.x - self.bounds.left()) * scale).max(0.),
+            y: f32::from(position.y - self.bounds.top()).max(0.),
+            geometry,
+            pressed: self.pressed.is_some(),
         }
     }
 
     fn tracking(&self) -> bool {
-        self.text.mouse_capture
-            && self.client.connected()
-            && self
-                .client
-                .engine()
-                .is_some_and(|engine| engine.mouse_tracking().unwrap_or(false))
+        self.text.mouse_capture && self.client.connected() && self.client.view().mouse_tracking
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         cx.emit(PaneCommand::Activate);
         // Map the press against what is on screen now, not the last paint.
-        self.capture(cx);
+        self.tick(cx);
         if self.press_link(event, cx) {
             return;
         }
@@ -760,7 +760,7 @@ impl TerminalView {
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
-            self.capture(cx);
+            self.tick(cx);
             if let (Some(from), Some(head)) = (self.press, self.anchor(event.position))
                 && (self.anchors.is_some() || head != from)
             {
@@ -771,17 +771,16 @@ impl TerminalView {
             return;
         }
         self.hover_link(event.position, event.modifiers, cx);
-        if self.tracking()
-            && let Some(bytes) = self.encode_mouse(
+        if self.tracking() && {
+            let report = self.mouse_report(
                 mouse::Action::Motion,
                 self.pressed,
                 event.position,
                 event.modifiers,
-                cx,
-            )
+            );
             // Keep only the latest position; one report per window, not per event.
-            && self.pending_motion.replace(bytes).is_none()
-        {
+            self.pending_motion.replace(report).is_none()
+        } {
             cx.spawn(async |this, cx| {
                 cx.background_executor().timer(MOTION_DELAY).await;
                 let _ = this.update(cx, |this, cx| this.flush_motion(cx));
@@ -802,12 +801,8 @@ impl TerminalView {
             cx.notify();
         }
         let dy = f32::from(event.delta.pixel_delta(px(self.line_height)).y);
-        let takes = dy != 0.
-            && (self.tracking()
-                || self
-                    .client
-                    .engine()
-                    .is_some_and(|engine| engine.can_scroll(if dy < 0. { 1 } else { -1 })));
+        let (up, down) = self.client.view().scroll;
+        let takes = dy != 0. && (self.tracking() || if dy < 0. { down } else { up });
         if !takes {
             return;
         }
@@ -836,28 +831,63 @@ impl TerminalView {
                 mouse::Button::Five
             };
             // One request for the whole gesture keeps the control queue free for keys.
-            let mut bytes = Vec::new();
-            for _ in 0..rows.unsigned_abs().min(12) {
-                if let Some(report) = self.encode_mouse(
-                    mouse::Action::Press,
-                    Some(button),
-                    event.position,
-                    event.modifiers,
-                    cx,
-                ) {
-                    bytes.extend(report);
-                }
-            }
-            if !bytes.is_empty() {
-                self.send(bytes, cx);
-            }
+            let report = self.mouse_report(
+                mouse::Action::Press,
+                Some(button),
+                event.position,
+                event.modifiers,
+            );
+            let times = rows.unsigned_abs().min(12);
+            self.send_with(move |mirror| report.encode(mirror, times), cx);
         } else {
-            if let Some(engine) = self.client.engine_mut() {
-                engine.scroll_view(rows);
-            }
-            self.stale = true;
+            self.scroll_view(rows);
             cx.notify();
         }
+    }
+
+    /// Scroll the view through history; the mirror publishes the new frame.
+    fn scroll_view(&self, rows: isize) {
+        self.client.run(move |mirror| {
+            if let Some(engine) = mirror.engine_mut() {
+                engine.scroll_view(rows);
+            }
+        });
+    }
+}
+
+/// A pointer event as plain data, encoded on the mirror against the
+/// engine's mouse modes.
+#[derive(Clone, Copy)]
+struct Report {
+    action: mouse::Action,
+    button: Option<mouse::Button>,
+    mods: ghostty_vt::key::Mods,
+    x: f32,
+    y: f32,
+    geometry: mouse::EncoderSize,
+    pressed: bool,
+}
+
+impl Report {
+    /// The report's bytes, `times` over; empty when the program takes none.
+    fn encode(self, mirror: &mut Mirror, times: usize) -> Result<Vec<u8>> {
+        let Some((engine, encoder)) = mirror.pointer() else {
+            return Ok(Vec::new());
+        };
+        let mut event = mouse::Event::new()?;
+        event
+            .set_action(self.action)
+            .set_button(self.button)
+            .set_mods(self.mods)
+            .set_position(mouse::Position {
+                x: self.x,
+                y: self.y,
+            });
+        let mut bytes = Vec::new();
+        for _ in 0..times {
+            bytes.extend(engine.encode_mouse(encoder, &event, self.geometry, self.pressed)?);
+        }
+        Ok(bytes)
     }
 }
 
@@ -918,15 +948,15 @@ pub(super) struct Status {
 impl TerminalView {
     fn status(&self) -> Status {
         let phase = self.client.phase();
-        let engine = self.client.engine();
+        let view = self.client.view();
         Status {
             phase,
             notice: self
                 .error
                 .clone()
                 .or_else(|| (phase == Phase::Failed).then(|| self.client.notice().to_owned())),
-            reported: engine.and_then(|engine| engine.reported_directory()),
-            title: engine.and_then(|engine| engine.title()),
+            reported: view.directory.clone(),
+            title: view.title.clone(),
         }
     }
 
@@ -937,7 +967,7 @@ impl TerminalView {
 
     /// The title the program set, without building a whole [`Status`].
     fn title(&self) -> Option<String> {
-        self.client.engine().and_then(|engine| engine.title())
+        self.client.view().title.clone()
     }
 
     fn focused(&self, window: &Window) -> bool {
@@ -1030,7 +1060,6 @@ impl Render for TerminalView {
                 canvas(
                     move |bounds, window, cx| {
                         prepaint.update(cx, |view, cx| {
-                            view.capture(cx);
                             view.fit(bounds, cx);
                             view.images.release(window);
                         });

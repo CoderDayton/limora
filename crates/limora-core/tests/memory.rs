@@ -289,3 +289,189 @@ fn compress_keeps_state() -> Result<()> {
     }
     Ok(())
 }
+
+/// What the desktop does per frame: capture the viewport, then a link probe
+/// and the scrollbar query behind wheel scrolling.
+fn frame_reads(
+    engine: &Engine,
+    surface: &mut limora_core::terminal::surface::Surface,
+) -> Result<f64> {
+    let begun = Instant::now();
+    surface.capture(engine)?;
+    let mut buffer = Vec::new();
+    for row in 0..engine.size()?.rows {
+        let _ = engine.hyperlink_at(3, row, &mut buffer);
+    }
+    let _ = engine.can_scroll(-1);
+    let _ = engine.can_scroll(1);
+    let _ = engine.title();
+    Ok(begun.elapsed().as_secs_f64() * 1e3)
+}
+
+fn replica_run(label: &str, events: &[Event], scrollback: Option<usize>) -> Result<()> {
+    use limora_core::terminal::surface::Surface;
+    let mut engine = Engine::new(Size::new(130, 40)?)?;
+    engine.watch();
+    engine.set_scrollback_lines(scrollback)?;
+    let mut surface = Surface::new()?;
+    // Frames are drawn while output arrives, as the 500 ms heartbeat does.
+    for (i, event) in events.iter().enumerate() {
+        engine.apply(event)?;
+        if i % 32 == 0 {
+            frame_reads(&engine, &mut surface)?;
+        }
+    }
+    let after_burst = trim();
+    let begun = Instant::now();
+    let result = engine.compress(true)?;
+    let pass = begun.elapsed().as_secs_f64() * 1e3;
+    let compressed = trim();
+    let begun = Instant::now();
+    engine.compress(true)?;
+    let again = begun.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "{label}: after_burst={after_burst} compress={compressed} KiB ({result:?}, {pass:.1} ms, repeat {again:.2} ms)"
+    );
+
+    let mut worst = 0.0_f64;
+    for _ in 0..200 {
+        worst = worst.max(frame_reads(&engine, &mut surface)?);
+    }
+    println!(
+        "{label}: bottom_200_frames={} KiB (worst frame {worst:.2} ms)",
+        trim()
+    );
+
+    let mut worst = 0.0_f64;
+    for _ in 0..5 {
+        engine.scroll_view(-40);
+        worst = worst.max(frame_reads(&engine, &mut surface)?);
+    }
+    println!(
+        "{label}: scrolled_up_5_screens={} KiB (worst frame {worst:.2} ms)",
+        trim()
+    );
+
+    let mut worst = 0.0_f64;
+    for _ in 0..100 {
+        engine.scroll_view(-40);
+        worst = worst.max(frame_reads(&engine, &mut surface)?);
+    }
+    println!(
+        "{label}: scrolled_up_105_screens={} KiB (worst frame {worst:.2} ms)",
+        trim()
+    );
+
+    engine.scroll_view(isize::MIN / 2);
+    let top = frame_reads(&engine, &mut surface)?;
+    println!("{label}: scrolled_to_top={} KiB ({top:.2} ms)", trim());
+    engine.follow_output();
+    frame_reads(&engine, &mut surface)?;
+
+    let begun = Instant::now();
+    let hits = engine.view()?.text.matches("needle").count();
+    println!(
+        "{label}: find_via_view={} KiB (hits {hits}, {:.1} ms)",
+        trim(),
+        begun.elapsed().as_secs_f64() * 1e3
+    );
+    let begun = Instant::now();
+    engine.compress(true)?;
+    println!(
+        "{label}: recompress={} KiB ({:.1} ms)",
+        trim(),
+        begun.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(())
+}
+
+/// `Replica::reclaim` as `Client::poll` calls it: once per tick of 8 events.
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn replica_policy() -> Result<()> {
+    use limora_core::core::attach::Replica;
+    use limora_core::core::coordinator::wire::{Packet, VERSION};
+    use limora_core::storage::JournalEvent;
+    use limora_core::terminal::{codec_id, surface::Surface};
+    for reclaim in [false, true] {
+        for scrollback in [Some(10_000), Some(50_000)] {
+            let events = noisy(BURST_BYTES);
+            let mut replica = Replica::watching();
+            let begin = Packet::Begin {
+                version: VERSION,
+                session_id: "w".into(),
+                codec: codec_id(),
+                sequence: 0,
+                snapshot: true,
+                token: None,
+            };
+            replica.apply(begin)?;
+            replica.apply(Packet::Snapshot {
+                bytes: Engine::new(Size::new(130, 40)?)?.snapshot()?,
+            })?;
+            replica.apply(Packet::Ready)?;
+            replica
+                .engine
+                .as_mut()
+                .unwrap()
+                .set_scrollback_lines(scrollback)?;
+            let mut surface = Surface::new()?;
+            let (mut worst, mut total) = (0.0_f64, 0.0_f64);
+            for (i, event) in events.iter().enumerate() {
+                replica.apply(Packet::Event {
+                    event: JournalEvent {
+                        sequence: i as i64 + 1,
+                        event: event.clone(),
+                    },
+                })?;
+                if i % 8 == 7 {
+                    let begun = Instant::now();
+                    if reclaim {
+                        replica.reclaim();
+                    }
+                    let ms = begun.elapsed().as_secs_f64() * 1e3;
+                    worst = worst.max(ms);
+                    total += ms;
+                    surface.capture(replica.engine.as_ref().unwrap())?;
+                }
+            }
+            drop(events);
+            let burst_end = trim();
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+            // Ticks after the idle delay, until the pass has nothing left.
+            let (mut idle_ms, mut idle_worst) = (0.0_f64, 0.0_f64);
+            for _ in 0..2000 * usize::from(reclaim) {
+                let begun = Instant::now();
+                replica.reclaim();
+                let ms = begun.elapsed().as_secs_f64() * 1e3;
+                idle_worst = idle_worst.max(ms);
+                idle_ms += ms;
+            }
+            println!(
+                "replica_policy reclaim={reclaim} scrollback={scrollback:?}: burst_end={burst_end} idle_pass={} KiB (worst tick {worst:.2} ms, total {total:.1} ms, 2000 idle ticks {idle_ms:.2} ms, worst {idle_worst:.2} ms)",
+                trim()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A desktop-sized replica (130x40, capped scrollback) under a 32 MiB burst.
+#[test]
+#[ignore = "memory experiment; run explicitly"]
+fn replica_reads() -> Result<()> {
+    for (name, events) in [
+        ("repeated", burst(BURST_BYTES)),
+        ("noisy", noisy(BURST_BYTES)),
+    ] {
+        for scrollback in [Some(10_000), Some(50_000), None] {
+            let base = trim();
+            replica_run(
+                &format!("{name} scrollback={scrollback:?} base={base}"),
+                &events,
+                scrollback,
+            )?;
+        }
+    }
+    Ok(())
+}

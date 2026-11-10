@@ -19,9 +19,13 @@ use super::{
         self,
         wire::{self, Cursor, Packet, Request, VERSION},
     },
-    worker::protocol::{self, Request as WorkerRequest},
+    worker::{
+        COMPRESS_BYTES, COMPRESS_IDLE,
+        protocol::{self, Request as WorkerRequest},
+    },
 };
-use crate::terminal::{Engine, Size, codec_id, presentation, status::Records};
+use crate::terminal::{Engine, Event, Size, codec_id, presentation, status::Records};
+use ghostty_vt::terminal::{CompressionActivity, CompressionResult};
 
 #[derive(Clone, Default)]
 struct Bookmark {
@@ -30,9 +34,26 @@ struct Bookmark {
     token: Option<String>,
 }
 
+/// Longest one tick spends compressing; passes continue on the next tick.
+const RECLAIM_BUDGET: Duration = Duration::from_millis(1);
+
+/// When the replica's cold scrollback was last compressed, and whether it is due.
+#[derive(Default)]
+struct Reclaim {
+    /// Output applied since a pass began.
+    applied: usize,
+    /// The engine's activity token when the last pass finished.
+    settled: Option<CompressionActivity>,
+    /// The latest token seen, and when it first showed.
+    seen: Option<(CompressionActivity, Instant)>,
+    /// A pass has steps left.
+    pending: bool,
+}
+
 #[derive(Default)]
 pub struct Replica {
     pub engine: Option<Engine>,
+    reclaim: Reclaim,
     bookmark: Bookmark,
     snapshot: Option<(i64, Vec<u8>)>,
     connected: bool,
@@ -55,6 +76,57 @@ impl Replica {
 
     pub fn cursor(&self) -> Option<Cursor> {
         self.bookmark.cursor.clone()
+    }
+
+    /// Compress cold scrollback after enough output, or once the engine has
+    /// been quiet (no output, and no history read back by scrolling). Call it
+    /// once per tick, not per event or frame. A tick spends at most
+    /// `RECLAIM_BUDGET`; storage only, so a failure is not a fault.
+    pub fn reclaim(&mut self) {
+        self.reclaim_at(Instant::now());
+    }
+
+    /// Whether a compression pass stopped at its budget and wants another tick.
+    pub fn reclaiming(&self) -> bool {
+        self.reclaim.pending
+    }
+
+    pub(crate) fn reclaim_at(&mut self, now: Instant) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let Ok(activity) = engine.compression_activity() else {
+            return;
+        };
+        let state = &mut self.reclaim;
+        if state.seen.is_none_or(|(seen, _)| seen != activity) {
+            state.seen = Some((activity, now));
+        }
+        let quiet = state
+            .seen
+            .is_some_and(|(_, at)| now.saturating_duration_since(at) >= COMPRESS_IDLE);
+        if !state.pending {
+            if state.settled == Some(activity) || (state.applied < COMPRESS_BYTES && !quiet) {
+                return;
+            }
+            state.applied = 0;
+        }
+        let begun = Instant::now();
+        loop {
+            match engine.compress(false) {
+                Ok(CompressionResult::Pending) => {
+                    state.pending = true;
+                    if begun.elapsed() >= RECLAIM_BUDGET {
+                        return;
+                    }
+                }
+                _ => {
+                    state.pending = false;
+                    state.settled = engine.compression_activity().ok();
+                    return;
+                }
+            }
+        }
     }
     pub fn view(&self) -> Result<crate::terminal::TerminalView> {
         self.engine
@@ -133,6 +205,7 @@ impl Replica {
                         engine.watch();
                     }
                     self.engine = Some(engine);
+                    self.reclaim = Reclaim::default();
                     self.bookmark.cursor = Some(Cursor {
                         session_id: self
                             .bookmark
@@ -168,6 +241,9 @@ impl Replica {
                     .as_mut()
                     .context("event without terminal")?
                     .apply(&event.event)?;
+                if let Event::Output(bytes) = &event.event {
+                    self.reclaim.applied = self.reclaim.applied.saturating_add(bytes.len());
+                }
                 cursor.sequence = event.sequence;
             }
             Packet::Heartbeat {
@@ -744,6 +820,169 @@ mod tests {
         replica.apply(Packet::Snapshot { bytes: vec![0; 4] })?;
         assert!(replica.apply(Packet::Ready).is_err());
         assert_eq!(replica.cursor(), saved);
+        Ok(())
+    }
+
+    use crate::terminal::surface::{Frame, Position, Selection, Surface};
+
+    fn blank(size: Size) -> Result<Replica> {
+        let mut replica = Replica::watching();
+        replica.apply(begin("window", 0, true))?;
+        replica.apply(Packet::Snapshot {
+            bytes: Engine::new(size)?.attachment_snapshot()?,
+        })?;
+        replica.apply(Packet::Ready)?;
+        replica
+            .engine
+            .as_mut()
+            .unwrap()
+            .set_scrollback_lines(Some(3000))?;
+        Ok(replica)
+    }
+
+    fn feed(replica: &mut Replica, event: Event) -> Result<()> {
+        let sequence = replica.cursor().unwrap().sequence + 1;
+        replica.apply(Packet::Event {
+            event: JournalEvent { sequence, event },
+        })?;
+        Ok(())
+    }
+
+    fn lines(bytes: usize, tag: &str) -> Vec<Event> {
+        let line = format!("{tag} {}\r\n", "x".repeat(60));
+        let chunk = line.repeat(60_000 / line.len()).into_bytes();
+        (0..bytes / chunk.len())
+            .map(|_| Event::Output(chunk.clone()))
+            .collect()
+    }
+
+    fn varied(round: usize) -> Vec<Event> {
+        let out = |s: String| Event::Output(s.into_bytes());
+        vec![
+            out(format!(
+                "\x1b[1;31mred {round}\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[0m \x1b[4mul\x1b[0m\r\n"
+            )),
+            out("w".repeat(200) + "\r\n"),
+            out("\x1b[2;5r\x1b[3g\x1b[1;9H\x1bH\x1b[r".into()),
+            out("\x1b[?1049h\x1b[2J\x1b[Halt screen\x1b[?1049l".into()),
+            Event::Resize(Size::new(40 + (round % 3) as u16 * 7, 6).unwrap()),
+            out("after resize ".repeat(12) + "\r\n"),
+        ]
+    }
+
+    /// Everything a window draws or copies from a frame, minus row ids.
+    fn drawn(frame: &Frame) -> String {
+        format!(
+            "{:?}{:?}{:?}{:?}{:?}",
+            frame.cells, frame.wraps, frame.background, frame.cursor, frame.cursor_color
+        )
+    }
+
+    /// The viewport at the bottom and scrolled up, as the window reads it.
+    fn screens(replica: &mut Replica, surface: &mut Surface) -> Result<Vec<String>> {
+        let engine = replica.engine.as_mut().unwrap();
+        let mut seen = Vec::new();
+        for rows in [0, -5, -500, 700] {
+            engine.scroll_view(rows);
+            let frame = surface.capture(engine)?;
+            let last = Position {
+                row: frame.cells.len() - 1,
+                col: 300,
+            };
+            let all = Selection {
+                anchor: Position { row: 0, col: 0 },
+                head: last,
+            };
+            seen.push(drawn(&frame));
+            seen.push(frame.selected_text(all));
+            seen.push(format!(
+                "{} {}",
+                engine.can_scroll(-1),
+                engine.can_scroll(1)
+            ));
+        }
+        engine.follow_output();
+        Ok(seen)
+    }
+
+    fn same(a: &mut Replica, b: &mut Replica, sa: &mut Surface, sb: &mut Surface) -> Result<()> {
+        assert_eq!(a.view()?, b.view()?);
+        let (ea, eb) = (a.engine.as_ref().unwrap(), b.engine.as_ref().unwrap());
+        assert_eq!(ea.comparison_state()?, eb.comparison_state()?);
+        assert_eq!(screens(a, sa)?, screens(b, sb)?);
+        Ok(())
+    }
+
+    #[test]
+    fn reclaiming_replica_equals_one_that_never_does() -> Result<()> {
+        let size = Size::new(30, 6)?;
+        let (mut a, mut b) = (blank(size)?, blank(size)?);
+        let (mut sa, mut sb) = (Surface::new()?, Surface::new()?);
+        let mut clock = Instant::now();
+        let mut script = lines(5 << 20, "first");
+        for round in 0..4 {
+            script.extend(varied(round));
+            script.extend(lines(256 << 10, "more"));
+        }
+        for (i, event) in script.into_iter().enumerate() {
+            feed(&mut a, event.clone())?;
+            feed(&mut b, event)?;
+            a.reclaim_at(clock);
+            if i == 90 {
+                // Past 4 MiB of output, so a pass ran without any idle time.
+                assert!(a.reclaim.settled.is_some() || a.reclaim.pending);
+                assert!(b.reclaim.settled.is_none());
+            }
+            if i % 20 == 19 {
+                clock += COMPRESS_IDLE;
+                a.reclaim_at(clock);
+                a.reclaim_at(clock + COMPRESS_IDLE);
+                same(&mut a, &mut b, &mut sa, &mut sb)?;
+            }
+        }
+        // Further output after compression, then a snapshot of the compressed replica.
+        for event in varied(9).into_iter().chain(lines(512 << 10, "tail")) {
+            feed(&mut a, event.clone())?;
+            feed(&mut b, event)?;
+        }
+        same(&mut a, &mut b, &mut sa, &mut sb)?;
+        let restored = Engine::restore(&a.engine.as_ref().unwrap().snapshot()?)?;
+        assert_eq!(
+            restored.comparison_state()?,
+            b.engine.as_ref().unwrap().comparison_state()?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn history_read_back_is_compressed_again_once_quiet() -> Result<()> {
+        let mut replica = blank(Size::new(30, 6)?)?;
+        let mut surface = Surface::new()?;
+        for event in lines(2 << 20, "old") {
+            feed(&mut replica, event)?;
+        }
+        let start = Instant::now();
+        replica.reclaim_at(start);
+        assert!(replica.reclaim.settled.is_none(), "2 MiB and not quiet");
+        replica.reclaim_at(start + COMPRESS_IDLE / 2);
+        assert!(replica.reclaim.settled.is_none());
+        replica.reclaim_at(start + COMPRESS_IDLE);
+        let settled = replica.reclaim.settled;
+        assert!(settled.is_some() && !replica.reclaim.pending);
+        let token =
+            |replica: &Replica| replica.engine.as_ref().unwrap().compression_activity().ok();
+        assert_eq!(token(&replica), settled);
+        // Reading old pages while scrolling moves the token; quiet settles it again.
+        screens(&mut replica, &mut surface)?;
+        assert_ne!(token(&replica), settled);
+        let again = start + COMPRESS_IDLE * 2;
+        replica.reclaim_at(again);
+        replica.reclaim_at(again + COMPRESS_IDLE);
+        assert_eq!(token(&replica), replica.reclaim.settled);
+        // Nothing moved, so nothing runs: the token stays the settled one.
+        let settled = replica.reclaim.settled;
+        replica.reclaim_at(again + COMPRESS_IDLE * 5);
+        assert_eq!(replica.reclaim.settled, settled);
         Ok(())
     }
 }

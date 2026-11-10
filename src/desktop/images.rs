@@ -1,6 +1,6 @@
 //! Kitty graphics images drawn over a pane, cached per image so a still
 //! picture is converted once.
-use crate::terminal::{Engine, surface::Placement};
+use crate::terminal::surface::Placement;
 use gpui::{Bounds, Pixels, RenderImage, Window, point, px, size};
 use std::{collections::HashMap, sync::Arc};
 
@@ -24,12 +24,9 @@ pub(super) struct Images {
 }
 
 impl Images {
-    /// Read the placements on screen. `cell` is a cell's drawn size, and
+    /// Lay out the placements on screen. `cell` is a cell's drawn size, and
     /// `cell_pixels` the size the session was told, which placements use.
-    pub fn update(&mut self, engine: &Engine, cell: (f32, f32), cell_pixels: (u16, u16)) {
-        let cache = &self.cache;
-        let known = |id, generation| cache.get(&id).is_some_and(|(have, _)| *have == generation);
-        let placements = engine.kitty_placements(&known).unwrap_or_default();
+    pub fn update(&mut self, placements: &[Placement], cell: (f32, f32), cell_pixels: (u16, u16)) {
         let scale = (
             cell.0 / f32::from(cell_pixels.0.max(1)),
             cell.1 / f32::from(cell_pixels.1.max(1)),
@@ -37,11 +34,11 @@ impl Images {
         self.shown.clear();
         let mut seen = Vec::new();
         for placement in placements {
-            let Some(image) = self.image(&placement) else {
+            let Some(image) = self.image(placement) else {
                 continue;
             };
             seen.push(placement.id);
-            let (clip, bounds) = layout(&placement, cell, scale);
+            let (clip, bounds) = layout(placement, cell, scale);
             self.shown.push(Shown {
                 image,
                 bounds,
@@ -78,7 +75,11 @@ impl Images {
 
     /// The cached image for a placement, converted when new or changed.
     fn image(&mut self, placement: &Placement) -> Option<Arc<RenderImage>> {
-        if let Some(pixels) = &placement.pixels {
+        let known = self
+            .cache
+            .get(&placement.id)
+            .is_some_and(|(have, _)| *have == placement.generation);
+        if !known && let Some(pixels) = &placement.pixels {
             let (width, height) = placement.image_size;
             let image = Arc::new(render_image(width, height, pixels)?);
             if let Some((_, old)) = self

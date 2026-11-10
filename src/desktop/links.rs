@@ -1,7 +1,7 @@
 //! Links in terminal text: web addresses and file paths, found in one
 //! logical line (wrapped rows joined). Paths count only once the caller
 //! confirms the file exists.
-use crate::terminal::{Engine, surface::Frame};
+use crate::terminal::surface::Frame;
 use std::path::{Path, PathBuf};
 
 /// Longest web address taken, as Orca does.
@@ -167,16 +167,12 @@ pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
 
 /// The OSC 8 hyperlink at a cell, spanning its neighbours on the row that
 /// share it.
-pub(super) fn hyperlink(engine: &Engine, frame: &Frame, row: usize, col: usize) -> Option<Hovered> {
-    let mut buffer = Vec::new();
-    let uri = engine
-        .hyperlink_at(col as u16, row as u16, &mut buffer)?
-        .to_vec();
-    let target = Target::of_uri(std::str::from_utf8(&uri).ok()?)?;
-    let mut same = |column: usize| {
-        engine.hyperlink_at(column as u16, row as u16, &mut buffer) == Some(&uri[..])
-    };
-    let width = frame.cells.get(row)?.len();
+pub(super) fn hyperlink(frame: &Frame, row: usize, col: usize) -> Option<Hovered> {
+    let line = frame.cells.get(row)?;
+    let uri = line.get(col)?.link.as_ref()?;
+    let target = Target::of_uri(std::str::from_utf8(uri).ok()?)?;
+    let same = |column: usize| line[column].link.as_ref() == Some(uri);
+    let width = line.len();
     let mut start = col;
     while start > 0 && same(start - 1) {
         start -= 1;
@@ -340,7 +336,7 @@ mod tests {
     #[test]
     fn a_line_is_scanned_once_for_every_link_on_it() -> anyhow::Result<()> {
         use crate::terminal::{Event, Size};
-        let mut engine = Engine::new(Size::new(12, 3)?)?;
+        let mut engine = crate::terminal::Engine::new(Size::new(12, 3)?)?;
         // The address must cross the wrap, so the cells asserted below sit on both rows.
         engine.apply(&Event::Output(b"see https://a.io/x ok".to_vec()))?;
         let frame = Frame::capture(&engine)?;
