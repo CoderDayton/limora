@@ -545,6 +545,11 @@ impl Shell {
         let working = session
             .and_then(|session| self.agent(session, cx))
             .is_some_and(|agent| agent.working());
+        // Only an agent that wants the user gets a pill.
+        let notice = session
+            .and_then(|session| self.agent(session, cx))
+            .filter(|agent| agent.wants_you())
+            .and_then(|agent| agent.tint().map(|tint| (capital(&agent.label()), tint)));
         let group = SharedString::from(format!("pane-head-{selector}"));
         let shows = self.settings.text("panes.header");
         let (show_title, show_folder) = (shows != "folder", shows != "program");
@@ -602,6 +607,17 @@ impl Shell {
                     color(theme::WARM),
                 ))
             })
+            .children(notice.map(|(label, tint)| {
+                div()
+                    .flex_none()
+                    .px(zpx(8.))
+                    .py(zpx(2.))
+                    .rounded(zpx(6.))
+                    .bg(tint.opacity(0.16))
+                    .text_color(tint)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(label)
+            }))
             .child(
                 self.head_buttons(selector, cx)
                     .opacity(0.)
@@ -932,6 +948,14 @@ impl Shell {
 
 /// A folder from most to least detailed: `~/a/b/limora`, `…/b/limora`,
 /// `limora`.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 fn places(path: &std::path::Path) -> Vec<SharedString> {
     let full = paths::tilde(path);
     let parts: Vec<&str> = full.split('/').filter(|part| !part.is_empty()).collect();

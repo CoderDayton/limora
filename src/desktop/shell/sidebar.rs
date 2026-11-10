@@ -5,6 +5,7 @@ use super::{
     Shell,
     agents::Agent,
     format::{age_text, program_badge, state_tint},
+    running::busy_with,
     space_drag::DraggedSpace,
     window_chrome::drag_region,
 };
@@ -684,7 +685,13 @@ impl Shell {
                 session.state,
             ) {
                 ("none", _) => String::new(),
-                ("state", State::Live) => "running".into(),
+                ("state", State::Live) => {
+                    let front = session.foreground.as_deref();
+                    match busy_with(session.is_shell(), &session.program, front) {
+                        Some(_) => "running".into(),
+                        None => "idle".into(),
+                    }
+                }
                 ("state", State::Recovered) => "recovered".into(),
                 ("state", State::Ended) => "ended".into(),
                 (_, State::Live) => format!(

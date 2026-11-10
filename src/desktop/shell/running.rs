@@ -16,7 +16,7 @@ const DIALOG_WIDTH: f32 = 460.;
 
 /// The program a live session is busy with, if it is. `foreground` is what
 /// is in front on its terminal right now.
-fn busy_with(shell: bool, program: &str, foreground: Option<&str>) -> Option<String> {
+pub(super) fn busy_with(shell: bool, program: &str, foreground: Option<&str>) -> Option<String> {
     match (shell, foreground) {
         (true, Some(front)) if front != program => Some(front.to_owned()),
         (true, _) => None,
