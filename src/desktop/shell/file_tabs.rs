@@ -6,7 +6,7 @@ use crate::desktop::{
     OpenFile, PaneCommand,
     components::{glyph, line, meta, modal_button, modal_panel, zpx},
     diff_view::{self, DiffView},
-    file_view::{Dirtied, FileView},
+    file_view::{Dirtied, FileView, Place},
     git_diff::Source,
     image_view::{ImageView, is_image},
     open, paths,
@@ -39,6 +39,13 @@ pub(super) fn is_document(key: &str) -> bool {
     file_path(key).is_some() || diff_view::parse_key(key).is_some()
 }
 
+/// Whether a pane is one a space reopens on: a session. A window starts on
+/// a session, so a file or diff focused at close must not replace the
+/// session last used there.
+pub(super) fn remembered(key: &str) -> bool {
+    !key.is_empty() && !is_document(key)
+}
+
 /// A file or diff tab's view, kept while any tab holds it.
 pub(super) struct FileTab {
     pub(super) view: Doc,
@@ -65,6 +72,15 @@ impl Doc {
         match self {
             Doc::File(view) => Some(view),
             Doc::Diff(_) | Doc::Image(_) => None,
+        }
+    }
+
+    /// Where the tab is now: caret and scroll. An image has none.
+    pub(super) fn place(&self, cx: &App) -> Option<Place> {
+        match self {
+            Doc::File(view) => view.read(cx).place(cx),
+            Doc::Diff(view) => Some(view.read(cx).place()),
+            Doc::Image(_) => None,
         }
     }
 
@@ -130,7 +146,14 @@ impl Shell {
             (Doc::Image(view), vec![commands])
         } else if let Some(path) = file_path(key) {
             let path = path.to_owned();
-            let view = cx.new(|cx| FileView::new(path, &self.settings, window, cx));
+            let place = self.places.get(key).copied();
+            let view = cx.new(|cx| {
+                let mut view = FileView::new(path, &self.settings, window, cx);
+                if let Some(place) = place {
+                    view.restore(place, window, cx);
+                }
+                view
+            });
             // Only the unsaved marker in the chrome follows the file.
             let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
             let commands = self.follow_commands(key, &view, window, cx);
@@ -138,7 +161,14 @@ impl Shell {
         } else {
             let (cwd, source) = diff_view::parse_key(key)?;
             let cwd = cwd.to_owned();
-            let view = cx.new(|cx| DiffView::new(cwd, source, &self.settings, cx));
+            let place = self.places.get(key).copied();
+            let view = cx.new(|cx| {
+                let mut view = DiffView::new(cwd, source, &self.settings, cx);
+                if let Some(place) = place {
+                    view.restore(place);
+                }
+                view
+            });
             let opens = cx.subscribe_in(&view, window, |this, _, link: &OpenFile, window, cx| {
                 this.edit_file(link.clone(), window, cx)
             });
@@ -434,7 +464,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_key, file_path};
+    use super::{file_key, file_path, remembered};
     use std::path::Path;
 
     #[test]
@@ -444,5 +474,8 @@ mod tests {
         assert_eq!(file_path("limora-1234"), None);
         // A relative path is no file key: it could be a session folder.
         assert_eq!(file_path("file:main.rs"), None);
+        // A space reopens on its last session, never on a document.
+        assert!(remembered("session-1"));
+        assert!(!remembered("") && !remembered("file:/src/main.rs"));
     }
 }

@@ -1106,8 +1106,10 @@ pub fn folder_session(root: &Path, folder: &Path) -> Option<String> {
     shell::folder_session(root, folder)
 }
 
-pub fn run(root: &Path, selector: &str) -> Result<()> {
+/// Open the window on `selector`, a session of the space `folder`.
+pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
     let root = root.canonicalize()?;
+    let folder = folder.to_owned();
     // One window per root: an open one shows the session instead.
     if shell::hand_off(&root, &shell::Message::Session(selector.to_owned())) {
         return Ok(());
@@ -1121,7 +1123,7 @@ pub fn run(root: &Path, selector: &str) -> Result<()> {
             if let Err(error) = cx.text_system().add_fonts(fonts::all()) {
                 eprintln!("limora: bundled fonts not loaded: {error:#}");
             }
-            let saved = shell::Saved::load(&root);
+            let saved = shell::Saved::load(&root).opening(&folder);
             let bounds = saved.bounds(cx).unwrap_or_else(|| {
                 WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
             });

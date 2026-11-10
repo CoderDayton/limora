@@ -84,6 +84,30 @@ impl Shell {
             .collect()
     }
 
+    /// The tabs of the space at `path`, focused or not, in strip order.
+    pub(super) fn tabs_of(&self, path: &Path) -> Vec<usize> {
+        if self.space_now().as_deref() == Some(path) {
+            return self.space_tabs();
+        }
+        (0..self.tabs.len())
+            .filter(|&index| self.tabs[index].space.as_deref() == Some(path))
+            .collect()
+    }
+
+    /// Focus is moving to the space at `entered`: its card opens, and the
+    /// space left behind stays open unless it was folded.
+    pub(super) fn leave_for(&mut self, entered: &Path) {
+        let left = self.space_now();
+        if left.as_deref() == Some(entered) {
+            return;
+        }
+        if let Some(left) = left.filter(|left| !self.folded.contains(left)) {
+            self.unfolded.insert(left);
+        }
+        self.folded.remove(entered);
+        self.unfolded.insert(entered.to_owned());
+    }
+
     /// The focused space's folder, before the snapshot knows its session too.
     pub(super) fn space_now(&self) -> Option<PathBuf> {
         self.current_space()
@@ -293,6 +317,18 @@ impl Shell {
         if selector == self.focus {
             return;
         }
+        // Opening a session of another space must not fold the one left.
+        let entered = self
+            .snapshot
+            .session(&selector)
+            .map(|(space, _)| space.path.clone())
+            .or_else(|| {
+                let tab = self.tabs.iter().find(|tab| tab.contains(&selector))?;
+                tab.space.clone()
+            });
+        if let Some(entered) = entered {
+            self.leave_for(&entered);
+        }
         let index = match self.tabs.iter().position(|tab| tab.contains(&selector)) {
             Some(index) => {
                 self.tabs[index].focus = selector.clone();
@@ -326,7 +362,9 @@ impl Shell {
             self.maximized = None;
         }
         self.closed.remove(&selector);
-        if let Some(space) = self.tabs[index].space.clone() {
+        if file_tabs::remembered(&selector)
+            && let Some(space) = self.tabs[index].space.clone()
+        {
             self.space_focus.insert(space, selector.clone());
         }
         // A restored tab's panes attach when it is first shown.

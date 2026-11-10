@@ -26,6 +26,17 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// How often the file is checked for changes made elsewhere.
 const WATCH: Duration = Duration::from_secs(2);
 
+/// Where a file or diff tab was left, saved so the next launch returns to it.
+/// A file's `line` and `column` are the caret's, 1-based, and `top` the first
+/// line in view; a diff's `line` is its top row and `top` the offset in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Place {
+    pub line: u32,
+    pub column: u32,
+    pub top: f32,
+}
+
 enum Content {
     Loading,
     Ready(Entity<CodeEditor>),
@@ -45,6 +56,8 @@ pub(super) struct FileView {
     disk: Option<Disk>,
     /// Where the caret goes once the file has loaded.
     pending: Option<(u32, Option<u32>)>,
+    /// Where the tab was left, applied once the file has loaded.
+    restore: Option<Place>,
     /// The file changed on disk while this tab had unsaved edits.
     conflict: bool,
     saving: bool,
@@ -96,6 +109,7 @@ impl FileView {
             content: Content::Loading,
             disk: None,
             pending: None,
+            restore: None,
             conflict: false,
             saving: false,
             generation: 0,
@@ -152,6 +166,37 @@ impl FileView {
             Content::Ready(editor) => editor.update(cx, |editor, cx| editor.focus(window, cx)),
             _ => window.focus(&self.focus, cx),
         }
+    }
+
+    /// Where the caret and the view are; what was asked for while loading.
+    pub(super) fn place(&self, cx: &App) -> Option<Place> {
+        let Some(editor) = self.editor() else {
+            return self.restore;
+        };
+        let editor = editor.read(cx);
+        let head = editor.selections().first()?.head;
+        let (line, column) = line_column(editor.text(), head);
+        Some(Place {
+            line,
+            column,
+            top: editor.scroll_y / editor.options.line_height.max(1.),
+        })
+    }
+
+    /// Return to where the tab was left, now or once loaded. The view stays
+    /// where it was scrolled, even with the caret out of it.
+    pub(super) fn restore(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            self.restore = Some(place);
+            return;
+        };
+        editor.update(cx, |editor, cx| {
+            let byte = byte_at(editor.text(), place.line, Some(place.column));
+            let _ = editor.set_selections(vec![Selection::caret(byte)], window, cx);
+            editor.scroll_y = place.top.max(0.) * editor.options.line_height;
+            editor.reveal = false;
+            cx.notify();
+        });
     }
 
     /// Put the caret on a 1-based line and column, now or once loaded.
@@ -242,6 +287,9 @@ impl FileView {
                 }
             }));
         self.content = Content::Ready(editor);
+        if let Some(place) = self.restore.take() {
+            self.restore(place, window, cx);
+        }
         if let Some((line, column)) = self.pending.take() {
             self.go_to(line, column, window, cx);
         }

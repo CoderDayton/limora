@@ -26,7 +26,7 @@ limora .
 
 `limora FOLDER` saves the folder as a space and shows it: the shell last used there if it still runs, else a new `$SHELL`.
 
-- The window remembers the open space and each space's last session. The launcher entry passes your home folder, which names no choice, so it reopens the space you last had open; any other folder opens as asked, on its own last session. A session that is gone starts a new shell.
+- The window remembers the open space and each space's last session. The launcher entry passes your home folder, which names no choice, so it reopens the space you last had open; any other folder opens as asked, on its own last session. A session that is gone starts a new shell. A window closed on a file or a diff reopens on that tab: a file with its caret on the same line and column and the same lines in view, a diff scrolled to the same row.
 - There is one window per root. When one is open it takes the folder and comes forward; otherwise a window opens detached, so the terminal gets its prompt back.
 - The root is `$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700). A core starts there when none is running, and the window keeps its tabs, splits, panel sizes and position in `state.json`.
 - `limora` takes only a folder. The core's commands live in `lc` (see the [CLI reference](cli.md)); a folder called `core` is just a folder.
@@ -61,6 +61,7 @@ Spaces are folders saved in `ROOT/spaces.json`, listed in the order they were ad
 - Each session shows its program's icon (coding agents such as `claude` or `codex` and shells such as `zsh` or `fish`, a terminal for anything else, read from the program in front, so `claude` inside a shell counts), a state light, where it is, its age and the number of the tab that holds it. A session in no tab is dimmed and has no number; clicking it opens it in a new tab.
 - Hovering a session shows `×`, which ends it. Right-click a session for Open, Detach (closes its pane and leaves the shell running), Rename and End session.
 - The `+` beside SPACES opens the "Add a space" dialog. Browse folder (Enter) opens the system folder picker and focuses the new space. Cloning and new projects are not built yet.
+- Any number of spaces can be open as cards at once. Which are open and which are folded is saved with the window, and opening a session in another space leaves the one you came from open.
 - Drag a space to reorder it: an expanded space collapses while dragged, a line marks where it lands, and the order is saved.
 - Hovering a space shows `⋯` (right-click works too) for Rename, Copy path, Open in file manager, Move up, Move down and Remove space. Double-clicking a space also renames it (a second click that lands on another row after the list moves does nothing); an empty name restores the folder's.
 - Removing asks first, ends the space's running sessions and leaves the folder on disk. Sessions that started before the removal never bring the space back.

@@ -656,7 +656,9 @@ impl Shell {
                 .find(|s| s.selector == selector || s.id == selector)
         };
         let mut list: Vec<(&Session, Option<usize>)> = Vec::new();
-        for (number, &index) in self.space_tabs().iter().enumerate() {
+        // The space's own tabs: one that is open but not focused still has
+        // its sessions in tabs, attached.
+        for (number, &index) in self.tabs_of(&space.path).iter().enumerate() {
             for pane in self.tabs[index].panes() {
                 list.extend(find(pane).map(|session| (session, Some(number + 1))));
             }

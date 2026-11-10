@@ -208,8 +208,10 @@ pub(super) struct Shell {
     screen_check: Task<()>,
     /// GPUI's display id at the last check.
     display_seen: Option<gpui::DisplayId>,
-    /// Each space's last focused pane.
+    /// Each space's last focused session.
     space_focus: HashMap<PathBuf, String>,
+    /// Where each file and diff tab was left, as of the last save.
+    places: std::collections::BTreeMap<String, crate::desktop::file_view::Place>,
     /// The last space shown, kept until the first refresh knows the current one.
     last_space: Option<PathBuf>,
     /// The window's size and place, kept for the saved state.
@@ -255,6 +257,12 @@ impl Saved {
         Self(state::load(root))
     }
 
+    /// The space this launch opens, which the saved one may not be.
+    pub(super) fn opening(mut self, folder: &Path) -> Self {
+        self.0.space = Some(folder.to_owned());
+        self
+    }
+
     /// Where the window was last.
     pub(super) fn bounds(&self, cx: &gpui::App) -> Option<gpui::WindowBounds> {
         self.0.window.map(|window| window.bounds(cx))
@@ -270,6 +278,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut saved = saved.0;
+        // The file or diff the window was closed on; the launch names a session.
+        let document = saved
+            .focus
+            .clone()
+            .filter(|pane| file_tabs::is_document(pane));
         // Nothing restored may point at a session that is gone.
         state::prune(&mut saved, &root, &focus);
         let writer = state::Writer::new(root.clone());
@@ -303,14 +316,14 @@ impl Shell {
             .filter(|pane| *pane == focus || !tab_mates.contains(pane));
         let persist = [
             cx.observe_self(|this, cx| this.persist_soon(cx)),
-            cx.on_app_quit(|this, _| {
-                this.persist();
+            cx.on_app_quit(|this, cx| {
+                this.persist(cx);
                 this.writer.flush();
                 async {}
             }),
             // Closing the window releases the shell before the app quits.
-            cx.on_release(|this, _| {
-                this.persist();
+            cx.on_release(|this, cx| {
+                this.persist(cx);
                 this.writer.flush();
             }),
         ];
@@ -346,8 +359,8 @@ impl Shell {
             ),
             refreshes: 0,
             space_path: None,
-            unfolded: HashSet::new(),
-            folded: HashSet::new(),
+            unfolded: saved.unfolded.into_iter().collect(),
+            folded: saved.folded.into_iter().collect(),
             tab_scroll: ScrollHandle::new(),
             scrolled_to: None,
             error: None,
@@ -389,6 +402,7 @@ impl Shell {
             screen_check: Task::ready(()),
             display_seen,
             space_focus: saved.space_focus.into_iter().collect(),
+            places: saved.places,
             last_space: saved.space,
             window_state: Some(state::WindowState::of(window.window_bounds())),
             state_other: saved.other,
@@ -418,6 +432,20 @@ impl Shell {
         }
         shell.listen(window, cx);
         shell.poll_usage(cx);
+        // Closed on a file or diff of this space: open there, not on the session.
+        if let Some(pane) = document {
+            let space = |pane: &str| {
+                let tab = shell.tabs.iter().find(|tab| tab.contains(pane))?;
+                tab.space.clone()
+            };
+            // A session just started has no tab space yet: the launch's.
+            let here = space(&shell.focus).or_else(|| shell.last_space.clone());
+            if here.is_some() && here == space(&pane) {
+                // A document names no space; the first refresh has not run.
+                shell.space_path = here;
+                shell.open(pane, window, cx);
+            }
+        }
         shell
     }
 
@@ -430,6 +458,7 @@ impl Shell {
             space: self.last_space.clone(),
             tabs: self.tabs.clone(),
             space_focus: self.space_focus.clone().into_iter().collect(),
+            places: self.places.clone(),
             maximized: self.maximized.clone(),
             closed: self.closed.iter().cloned().collect(),
             sidebar: self.sidebar,
@@ -437,6 +466,8 @@ impl Shell {
             sidebar_width: self.sidebar_width,
             files_width: self.files_width,
             expanded: self.expanded.iter().cloned().collect(),
+            unfolded: self.unfolded.iter().cloned().collect(),
+            folded: self.folded.iter().cloned().collect(),
             seen: self.seen.clone().into_iter().collect(),
             other: self.state_other.clone(),
         }
@@ -451,16 +482,24 @@ impl Shell {
         self.save_pending = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |this, _| this.persist());
+            let _ = this.update(cx, |this, cx| this.persist(cx));
         })
         .detach();
     }
 
     /// Write the state now if it changed since the last write.
-    fn persist(&mut self) {
+    fn persist(&mut self, cx: &gpui::App) {
         self.save_pending = false;
+        for (key, tab) in &self.editors {
+            if let Some(place) = tab.view.place(cx) {
+                self.places.insert(key.clone(), place);
+            }
+        }
+        let tabs = &self.tabs;
+        self.places
+            .retain(|pane, _| tabs.iter().any(|tab| tab.contains(pane)));
         if let Some(space) = self.space_now() {
-            if !self.focus.is_empty() {
+            if file_tabs::remembered(&self.focus) {
                 self.space_focus.insert(space.clone(), self.focus.clone());
             }
             self.last_space = Some(space);

@@ -25,7 +25,7 @@ pub(super) const VERSION: u32 = 1;
 pub(super) struct State {
     pub version: u32,
     pub window: Option<WindowState>,
-    /// The focused pane's session selector.
+    /// The focused pane: a session's selector, or a file or diff tab's key.
     pub focus: Option<String>,
     /// The open space's folder, reopened by a launch that names no folder.
     pub space: Option<PathBuf>,
@@ -33,6 +33,8 @@ pub(super) struct State {
     pub tabs: Vec<Tab>,
     /// Each space's last focused pane, so reopening a space returns to it.
     pub space_focus: BTreeMap<PathBuf, String>,
+    /// Where each file and diff tab was left: caret and scroll.
+    pub places: BTreeMap<String, crate::desktop::file_view::Place>,
     pub maximized: Option<String>,
     /// Sessions whose pane was closed; they stay in the sidebar only.
     pub closed: BTreeSet<String>,
@@ -43,6 +45,10 @@ pub(super) struct State {
     pub files_width: f32,
     /// Folders expanded in Files.
     pub expanded: BTreeSet<PathBuf>,
+    /// Sidebar spaces open as cards besides the focused one, and spaces
+    /// that stay folded while focused.
+    pub unfolded: BTreeSet<PathBuf>,
+    pub folded: BTreeSet<PathBuf>,
     /// Per session, the newest finished agent report the user has seen
     /// (Unix milliseconds); a newer one is unread.
     pub seen: BTreeMap<String, u64>,
@@ -59,6 +65,7 @@ impl Default for State {
             space: None,
             tabs: Vec::new(),
             space_focus: BTreeMap::new(),
+            places: BTreeMap::new(),
             maximized: None,
             closed: BTreeSet::new(),
             sidebar: true,
@@ -66,6 +73,8 @@ impl Default for State {
             sidebar_width: crate::desktop::theme::size::SIDEBAR,
             files_width: crate::desktop::theme::size::FILES,
             expanded: BTreeSet::new(),
+            unfolded: BTreeSet::new(),
+            folded: BTreeSet::new(),
             seen: BTreeMap::new(),
             other: Map::new(),
         }
@@ -200,6 +209,7 @@ pub(super) fn prune(state: &mut State, root: &Path, keep: &str) {
     state.tabs.retain(Tab::sound);
     state.tabs.retain_mut(|tab| tab.retain(exists));
     state.space_focus.retain(|_, pane| exists(pane));
+    state.places.retain(|pane, _| exists(pane));
     state.maximized = state.maximized.take().filter(|pane| exists(pane));
     state.closed.retain(|pane| recorded(root, pane));
     state.seen.retain(|pane, _| exists(pane));
@@ -333,10 +343,20 @@ mod tests {
             space: Some("/src".into()),
             tabs: vec![tab],
             space_focus: BTreeMap::from([("/src".into(), "b".into())]),
+            places: BTreeMap::from([(
+                "b".into(),
+                crate::desktop::file_view::Place {
+                    line: 40,
+                    column: 7,
+                    top: 31.5,
+                },
+            )]),
             closed: BTreeSet::from(["c".into()]),
             sidebar: false,
             sidebar_width: 300.,
             expanded: BTreeSet::from(["/src/docs".into()]),
+            unfolded: BTreeSet::from(["/other".into()]),
+            folded: BTreeSet::from(["/src".into()]),
             ..State::default()
         }
     }

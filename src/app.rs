@@ -73,7 +73,7 @@ fn open_folder(folder: &Path) -> Result<()> {
     // The same limits the core reads from `ROOT/core.json`.
     limora_core::limits::init(&root)?;
     if let Some(selector) = std::env::var_os(WINDOW_SESSION) {
-        return crate::desktop::run(&root, &selector.to_string_lossy());
+        return crate::desktop::run(&root, &selector.to_string_lossy(), folder);
     }
     ensure_core(&root)?;
     let home = std::env::var_os("HOME").map(PathBuf::from);

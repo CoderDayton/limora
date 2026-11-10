@@ -6,7 +6,7 @@ use super::{
     OpenFile, PaneCommand,
     components::{chevron, empty, glyph, icon_button, line, meta, zpx},
     editor::EditorTheme,
-    file_view::editor_theme,
+    file_view::{Place, editor_theme},
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
     input::{close_pane, cycle_pane, pane_command, zoom_command},
     settings::Settings,
@@ -47,6 +47,8 @@ pub(super) struct DiffView {
     digits: usize,
     /// The file to scroll to once read.
     reveal: Option<PathBuf>,
+    /// Where the tab was left, scrolled to once read.
+    restore: Option<Place>,
     /// A read is running: rows shown now are about to be replaced.
     reading: bool,
     focus: FocusHandle,
@@ -81,6 +83,7 @@ impl DiffView {
             widest: 0,
             digits: 1,
             reveal: None,
+            restore: None,
             reading: false,
             focus: cx.focus_handle(),
             font: (font.family, font.size, font.line_height),
@@ -93,6 +96,21 @@ impl DiffView {
 
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+    }
+
+    /// The row at the top of the view; what was asked for while reading.
+    pub(super) fn place(&self) -> Place {
+        let top = self.list.logical_scroll_top();
+        self.restore.unwrap_or(Place {
+            line: top.item_ix as u32,
+            column: 0,
+            top: f32::from(top.offset_in_item),
+        })
+    }
+
+    /// Scroll back to where the tab was left, once the diff is read.
+    pub(super) fn restore(&mut self, place: Place) {
+        self.restore = Some(place);
     }
 
     /// Scroll to a file, now or once the diff is read.
@@ -133,6 +151,15 @@ impl DiffView {
                 this.changes = Some(read.map(Arc::new));
                 this.reading = false;
                 this.relayout(cx);
+                // A read with no rows keeps the place for the next one.
+                if !this.rows.is_empty()
+                    && let Some(place) = this.restore.take()
+                {
+                    this.list.scroll_to(ListOffset {
+                        item_ix: (place.line as usize).min(this.rows.len() - 1),
+                        offset_in_item: px(place.top.max(0.)),
+                    });
+                }
                 this.scroll_to_reveal();
                 // A file the diff lacks is not waited for past this read.
                 this.reveal = None;
