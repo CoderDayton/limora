@@ -69,6 +69,102 @@ pub(super) struct Tab {
     pub mode: Mode,
     /// The space it belongs to; unknown until its first session is seen.
     pub space: Option<PathBuf>,
+    /// Pinned tabs lead the strip and have no close button or middle-click
+    /// close; their menu and the close-pane key still close them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<TabColor>,
+}
+
+/// The colours a tab can be marked with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum TabColor {
+    Blue,
+    Purple,
+    Pink,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Gray,
+}
+
+impl TabColor {
+    pub const ALL: [TabColor; 9] = [
+        TabColor::Blue,
+        TabColor::Purple,
+        TabColor::Pink,
+        TabColor::Red,
+        TabColor::Orange,
+        TabColor::Yellow,
+        TabColor::Green,
+        TabColor::Teal,
+        TabColor::Gray,
+    ];
+
+    pub fn rgb(self) -> u32 {
+        match self {
+            TabColor::Blue => 0x6aa4f7,
+            TabColor::Purple => 0xb08cf5,
+            TabColor::Pink => 0xf08cc8,
+            TabColor::Red => 0xf27a7a,
+            TabColor::Orange => 0xf5a05c,
+            TabColor::Yellow => 0xe8c15a,
+            TabColor::Green => 0x7fcf8a,
+            TabColor::Teal => 0x5fcfc0,
+            TabColor::Gray => 0x9a9ba3,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TabColor::Blue => "Blue",
+            TabColor::Purple => "Purple",
+            TabColor::Pink => "Pink",
+            TabColor::Red => "Red",
+            TabColor::Orange => "Orange",
+            TabColor::Yellow => "Yellow",
+            TabColor::Green => "Green",
+            TabColor::Teal => "Teal",
+            TabColor::Gray => "Gray",
+        }
+    }
+}
+
+/// Keep pinned tabs ahead of the rest, each group in its own order.
+pub(super) fn settle(tabs: &mut [Tab]) {
+    tabs.sort_by_key(|tab| !tab.pinned);
+}
+
+/// Move tab `id` next to `target`, after it when `after`. Dropped among the
+/// other group, it lands at the near edge of its own.
+pub(super) fn move_tab(tabs: &mut Vec<Tab>, id: u64, target: u64, after: bool) {
+    if id == target {
+        return;
+    }
+    let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
+        return;
+    };
+    let tab = tabs.remove(from);
+    let at = tabs
+        .iter()
+        .position(|tab| tab.id == target)
+        .map_or(from, |to| to + usize::from(after));
+    tabs.insert(at.min(tabs.len()), tab);
+    settle(tabs);
+}
+
+/// Pin or unpin tab `id`: pinning puts it last among the pinned, unpinning
+/// first among the rest.
+pub(super) fn set_pinned(tabs: &mut [Tab], id: u64, pinned: bool) {
+    let Some(tab) = tabs.iter_mut().find(|tab| tab.id == id) else {
+        return;
+    };
+    tab.pinned = pinned;
+    settle(tabs);
 }
 
 fn next_id() -> u64 {
@@ -346,6 +442,8 @@ impl Tab {
             focus: selector,
             mode: Mode::default(),
             space,
+            pinned: false,
+            color: None,
         }
     }
 
@@ -756,5 +854,65 @@ mod tests {
         tab.rename("b", "B");
         assert_eq!(tab.focus, "B");
         assert!(tab.contains("B") && !tab.contains("b"));
+    }
+
+    fn strip(names: &[&str]) -> Vec<Tab> {
+        names
+            .iter()
+            .map(|name| Tab::new((*name).into(), None))
+            .collect()
+    }
+
+    fn order(tabs: &[Tab]) -> Vec<&str> {
+        tabs.iter().map(|tab| tab.focus.as_str()).collect()
+    }
+
+    #[test]
+    fn tabs_move_before_or_after_another() {
+        let mut tabs = strip(&["a", "b", "c", "d"]);
+        let id = |tabs: &[Tab], name: &str| tabs.iter().find(|t| t.focus == name).unwrap().id;
+        let (a, c, d) = (id(&tabs, "a"), id(&tabs, "c"), id(&tabs, "d"));
+        move_tab(&mut tabs, a, c, true);
+        assert_eq!(order(&tabs), ["b", "c", "a", "d"]);
+        let b = id(&tabs, "b");
+        move_tab(&mut tabs, d, b, false);
+        assert_eq!(order(&tabs), ["d", "b", "c", "a"]);
+        move_tab(&mut tabs, a, a, false);
+        assert_eq!(order(&tabs), ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn pinned_tabs_stay_ahead_of_the_rest() {
+        let mut tabs = strip(&["a", "b", "c", "d"]);
+        let id = |tabs: &[Tab], name: &str| tabs.iter().find(|t| t.focus == name).unwrap().id;
+        let (b, c, d) = (id(&tabs, "b"), id(&tabs, "c"), id(&tabs, "d"));
+        set_pinned(&mut tabs, c, true);
+        set_pinned(&mut tabs, d, true);
+        assert_eq!(order(&tabs), ["c", "d", "a", "b"]);
+        // A pinned tab dropped among the rest stays at the pinned end.
+        move_tab(&mut tabs, c, b, true);
+        assert_eq!(order(&tabs), ["d", "c", "a", "b"]);
+        // An unpinned tab dropped among the pinned goes first of the rest.
+        move_tab(&mut tabs, b, d, false);
+        assert_eq!(order(&tabs), ["d", "c", "b", "a"]);
+        // Unpinning goes first among the rest.
+        set_pinned(&mut tabs, d, false);
+        assert_eq!(order(&tabs), ["c", "d", "b", "a"]);
+    }
+
+    #[test]
+    fn pin_and_colour_survive_a_save_and_old_state_still_loads() {
+        let mut tab = Tab::new("a".into(), None);
+        tab.pinned = true;
+        tab.color = Some(TabColor::Teal);
+        let json = serde_json::to_string(&tab).unwrap();
+        let back: Tab = serde_json::from_str(&json).unwrap();
+        assert!(back.pinned);
+        assert_eq!(back.color, Some(TabColor::Teal));
+        let plain = serde_json::to_string(&Tab::new("b".into(), None)).unwrap();
+        assert!(!plain.contains("pinned") && !plain.contains("color"));
+        let old: Tab =
+            serde_json::from_str(r#"{"layout":{"pane":"x"},"focus":"x","space":null}"#).unwrap();
+        assert!(!old.pinned && old.color.is_none());
     }
 }

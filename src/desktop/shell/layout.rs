@@ -128,6 +128,24 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A tab closed under its open menu takes the menu with it.
+        if self
+            .tab_menu
+            .is_some_and(|open| !self.tabs.iter().any(|tab| tab.id == open.tab))
+        {
+            self.tab_menu = None;
+        }
+        if self
+            .session_menu
+            .as_ref()
+            .is_some_and(|open| self.snapshot.session(&open.session).is_none())
+        {
+            self.session_menu = None;
+        }
+        // A drag released outside every tab leaves its marker behind.
+        if self.tab_drop.is_some() && !cx.has_active_drag() {
+            self.tab_drop = None;
+        }
         div()
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
@@ -168,7 +186,12 @@ impl Render for Shell {
             .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
             .when(
-                self.space_menu.is_some() || self.usage_open || self.help_menu || self.files_menu,
+                self.space_menu.is_some()
+                    || self.tab_menu.is_some()
+                    || self.session_menu.is_some()
+                    || self.usage_open
+                    || self.help_menu
+                    || self.files_menu,
                 |shell| {
                     shell.child(
                         deferred(
@@ -179,6 +202,8 @@ impl Render for Shell {
                                 .occlude()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.space_menu = None;
+                                    this.tab_menu = None;
+                                    this.session_menu = None;
                                     this.usage_open = false;
                                     this.help_menu = false;
                                     this.files_menu = false;
@@ -189,6 +214,28 @@ impl Render for Shell {
                     )
                 },
             )
+            .when_some(self.tab_menu, |shell, open| {
+                shell.child(
+                    deferred(
+                        gpui::anchored()
+                            .position(open.at)
+                            .snap_to_window_with_margin(gpui::px(8.))
+                            .child(self.tab_menu_popup(open.tab, cx)),
+                    )
+                    .with_priority(2),
+                )
+            })
+            .when_some(self.session_menu.clone(), |shell, open| {
+                shell.child(
+                    deferred(
+                        gpui::anchored()
+                            .position(open.at)
+                            .snap_to_window_with_margin(gpui::px(8.))
+                            .child(self.session_menu_popup(&open.session, cx)),
+                    )
+                    .with_priority(2),
+                )
+            })
             .when(self.help_menu, |shell| {
                 shell.child(
                     deferred(

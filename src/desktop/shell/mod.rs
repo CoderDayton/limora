@@ -18,6 +18,8 @@ mod history;
 mod layout;
 mod panes;
 mod rename;
+mod running;
+mod session_menu;
 mod sessions;
 mod settings_controls;
 mod settings_view;
@@ -27,6 +29,8 @@ mod space_edit;
 mod space_menu;
 mod state;
 mod status_bar;
+mod tab_drag;
+mod tab_menu;
 mod tabs;
 mod terminal_card;
 mod usage_bar;
@@ -68,11 +72,12 @@ enum Dialog {
     /// Confirm removing the space at this folder.
     RemoveSpace(PathBuf),
     Settings,
-    Shortcuts,
     /// Edit the name and icon of the space at this folder.
     EditSpace(PathBuf),
     /// Save or drop these files' edits before their pane or tab closes.
     Unsaved(Vec<String>, file_tabs::Closing),
+    /// Stop these running programs, by name, as their pane or tab closes.
+    Running(Vec<String>, file_tabs::Closing),
 }
 
 /// What an inline rename edits.
@@ -171,6 +176,13 @@ pub(super) struct Shell {
     dialog_focus: FocusHandle,
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
+    /// The tab whose right-click menu is open.
+    tab_menu: Option<tab_menu::TabMenu>,
+    /// The session whose right-click menu is open.
+    session_menu: Option<session_menu::SessionMenu>,
+    tab_drop: Option<tab_drag::TabDrop>,
+    /// The tab under the pointer, which shows its close button.
+    hovered_tab: Option<u64>,
     space_drag: Option<space_drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
     /// shows its branch at once when reopened. A space missing here is not
@@ -263,6 +275,7 @@ impl Shell {
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));
+        crate::desktop::input::set_close_key(settings.text("keys.close_pane"), cx);
         theme::look::set(settings.look(settings_view::system_light(window)));
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
@@ -346,6 +359,10 @@ impl Shell {
             dialog: None,
             dialog_focus: cx.focus_handle(),
             space_menu: None,
+            tab_menu: None,
+            session_menu: None,
+            tab_drop: None,
+            hovered_tab: None,
             space_drag: None,
             space_git: HashMap::new(),
             renaming: None,

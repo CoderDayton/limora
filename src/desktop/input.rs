@@ -6,10 +6,15 @@ impl TerminalView {
     pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
+        if let Some(command) = close_pane(key, cx) {
+            cx.emit(command);
+            cx.stop_propagation();
+            return;
+        }
         // The window zooms on these; a terminal program never sees them.
         if let Some(command) = zoom_command(key) {
             cx.emit(command);
@@ -25,11 +30,6 @@ impl TerminalView {
                 }
                 "v" | "V" => {
                     self.paste(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                "w" | "W" => {
-                    window.remove_window();
                     cx.stop_propagation();
                     return;
                 }
@@ -151,6 +151,51 @@ pub(super) fn zoom_command(key: &gpui::Keystroke) -> Option<PaneCommand> {
         "0" => PaneCommand::ZoomReset,
         _ => return None,
     })
+}
+
+/// A recorded shortcut as it is shown and saved, such as `Ctrl+Shift+T`.
+pub(crate) fn shortcut_text(keystroke: &gpui::Keystroke) -> String {
+    let modifiers = keystroke.modifiers;
+    let mut text = String::new();
+    for (held, name) in [
+        (modifiers.control, "Ctrl+"),
+        (modifiers.alt, "Alt+"),
+        (modifiers.shift, "Shift+"),
+        (modifiers.platform, "Super+"),
+    ] {
+        if held {
+            text.push_str(name);
+        }
+    }
+    let key = &keystroke.key;
+    let mut chars = key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(only), None) => text.extend(only.to_uppercase()),
+        _ => {
+            let mut chars = key.chars();
+            if let Some(first) = chars.next() {
+                text.extend(first.to_uppercase());
+                text.push_str(chars.as_str());
+            }
+        }
+    }
+    text
+}
+
+/// The shortcut that closes the focused pane, as the settings hold it.
+struct CloseKey(String);
+
+impl gpui::Global for CloseKey {}
+
+pub(crate) fn set_close_key(shortcut: String, cx: &mut App) {
+    cx.set_global(CloseKey(shortcut));
+}
+
+/// Close-pane when `key` is its shortcut. Every pane kind asks this before
+/// its own keys, so it works in terminals, files and diffs alike.
+pub(super) fn close_pane(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
+    let shortcut = cx.try_global::<CloseKey>()?;
+    (shortcut_text(key) == shortcut.0).then_some(PaneCommand::ClosePane)
 }
 
 /// The workspace shortcut on Ctrl+Shift+`key`.

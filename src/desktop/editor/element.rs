@@ -5,6 +5,10 @@ use std::sync::Arc;
 use super::{
     CodeEditor,
     core::{LineType, display::DisplayLine},
+    overview::{
+        self, Blocks, Extent, Layout, MINI_CHAR, MINI_ROW, MINIMAP_MIN_TEXT, MINIMAP_WIDTH,
+        SCROLLBAR_WIDTH, THUMB_ACTIVE, THUMB_REST,
+    },
 };
 #[derive(Clone)]
 pub(crate) struct RowLayout {
@@ -23,6 +27,11 @@ pub(crate) struct EditorElement {
 pub(crate) struct Prepaint {
     rows: Vec<RowLayout>,
     gutter: f32,
+    /// The width the minimap and scrollbar take at the right.
+    reserved: f32,
+    /// The minimap's lines, each with its text row.
+    minimap: Vec<(usize, Blocks)>,
+    hitbox: Hitbox,
 }
 impl IntoElement for EditorElement {
     type Element = Self;
@@ -82,6 +91,9 @@ impl Element for EditorElement {
             let visible = (f32::from(bounds.size.height) / height).ceil() as usize + 2;
             editor.syntax.viewport(first..(first + visible).min(count));
             let gutter = (count.max(1).ilog10() + 1) as f32 * editor.options.font_size * 0.65 + 24.;
+            let free = f32::from(bounds.size.width) - gutter - SCROLLBAR_WIDTH - MINIMAP_WIDTH;
+            let show_minimap = editor.options.minimap && free >= MINIMAP_MIN_TEXT;
+            let reserved = SCROLLBAR_WIDTH + if show_minimap { MINIMAP_WIDTH } else { 0. };
             let style = window.text_style();
             let font = style.font();
             let font_size = px(editor.options.font_size);
@@ -242,7 +254,7 @@ impl Element for EditorElement {
                     row.line
                         .x_for_index(row.display.to_display(caret - row.start)),
                 );
-                let width = (f32::from(bounds.size.width) - gutter - 12.).max(1.);
+                let width = (f32::from(bounds.size.width) - gutter - reserved - 12.).max(1.);
                 let old = editor.scroll_x;
                 if x < old {
                     editor.scroll_x = x;
@@ -254,10 +266,41 @@ impl Element for EditorElement {
                 }
             }
             editor.reveal = false;
+            let extent = Extent {
+                rows: count,
+                row_height: height,
+                viewport: f32::from(bounds.size.height),
+                scroll: editor.scroll_y,
+            };
+            let right = bounds.right();
+            let strip = |left: f32, width: f32| {
+                Bounds::new(
+                    point(right - px(left), bounds.top()),
+                    size(px(width), bounds.size.height),
+                )
+            };
+            let minimap = show_minimap.then(|| strip(reserved, MINIMAP_WIDTH));
+            let minimap_lines = if show_minimap {
+                minimap_lines(editor, &extent, first..(first + visible).min(count))
+            } else {
+                Vec::new()
+            };
+            editor.overview = Some(Layout {
+                extent,
+                minimap,
+                scrollbar: strip(SCROLLBAR_WIDTH, SCROLLBAR_WIDTH),
+            });
+            let hitbox = window.insert_hitbox(strip(reserved, reserved), HitboxBehavior::Normal);
             editor.bounds = Some(bounds);
             editor.rows = rows.clone();
             editor.stats.visible_rows = rows.len();
-            Prepaint { rows, gutter }
+            Prepaint {
+                rows,
+                gutter,
+                reserved,
+                minimap: minimap_lines,
+                hitbox,
+            }
         })
     }
     fn paint(
@@ -279,8 +322,6 @@ impl Element for EditorElement {
         let caret_on = editor.caret_on;
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
-        let scroll_y = editor.scroll_y;
-        let count = editor.text().len_lines(LineType::LF);
         window.handle_input(
             &focus,
             ElementInputHandler::new(bounds, self.editor.clone()),
@@ -303,7 +344,8 @@ impl Element for EditorElement {
                         Bounds::new(
                             point(bounds.left() + px(prepaint.gutter), row.origin.y),
                             size(
-                                (bounds.size.width - px(prepaint.gutter)).max(px(0.)),
+                                (bounds.size.width - px(prepaint.gutter + prepaint.reserved))
+                                    .max(px(0.)),
                                 px(height),
                             ),
                         ),
@@ -334,7 +376,7 @@ impl Element for EditorElement {
             let text_bounds = Bounds::new(
                 point(bounds.left() + px(prepaint.gutter), bounds.top()),
                 size(
-                    (bounds.size.width - px(prepaint.gutter)).max(px(0.)),
+                    (bounds.size.width - px(prepaint.gutter + prepaint.reserved)).max(px(0.)),
                     bounds.size.height,
                 ),
             );
@@ -412,21 +454,98 @@ impl Element for EditorElement {
                     }
                 },
             );
-            let total = count as f32 * height;
-            let viewport = f32::from(bounds.size.height);
-            if total > viewport {
-                let thumb = (viewport / total * viewport).max(16.);
-                let y = scroll_y / (total - viewport).max(1.) * (viewport - thumb);
+        });
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint_overview(self.editor.read(cx), &prepaint.minimap, &theme, window);
+        });
+        window.set_cursor_style(CursorStyle::Arrow, &prepaint.hitbox);
+    }
+}
+
+/// The minimap's line blocks and slider, and the scrollbar thumb.
+fn paint_overview(
+    editor: &CodeEditor,
+    lines: &[(usize, Blocks)],
+    theme: &super::EditorTheme,
+    window: &mut Window,
+) {
+    let Some(layout) = editor.overview else {
+        return;
+    };
+    let extent = layout.extent;
+    let active = editor.overview_hover || editor.scroll_drag.is_some();
+    if let Some(minimap) = layout.minimap {
+        let offset = extent.minimap_offset();
+        for (row, blocks) in lines {
+            let y = minimap.top() + px(*row as f32 * MINI_ROW - offset);
+            for block in blocks.iter() {
+                let colour = block.token.map_or(theme.foreground, |t| theme.token(t));
                 window.paint_quad(fill(
                     Bounds::new(
-                        point(bounds.right() - px(5.), bounds.top() + px(y)),
-                        size(px(4.), px(thumb)),
+                        point(minimap.left() + px(4. + block.start as f32 * MINI_CHAR), y),
+                        size(px(block.length as f32 * MINI_CHAR), px(MINI_ROW - 1.)),
                     ),
-                    theme.muted,
+                    colour.opacity(0.6),
                 ));
             }
-        });
+        }
+        let (top, length) = extent.slider();
+        window.paint_quad(fill(
+            Bounds::new(
+                point(minimap.left(), minimap.top() + px(top)),
+                size(minimap.size.width, px(length)),
+            ),
+            theme.foreground.opacity(if active { 0.12 } else { 0.06 }),
+        ));
     }
+    if let Some((top, length)) = extent.thumb() {
+        let width = if active { THUMB_ACTIVE } else { THUMB_REST };
+        let bar = layout.scrollbar;
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(bar.right() - px(width + 2.), bar.top() + px(top)),
+                    size(px(width), px(length)),
+                ),
+                theme.muted.opacity(if active { 0.8 } else { 0.5 }),
+            )
+            .corner_radii(px(width / 2.)),
+        );
+    }
+}
+
+/// The minimap's lines, from the cache where they are already built. The
+/// lines on screen are coloured first, then the rest of the minimap's.
+fn minimap_lines(
+    editor: &mut CodeEditor,
+    extent: &Extent,
+    shown: std::ops::Range<usize>,
+) -> Vec<(usize, Blocks)> {
+    let rows = extent.minimap_rows();
+    if editor.syntax.fresh(shown) && !editor.syntax.fresh(rows.clone()) {
+        editor.syntax.viewport(rows.clone());
+    }
+    let columns = ((MINIMAP_WIDTH - 8.) / MINI_CHAR) as usize;
+    let tab = editor.options.tab_size;
+    let key = (editor.revision(), tab);
+    let mut cache = std::mem::take(&mut editor.minimap_cache);
+    let lines = rows
+        .map(|row| {
+            let blocks = cache.row(key, row, || {
+                let runs = editor.syntax.line(row);
+                let blocks = overview::blocks(
+                    editor.text().line(row, LineType::LF).chars(),
+                    runs.as_ref().map(|runs| runs.as_slice()),
+                    tab,
+                    columns,
+                );
+                (blocks, runs.is_some())
+            });
+            (row, blocks)
+        })
+        .collect();
+    editor.minimap_cache = cache;
+    lines
 }
 fn severity_rank(s: lsp_types::DiagnosticSeverity) -> u8 {
     match s {

@@ -969,6 +969,12 @@ pub(super) const CATEGORIES: &[Category] = &[
                             ("none", "None"),
                         ],
                     ),
+                    toggle(
+                        "sidebar.status_words",
+                        "Spell out session state",
+                        "Say \"detached\" on sessions with no pane, and tint ended and recovered subtitles.",
+                        false,
+                    ),
                 ],
             ),
             group(
@@ -983,6 +989,12 @@ pub(super) const CATEGORIES: &[Category] = &[
                         true,
                     ),
                     toggle("files.dim_ignored", "Dim ignored files", "", true),
+                    toggle(
+                        "files.minimap",
+                        "Minimap in the editor",
+                        "An overview of the file beside the scrollbar.",
+                        true,
+                    ),
                     choice(
                         "files.tab",
                         "Default tab",
@@ -1126,6 +1138,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                     shortcut("keys.new_tab", "New tab", "Ctrl+Shift+T"),
                     shortcut("keys.split_right", "Split to the right", "Ctrl+Shift+D"),
                     shortcut("keys.split_down", "Split below", "Ctrl+Shift+S"),
+                    shortcut("keys.close_pane", "Close the focused pane", "Ctrl+Shift+W"),
                     shortcut(
                         "keys.focus_previous",
                         "Focus the previous pane",

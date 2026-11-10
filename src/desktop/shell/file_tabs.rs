@@ -99,8 +99,8 @@ impl Doc {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Closing {
     Pane(String),
-    /// A tab, by its id.
-    Tab(u64),
+    /// Tabs, by their ids.
+    Tabs(Vec<u64>),
     /// The whole window.
     Window,
 }
@@ -283,7 +283,7 @@ impl Shell {
             .cloned()
             .collect();
         if unsaved.is_empty() {
-            return false;
+            return self.ask_running(closing, window, cx);
         }
         self.show_dialog(Dialog::Unsaved(unsaved, closing), window, cx);
         true
@@ -315,20 +315,25 @@ impl Shell {
                 }
             }
         }
+        if self.ask_running(closing.clone(), window, cx) {
+            return;
+        }
+        self.perform_close(closing, window, cx);
+    }
+
+    /// Close what `closing` names, its sessions ended with it.
+    pub(super) fn perform_close(
+        &mut self,
+        closing: Closing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match closing {
-            Closing::Pane(pane) => self.close_pane(&pane, window, cx),
-            // Ending a tab ends its sessions too, as `end_tab` does.
-            Closing::Tab(id) => {
-                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
-                    let panes: Vec<String> = self.tabs[index]
-                        .panes()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect();
-                    self.close_tab(index, window, cx);
-                    self.terminate(&panes, cx);
-                }
+            Closing::Pane(pane) => {
+                self.close_pane(&pane, window, cx);
+                self.terminate(&[pane], cx);
             }
+            Closing::Tabs(ids) => self.drop_tabs(&ids, window, cx),
             Closing::Window => window.remove_window(),
         }
         cx.notify();

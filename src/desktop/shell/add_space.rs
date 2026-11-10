@@ -117,9 +117,9 @@ impl Shell {
             Dialog::AddSpace => self.add_space_dialog(cx).into_any_element(),
             Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
             Dialog::Settings => self.settings_window(cx).into_any_element(),
-            Dialog::Shortcuts => self.shortcuts_dialog(cx).into_any_element(),
             Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
             Dialog::Unsaved(files, _) => self.unsaved_dialog(files, cx).into_any_element(),
+            Dialog::Running(programs, _) => self.running_dialog(programs, cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

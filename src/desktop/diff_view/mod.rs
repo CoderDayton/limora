@@ -8,7 +8,7 @@ use super::{
     editor::EditorTheme,
     file_view::editor_theme,
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
-    input::{cycle_pane, pane_command, zoom_command},
+    input::{close_pane, cycle_pane, pane_command, zoom_command},
     settings::Settings,
     theme::{self, color, icon, size},
     workspace::Badge,
@@ -252,7 +252,9 @@ impl DiffView {
     /// Workspace shortcuts, as a file tab takes them.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let command = if key.modifiers.control && key.modifiers.shift {
+        let command = if let Some(close) = close_pane(key, cx) {
+            Some(close)
+        } else if key.modifiers.control && key.modifiers.shift {
             pane_command(&key.key)
         } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
             Some(PaneCommand::CycleTab(1))

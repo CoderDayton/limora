@@ -11,7 +11,8 @@
 //! focused pane's name, and how many panes it holds.
 use super::{
     Rename, Shell,
-    tabs::{Rect, Tab},
+    tab_menu::TabMenu,
+    tabs::{self, Rect, Tab},
     window_chrome::drag_region,
 };
 use crate::desktop::{
@@ -20,8 +21,8 @@ use crate::desktop::{
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, ease_in_out,
-    prelude::FluentBuilder, relative,
+    MouseButton, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, ease_in_out, prelude::FluentBuilder, relative,
 };
 use std::time::Duration;
 
@@ -163,50 +164,84 @@ impl Shell {
         let id = SharedString::from(format!("tab-{key}"));
         let selector = tab.focus.clone();
         let count = tab.panes().len();
-        div()
+        let pinned = tab.pinned;
+        let hover = TabFills::of(tab).hover;
+        let element = tab_face(tab, active)
             .id(id.clone())
             .group(id.clone())
-            .relative()
-            .h(zpx(TAB_HEIGHT))
-            .max_w(zpx(size::TAB))
             .flex_shrink_1()
-            .min_w(zpx(size::TAB_MIN))
-            .pl(zpx(12.))
-            .pr(zpx(8.))
-            .flex()
-            .items_center()
-            .gap(zpx(8.))
-            .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
-            .text_size(zpx(size::SMALL))
-            .when(active, |tab| tab.bg(color(theme::TEXT).opacity(0.08)))
-            .when(!active, |tab| {
-                tab.hover(|tab| tab.bg(color(theme::TEXT).opacity(0.04)))
-            })
-            .child(layout_glyph(tab, active))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let now = hovered
+                    .then_some(key)
+                    .or(this.hovered_tab.filter(|&tab| tab != key));
+                if this.hovered_tab != now {
+                    this.hovered_tab = now;
+                    cx.notify();
+                }
+            }))
+            .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
             .child(self.tab_name(&selector, active, cx))
             .children(
                 self.tab_light(index, cx)
                     .map(|tint| dot(tint).size(zpx(7.))),
             )
-            .when(count > 1, |tab| tab.child(count_chip(count)))
-            .child(
-                // Takes no room until the pointer is over an inactive tab.
+            .when(count > 1, |tab| tab.child(count_chip(count)));
+        let element = if pinned {
+            // The pin stands in for the close button; clicking it unpins.
+            element.child(
                 hover_button(
-                    SharedString::from(format!("close-tab-{key}")),
+                    SharedString::from(format!("unpin-tab-{key}")),
                     id.clone(),
-                    icon::CLOSE,
+                    icon::PIN,
                     true,
                 )
-                .when(!active, |button| {
-                    button.hidden().group_hover(id, |button| button.flex())
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if let Some(index) = this.tabs.iter().position(|tab| tab.id == key) {
-                        this.end_tab(index, window, cx);
-                    }
+                    tabs::set_pinned(&mut this.tabs, key, false);
+                    cx.notify();
                 })),
+            )
+        } else {
+            element
+                .child(
+                    // Takes no room until the pointer is over an inactive tab.
+                    hover_button(
+                        SharedString::from(format!("close-tab-{key}")),
+                        id.clone(),
+                        icon::CLOSE,
+                        true,
+                    )
+                    // Hidden by state, not by a hover style: a style that
+                    // shows it only at paint skips its layout and panics.
+                    .when(!active && self.hovered_tab != Some(key), |button| {
+                        button.hidden()
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.end_tabs(vec![key], window, cx);
+                    })),
+                )
+                // Middle click closes, as the close button does.
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.end_tabs(vec![key], window, cx);
+                    }),
+                )
+        };
+        self.tab_drag_target(element, index, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.tab_menu = Some(TabMenu {
+                        tab: key,
+                        at: event.position,
+                    });
+                    cx.notify();
+                }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let session = this.snapshot.session(&selector).map(|(_, s)| s.clone());
@@ -224,37 +259,100 @@ impl Shell {
         if let Some(field) = self.rename_field(&Rename::Tab(selector.to_owned()), cx) {
             return field.flex_1().into_any_element();
         }
-        let name = self.pane_title(selector);
-        let unsaved = self.unsaved(selector, cx);
-        div()
-            .flex_shrink_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(zpx(6.))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
-                    .child(name),
-            )
-            .when(unsaved, |name| {
-                name.child(dot(color(theme::WARM)).size(zpx(7.)))
-            })
-            .into_any_element()
+        tab_label(
+            self.pane_title(selector),
+            active,
+            self.unsaved(selector, cx),
+        )
+        .into_any_element()
     }
+}
+
+/// A tab's box, fill and layout glyph, shared by the strip and the drag
+/// preview; the label and buttons follow.
+pub(super) fn tab_face(tab: &Tab, active: bool) -> Div {
+    let tint = tab.color.map(|tint| color(tint.rgb()));
+    let fills = TabFills::of(tab);
+    div()
+        .relative()
+        .h(zpx(TAB_HEIGHT))
+        .max_w(zpx(size::TAB))
+        .min_w(zpx(size::TAB_MIN))
+        .pl(zpx(12.))
+        .pr(zpx(8.))
+        .flex()
+        .items_center()
+        .gap(zpx(8.))
+        .rounded(zpx(size::CONTROL_RADIUS))
+        .text_size(zpx(size::SMALL))
+        .when(active, |tab| tab.bg(fills.active))
+        .when(!active, |tab| {
+            tab.when_some(fills.resting, |tab, fill| tab.bg(fill))
+        })
+        .child(layout_glyph(tab, active, tint))
+}
+
+/// A tab's backgrounds: a coloured tab takes its colour, others the text's.
+struct TabFills {
+    active: gpui::Hsla,
+    /// Only a coloured tab is tinted at rest.
+    resting: Option<gpui::Hsla>,
+    hover: gpui::Hsla,
+}
+
+impl TabFills {
+    fn of(tab: &Tab) -> Self {
+        match tab.color.map(|tint| color(tint.rgb())) {
+            Some(tint) => Self {
+                active: tint.opacity(0.16),
+                resting: Some(tint.opacity(0.07)),
+                hover: tint.opacity(0.12),
+            },
+            None => {
+                let text = color(theme::TEXT);
+                Self {
+                    active: text.opacity(0.08),
+                    resting: None,
+                    hover: text.opacity(0.04),
+                }
+            }
+        }
+    }
+}
+
+/// A tab's name, with a dot while its file has unsaved edits.
+pub(super) fn tab_label(name: String, active: bool, unsaved: bool) -> Div {
+    div()
+        .flex_shrink_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(zpx(6.))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
+                .child(name),
+        )
+        .when(unsaved, |name| {
+            name.child(dot(color(theme::WARM)).size(zpx(7.)))
+        })
 }
 
 /// Glyph size in design pixels, and the most panes it draws one by one.
 const GLYPH: (f32, f32) = (22., 16.);
 const GLYPH_CELLS: usize = 4;
 
-/// The tab's layout in miniature, its focused pane filled in the accent.
-/// Past four panes only the frame shows; the count says how many.
-fn layout_glyph(tab: &Tab, active: bool) -> Div {
+/// The tab's layout in miniature, its focused pane filled in the accent or
+/// the tab's colour. Past four panes only the frame shows; the count says
+/// how many.
+fn layout_glyph(tab: &Tab, active: bool, tint: Option<gpui::Hsla>) -> Div {
     let (width, height) = GLYPH;
-    let frame_tint = color(if active { theme::MUTED } else { theme::FAINT });
+    let frame_tint = match tint {
+        Some(tint) => tint.opacity(if active { 0.9 } else { 0.6 }),
+        None => color(if active { theme::MUTED } else { theme::FAINT }),
+    };
     let outline = tab.outline();
     let cells = (outline.len() <= GLYPH_CELLS)
         .then_some(outline)
@@ -270,19 +368,19 @@ fn layout_glyph(tab: &Tab, active: bool) -> Div {
         .border_color(frame_tint)
         .p(zpx(0.5))
         .child(
-            div()
-                .relative()
-                .size_full()
-                .children(cells.map(|(pane, rect)| glyph_cell(rect, pane == tab.focus, active))),
+            div().relative().size_full().children(
+                cells.map(|(pane, rect)| glyph_cell(rect, pane == tab.focus, active, tint)),
+            ),
         )
 }
 
 /// One pane of a layout glyph, as shares of the glyph's inner box so it
 /// scales with the frame.
-fn glyph_cell(rect: Rect, focus: bool, active: bool) -> Div {
+fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -> Div {
+    let accent = tint.unwrap_or(color(theme::ACCENT));
     let fill = match (focus, active) {
-        (true, true) => color(theme::ACCENT),
-        (true, false) => color(theme::ACCENT).opacity(0.6),
+        (true, true) => accent,
+        (true, false) => accent.opacity(0.6),
         (false, _) => color(theme::FAINT).opacity(0.7),
     };
     div()
@@ -296,7 +394,7 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool) -> Div {
 }
 
 /// How many panes a tab holds.
-fn count_chip(count: usize) -> Div {
+pub(super) fn count_chip(count: usize) -> Div {
     div()
         .flex_none()
         .px(zpx(6.))

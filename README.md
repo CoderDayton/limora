@@ -223,8 +223,11 @@ Nerd Font are built into the app (`assets/fonts/`), so nothing needs
 installing; Nerd Font icons in the terminal are drawn from Symbols Nerd Font
 and fitted to their cells.
 
-Closing the window (Ctrl+Shift+W or the window's close button) only
-detaches: the shell keeps running and the next `limora PATH` reattaches to it. While the
+Ctrl+Shift+W (rebindable in Settings) ends the focused pane's session and
+closes the pane, asking first when an agent or a program is running. Right-click
+a session in the sidebar to Detach it, which closes its pane and leaves the
+shell running, or to end it. Closing the window (its close button) detaches
+everything: the shell keeps running and the next `limora PATH` reattaches to it. While the
 coordinator is unreachable the window keeps the last state, disables input, and
 reconnects on its own; input is never queued or retried. Closing waits at most
 half a second for the coordinator before giving up. Ended or offline

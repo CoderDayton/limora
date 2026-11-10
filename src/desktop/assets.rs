@@ -68,14 +68,25 @@ icons!(
     "square",
 );
 
-/// Drawn for the app rather than taken from Hugeicons: a ring with a turning arc.
-const SPINNER: (&str, &[u8]) = (
-    "ui/spinner.svg",
-    include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/assets/ui/spinner.svg"
-    )),
-);
+/// Drawn for the app rather than taken from Hugeicons: a ring with a turning
+/// arc, a pushpin, and a slashed circle.
+const DRAWN: &[(&str, &[u8])] = &[
+    (
+        "ui/spinner.svg",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/ui/spinner.svg"
+        )),
+    ),
+    (
+        "ui/pin.svg",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/pin.svg")),
+    ),
+    (
+        "ui/detach.svg",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/detach.svg")),
+    ),
+];
 
 pub(super) struct Assets;
 
@@ -83,7 +94,7 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
-            .chain([&SPINNER])
+            .chain(DRAWN)
             .find(|(name, _)| *name == path)
             .map(|(_, svg)| Cow::Borrowed(*svg)))
     }
@@ -91,7 +102,7 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(ICONS
             .iter()
-            .chain([&SPINNER])
+            .chain(DRAWN)
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| SharedString::from(*name))
             .collect())
@@ -104,7 +115,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_an_svg() {
-        for (name, svg) in ICONS {
+        for (name, svg) in ICONS.iter().chain(DRAWN) {
             assert!(svg.starts_with(b"<svg"), "{name}");
         }
     }

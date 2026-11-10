@@ -3,7 +3,7 @@
 use super::Shell;
 use crate::desktop::{
     PaneCommand,
-    input::{cycle_pane, pane_command, zoom_command},
+    input::{close_pane, cycle_pane, pane_command, zoom_command},
     settings,
     theme::zoom,
 };
@@ -33,7 +33,9 @@ impl Shell {
                 .then(|| pane_command(&keystroke.key))
                 .flatten()
         };
-        let command = cycle_pane(keystroke).or_else(shifted);
+        let command = close_pane(keystroke, cx)
+            .or_else(|| cycle_pane(keystroke))
+            .or_else(shifted);
         // Ctrl+Shift+= (Ctrl++) still zooms below.
         // Not under a dialog, which would stay open behind a new tab.
         if self.dialog.is_none()

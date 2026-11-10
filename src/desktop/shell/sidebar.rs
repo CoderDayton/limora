@@ -81,25 +81,23 @@ fn fine(text: impl Into<SharedString>) -> Div {
     meta(text).text_size(zpx(size::LABEL)).line_height(zpx(17.))
 }
 
-/// A closed space's running count: green for live sessions, amber when only
-/// recovered ones remain, nothing when none run. An agent wanting the user
-/// lends its light instead.
-fn space_status(space: &Space, attention: Option<Hsla>) -> Option<Div> {
-    let (count, tint) = match (space.count(State::Live), space.count(State::Recovered)) {
-        (0, 0) => return None,
-        (0, recovered) => (recovered, color(theme::WARN)),
-        (live, _) => (live, color(theme::OK)),
-    };
-    let tint = attention.unwrap_or(tint);
-    Some(
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(zpx(5.))
-            .child(dot(tint).size(zpx(6.)))
-            .child(fine(count.to_string())),
-    )
+/// How much of its strength a detached session's text keeps.
+const DETACHED_TEXT: f32 = 0.5;
+
+/// The most pips a closed space shows before a `+N`.
+const MAX_PIPS: usize = 2;
+
+/// A session's light: filled while it has a tab, a ring while it runs
+/// hidden, so its colour is never faded.
+fn pip(tint: Hsla, hidden: bool) -> Div {
+    let pip = dot(tint).size(zpx(8.));
+    if hidden {
+        pip.bg(color(theme::RAISED))
+            .border(zpx(1.5))
+            .border_color(tint)
+    } else {
+        pip
+    }
 }
 
 /// Where a session is: from its space's folder when inside it
@@ -112,20 +110,29 @@ fn place(space: &Space, cwd: &Path) -> String {
     }
 }
 
-/// A session's program tile with its state light on the corner; faded for
-/// a session in no tab.
-fn session_badge(session: &Session, detached: bool) -> Div {
-    program_badge(session, 21.)
-        .when(detached, |badge| badge.opacity(0.6))
-        .child(
-            dot(state_tint(session.state))
-                .absolute()
-                .right(zpx(-3.))
-                .bottom(zpx(-3.))
-                .size(zpx(9.))
-                .border(zpx(2.))
-                .border_color(color(theme::RAISED)),
-        )
+/// A session's program tile with its state light on the corner: filled
+/// while a tab holds it, a ring while it runs in none. Never faded.
+fn session_badge(session: &Session, open: bool) -> Div {
+    let hidden = !open && session.state != State::Ended;
+    // An ended session's light is small: nothing is going on.
+    let light = if session.state == State::Ended {
+        5.
+    } else {
+        7.
+    };
+    program_badge(session, 21.).child(
+        div()
+            .absolute()
+            .right(zpx(-4.))
+            .bottom(zpx(-4.))
+            .size(zpx(11.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color(theme::RAISED))
+            .child(pip(state_tint(session.state), hidden).size(zpx(light))),
+    )
 }
 
 impl Shell {
@@ -378,20 +385,18 @@ impl Shell {
                 div()
                     .relative()
                     .flex_none()
-                    .w(zpx(36.))
+                    .w(zpx(48.))
                     .h(zpx(size::ICON_SMALL + 4.))
                     .flex()
                     .items_center()
                     .justify_end()
-                    .children(
-                        space_status(space, self.space_attention(space, cx)).map(|status| {
-                            status
-                                .absolute()
-                                .right(zpx(2.))
-                                .when(hide, |status| status.opacity(0.))
-                                .group_hover(group.clone(), |status| status.opacity(0.))
-                        }),
-                    )
+                    .children(self.space_pips(space, cx).map(|status| {
+                        status
+                            .absolute()
+                            .right(zpx(2.))
+                            .when(hide, |status| status.opacity(0.))
+                            .group_hover(group.clone(), |status| status.opacity(0.))
+                    }))
                     .child(self.space_more(index, space, group, cx))
             });
         let row = self.space_actions(row, space, true, cx);
@@ -605,15 +610,38 @@ impl Shell {
         })
     }
 
-    /// The light of the space's most urgent agent that wants the user.
-    fn space_attention(&self, space: &Space, cx: &gpui::App) -> Option<Hsla> {
-        space
+    /// A closed space's running sessions as pips: an agent that wants the
+    /// user lends its light, else the session's state colour.
+    fn space_pips(&self, space: &Space, cx: &gpui::App) -> Option<Div> {
+        let lights: Vec<Hsla> = space
             .sessions
             .iter()
-            .filter_map(|session| self.agent(session, cx))
-            .filter(|agent| agent.wants_you())
-            .max_by_key(|agent| (agent.rank(), agent.at))
-            .and_then(|agent| agent.tint())
+            .filter(|session| session.state != State::Ended)
+            .map(|session| {
+                self.agent(session, cx)
+                    .filter(Agent::wants_you)
+                    .and_then(|agent| agent.tint())
+                    .unwrap_or_else(|| state_tint(session.state))
+            })
+            .collect();
+        if lights.is_empty() {
+            return None;
+        }
+        let more = lights.len().saturating_sub(MAX_PIPS);
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(zpx(4.))
+                .children(
+                    lights
+                        .into_iter()
+                        .take(MAX_PIPS)
+                        .map(|tint| pip(tint, true)),
+                )
+                .when(more > 0, |pips| pips.child(fine(format!("+{more}")))),
+        )
     }
 
     /// The open space's sessions with their tab's number: those in tabs in
@@ -671,14 +699,17 @@ impl Shell {
                 let light = Some(color(theme::WARM));
                 return (format!("bell · {place}"), light, light);
             }
-            return (under, None, None);
+            let word = (self.settings.flag("sidebar.status_words") && session.state != State::Live)
+                .then(|| state_tint(session.state));
+            return (under, None, word);
         };
         let light = agent.tint();
         (agent.line(), light, light.filter(|_| agent.wants_you()))
     }
 
     /// A session in the open space: its program, name over where it is, and
-    /// its tab's number. One in no tab is dimmed; clicking opens it in a tab.
+    /// its tab's number. One in no tab has a ringed light; clicking opens it
+    /// in a tab.
     fn session_row(
         &self,
         space: &Space,
@@ -692,9 +723,17 @@ impl Shell {
         let working = self.agent(session, cx).is_some_and(|agent| agent.working());
         let group = SharedString::from(format!("session-{selector}"));
         let (under, light, under_tint) = self.session_under(space, session, cx);
+        let detached = tab.is_none() && session.state == State::Live;
+        let under = match detached && self.settings.flag("sidebar.status_words") {
+            true if under.is_empty() => "detached".to_owned(),
+            true => format!("detached · {under}"),
+            false => under,
+        };
+        // The text and badge fade; the detach icon at the right does not.
+        let text_opacity = if detached { DETACHED_TEXT } else { 1. };
         let tint = if active {
             theme::TEXT
-        } else if session.state == State::Ended || tab.is_none() {
+        } else if session.state == State::Ended {
             theme::MUTED
         } else {
             theme::SUBTLE
@@ -716,11 +755,21 @@ impl Shell {
             .when(shown && !active, |row| {
                 row.bg(color(theme::TEXT).opacity(0.09))
             })
-            .when(tab.is_none(), |row| row.opacity(0.6))
             // A plain grey a step above the open space's card, not a white wash.
             .child(self.hover_layer(&group, color(0x2c2d32)))
             .on_hover(row_hover_listener(group.clone(), cx))
-            .child(session_badge(session, tab.is_none()))
+            .on_mouse_down(MouseButton::Right, {
+                let menu_for = selector.clone();
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.session_menu = Some(super::session_menu::SessionMenu {
+                        session: menu_for.clone(),
+                        at: event.position,
+                    });
+                    cx.notify();
+                })
+            })
+            .child(session_badge(session, tab.is_some()).opacity(text_opacity))
             .child(
                 div()
                     .flex_1()
@@ -733,11 +782,13 @@ impl Shell {
                             .text_size(zpx(size::SMALL))
                             .line_height(zpx(22.))
                             .text_color(color(tint))
+                            .opacity(text_opacity)
                             .child(self.tab_label(session)),
                     )
                     .child(
                         fine(under)
                             .truncate()
+                            .opacity(text_opacity)
                             .when_some(under_tint, |line, tint| line.text_color(tint)),
                     ),
             )
@@ -767,6 +818,13 @@ impl Shell {
                             .when(hidden, |number_box| {
                                 number_box.group_hover(group.clone(), |n| n.opacity(0.))
                             })
+                    }))
+                    // Where a tab number would be: running with no pane.
+                    .children(detached.then(|| {
+                        div()
+                            .absolute()
+                            .group_hover(group.clone(), |icon| icon.opacity(0.))
+                            .child(glyph(icon::DETACH, size::ICON_SMALL, color(theme::MUTED)))
                     }))
                     .when(session.state != State::Ended, |slot| {
                         slot.child(

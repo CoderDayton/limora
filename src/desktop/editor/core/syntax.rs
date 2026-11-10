@@ -521,6 +521,11 @@ impl SyntaxService {
         self.shared.epoch.fetch_add(1, Ordering::Relaxed);
         enqueue(&self.shared);
     }
+    /// Whether every row in `rows` has fresh colours; one lock, no copies.
+    pub fn fresh(&self, rows: Range<usize>) -> bool {
+        let w = self.shared.work.lock().unwrap();
+        rows.into_iter().all(|row| w.output.contains(&row))
+    }
     pub fn error(&self) -> Option<String> {
         self.shared.work.lock().unwrap().error.clone()
     }

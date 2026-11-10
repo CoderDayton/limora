@@ -3,6 +3,7 @@
 use super::Shell;
 use crate::desktop::{
     components::{glyph, icon_button, line, zpx},
+    input::{self, shortcut_text},
     names, settings,
     settings_catalog::{self as catalog, CATEGORIES, Category, Control, Extra, Group, Item},
     theme::{self, color, icon, size},
@@ -48,6 +49,12 @@ impl Shell {
         }
         if item.key == catalog::ZOOM_KEY || item.key.starts_with("terminal.") {
             self.apply_sizes(window, cx);
+        }
+        if item.key == "keys.close_pane" {
+            input::set_close_key(self.settings.text(item.key), cx);
+        }
+        if item.key == "files.minimap" {
+            self.restyle_files(window, cx);
         }
         if item.key.starts_with("appearance.") {
             self.apply_look(window);
@@ -493,35 +500,6 @@ fn search(query: &str) -> Vec<(&'static Category, &'static Item)> {
         }
     }
     found
-}
-
-/// A recorded shortcut as it is shown and saved, such as `Ctrl+Shift+T`.
-fn shortcut_text(keystroke: &gpui::Keystroke) -> String {
-    let modifiers = keystroke.modifiers;
-    let mut text = String::new();
-    for (held, name) in [
-        (modifiers.control, "Ctrl+"),
-        (modifiers.alt, "Alt+"),
-        (modifiers.shift, "Shift+"),
-        (modifiers.platform, "Super+"),
-    ] {
-        if held {
-            text.push_str(name);
-        }
-    }
-    let key = &keystroke.key;
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(only), None) => text.extend(only.to_uppercase()),
-        _ => {
-            let mut chars = key.chars();
-            if let Some(first) = chars.next() {
-                text.extend(first.to_uppercase());
-                text.push_str(chars.as_str());
-            }
-        }
-    }
-    text
 }
 
 #[cfg(test)]

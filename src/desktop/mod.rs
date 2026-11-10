@@ -883,6 +883,8 @@ pub(super) enum PaneCommand {
     /// Make terminal text a point bigger or smaller, or back to the
     /// default (`None`); the rest of the window stays as it is.
     ZoomTerminal(Option<i8>),
+    /// End the focused pane's session and close the pane.
+    ClosePane,
     /// The pane was clicked.
     Activate,
     /// The program rang the bell.

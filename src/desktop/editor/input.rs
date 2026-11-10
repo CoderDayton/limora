@@ -1,6 +1,7 @@
 use super::{
     CodeEditor,
     core::{LineType, buffer::Selection, motion},
+    overview::Drag as ScrollDrag,
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
@@ -660,6 +661,13 @@ impl CodeEditor {
         cx: &mut Context<Self>,
     ) {
         self.focus(w, cx);
+        if let Some(drag) = self.overview_press(e.position) {
+            self.scroll_drag = Some(drag);
+            self.reveal = false;
+            self.hover = None;
+            cx.notify();
+            return;
+        }
         w.request_virtual_keyboard();
         self.dragging = true;
         self.buffer.commit_composition();
@@ -692,8 +700,41 @@ impl CodeEditor {
         self.preferred_x = None;
         self.notify_selection(w, cx);
     }
-    pub(crate) fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    pub(crate) fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.dragging = false;
+        if self.scroll_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+    /// A press on the scrollbar or minimap: jump there unless it is on the
+    /// thumb or slider, then drag from it.
+    fn overview_press(&mut self, at: Point<Pixels>) -> Option<ScrollDrag> {
+        let layout = self.overview?;
+        let extent = layout.extent;
+        let pointer = f32::from(at.y);
+        if layout.scrollbar.contains(&at) {
+            let y = pointer - f32::from(layout.scrollbar.top());
+            // No thumb when the file fits: the strip still takes the press.
+            if let Some((top, length)) = extent.thumb()
+                && !(top..top + length).contains(&y)
+            {
+                self.scroll_y = extent.thumb_jump(y);
+            }
+            return Some(ScrollDrag::Thumb {
+                y: pointer,
+                from: self.scroll_y,
+            });
+        }
+        let minimap = layout.minimap.filter(|m| m.contains(&at))?;
+        let y = pointer - f32::from(minimap.top());
+        let (top, length) = extent.slider();
+        if !(top..top + length).contains(&y) {
+            self.scroll_y = extent.minimap_jump(y);
+        }
+        Some(ScrollDrag::Slider {
+            y: pointer,
+            from: self.scroll_y,
+        })
     }
     pub(crate) fn mouse_move(
         &mut self,
@@ -701,6 +742,28 @@ impl CodeEditor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(drag) = self.scroll_drag {
+            if let Some(layout) = self.overview {
+                let y = f32::from(e.position.y);
+                self.scroll_y = match drag {
+                    ScrollDrag::Thumb { y: down, from } => layout.extent.thumb_drag(from, y - down),
+                    ScrollDrag::Slider { y: down, from } => {
+                        layout.extent.slider_drag(from, y - down)
+                    }
+                };
+                cx.notify();
+            }
+            return;
+        }
+        let over = self.overview.is_some_and(|o| o.contains(e.position));
+        if over != self.overview_hover {
+            self.overview_hover = over;
+            cx.notify();
+        }
+        if over && !self.dragging {
+            self.hover = None;
+            return;
+        }
         let byte = self.point_to_byte(e.position);
         if self.dragging {
             let anchor = self.buffer.primary().anchor;

@@ -29,6 +29,11 @@ impl Shell {
                 let axis = if stacked { Axis::Column } else { Axis::Row };
                 self.new_session(Some(axis), window, cx);
             }
+            PaneCommand::ClosePane => {
+                if !self.focus.is_empty() {
+                    self.end_session(self.focus.clone(), window, cx);
+                }
+            }
             PaneCommand::ToggleSidebar => self.sidebar = !self.sidebar,
             PaneCommand::ToggleFiles => self.files = !self.files,
             PaneCommand::CycleTab(step) => {
@@ -565,17 +570,35 @@ impl Shell {
         cx.notify();
     }
 
-    /// End a tab and every session in it.
-    pub(super) fn end_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(index) else {
-            return;
-        };
-        let panes: Vec<String> = tab.panes().into_iter().map(str::to_owned).collect();
-        if self.ask_unsaved(&panes, file_tabs::Closing::Tab(tab.id), window, cx) {
+    /// End the tabs with these ids and their sessions, asking once about
+    /// unsaved files among them.
+    pub(super) fn end_tabs(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let panes: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| ids.contains(&tab.id))
+            .flat_map(|tab| tab.panes().into_iter().map(str::to_owned))
+            .collect();
+        if self.ask_unsaved(&panes, file_tabs::Closing::Tabs(ids.clone()), window, cx) {
             return;
         }
-        self.close_tab(index, window, cx);
-        self.terminate(&panes, cx);
+        self.drop_tabs(&ids, window, cx);
+    }
+
+    /// Close the tabs with these ids and stop their sessions.
+    pub(super) fn drop_tabs(&mut self, ids: &[u64], window: &mut Window, cx: &mut Context<Self>) {
+        for &id in ids {
+            let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+                continue;
+            };
+            let panes: Vec<String> = self.tabs[index]
+                .panes()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            self.close_tab(index, window, cx);
+            self.terminate(&panes, cx);
+        }
     }
 
     /// Stop the live sessions among `selectors`, then refresh.

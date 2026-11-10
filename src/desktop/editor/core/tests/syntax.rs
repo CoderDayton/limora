@@ -6,6 +6,97 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+/// Code in many styles at once, so every grammar meets comments, strings,
+/// numbers, keywords, tags, markup, unbalanced brackets and wide text.
+const POLYGLOT: &str = r#"#!/usr/bin/env sh
+// line comment
+# hash comment
+-- dash comment
+/* block comment
+   still a comment */
+<!-- markup comment -->
+fn main() { let x = "text with \"escape\""; return 0x1F + 3.14e-2; }
+def f(a, b=None): return {'k': [1, 2, true, null]}
+class Foo extends Bar implements Baz { public static void main(String[] args) {} }
+<div class="x" id='y'>tag &amp; text</div>
+key: value
+[section]
+name = "value"
+# Heading
+**bold** _italic_ `code` [link](https://example.com)
+SELECT * FROM t WHERE a = 'b';
+@decorator $var %hash &ref ${interp} #{interp} {{ template }}
+(((( unbalanced [[[ {{{
+'unterminated string
+"another
+üñíçødé 日本語 😀 tabs	here
+"#;
+
+#[test]
+fn every_grammar_resolves_and_highlights_without_errors() {
+    let set = two_face::syntax::extra_newlines();
+    let text = Rope::from(POLYGLOT);
+    let rows = text.len_lines(crate::desktop::editor::core::LineType::LF);
+    let lines: Vec<&str> = POLYGLOT.split('\n').collect();
+    let (mut plain, mut failures) = (Vec::new(), Vec::new());
+    for syntax in set.syntaxes() {
+        let names = match syntax.file_extensions.as_slice() {
+            [] => vec![syntax.name.clone()],
+            extensions => extensions.to_vec(),
+        };
+        for name in &names {
+            if set.find_syntax_by_token(name).is_none() {
+                failures.push(format!("{}: {name:?} resolves to nothing", syntax.name));
+            }
+        }
+        let started = Instant::now();
+        let mut cache = SyntaxCache::new(names[0].clone(), Limits::default());
+        let rendered = match cache.render(&text, 0..rows, || false) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                failures.push(format!("{}: {error:#}", syntax.name));
+                continue;
+            }
+        };
+        if started.elapsed() > Duration::from_secs(2) {
+            failures.push(format!("{}: took {:?}", syntax.name, started.elapsed()));
+        }
+        if rendered.len() != rows {
+            let got = rendered.len();
+            failures.push(format!("{}: {got} of {rows} rows", syntax.name));
+        }
+        for (row, runs) in &rendered {
+            // A run may cover the line's newline.
+            let line = format!("{}\n", lines.get(*row).copied().unwrap_or(""));
+            let mut end = 0;
+            for run in runs.iter() {
+                let sound = run.bytes.start >= end
+                    && run.bytes.start < run.bytes.end
+                    && run.bytes.end <= line.len()
+                    && line.is_char_boundary(run.bytes.start)
+                    && line.is_char_boundary(run.bytes.end);
+                if !sound {
+                    failures.push(format!("{}: row {row} run {:?}", syntax.name, run.bytes));
+                }
+                end = run.bytes.end;
+            }
+        }
+        if !rendered
+            .iter()
+            .any(|(_, runs)| runs.iter().any(|run| run.token != Token::Plain))
+        {
+            plain.push(syntax.name.as_str());
+        }
+    }
+    let total = set.syntaxes().len();
+    eprintln!(
+        "{} of {total} grammars colour the sample; plain: {}",
+        total - plain.len(),
+        plain.join(", ")
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn broad_grammar_pack_and_real_rust_tokens() {
     assert!(languages().len() > 100);

@@ -1,37 +1,17 @@
-//! The sidebar's settings and help buttons, the help menu, and the settings
-//! and keyboard-shortcut dialogs they open.
+//! The sidebar's settings and help buttons, and the help menu.
 use super::{Dialog, Shell};
 use crate::desktop::{
     PaneCommand,
-    components::{icon_button, key_hint, line, menu, menu_item, menu_separator, modal_panel, zpx},
+    components::{icon_button, line, menu, menu_item, menu_separator, zpx},
     settings,
-    theme::{self, color, icon, size},
+    settings_catalog::CATEGORIES,
+    theme::{self, color, icon},
 };
-use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
-};
+use gpui::{Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div};
 
 const MENU_WIDTH: f32 = 236.;
-const DIALOG_WIDTH: f32 = 520.;
 /// The footer row's height, which the help menu sits above.
 pub(super) const FOOTER_ROW: f32 = 44.;
-
-/// Shortcut, then what it does.
-const SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+Shift+T", "New tab"),
-    ("Ctrl+Shift+D", "Split to the right"),
-    ("Ctrl+Shift+S", "Split below"),
-    ("Ctrl+Shift+[  ]", "Focus the previous or next pane"),
-    ("Ctrl+Shift+Tab", "Previous tab"),
-    ("Ctrl+Shift+L", "Tiled or scrolling layout"),
-    ("Ctrl+Shift+B", "Show or hide the sidebar"),
-    ("Ctrl+Shift+E", "Show or hide the files panel"),
-    ("Ctrl+=  Ctrl+-", "Zoom in or out"),
-    ("Ctrl+0", "Reset the zoom"),
-    ("Ctrl+Shift+=  Ctrl+Shift+-", "Terminal text size"),
-    ("Ctrl+Shift+0", "Terminal text back to its size"),
-];
 
 impl Shell {
     /// The row of settings and help buttons under the spaces.
@@ -75,7 +55,11 @@ impl Shell {
                     false,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_dialog(Dialog::Shortcuts, window, cx)
+                    this.show_dialog(Dialog::Settings, window, cx);
+                    this.settings_ui.category = CATEGORIES
+                        .iter()
+                        .position(|category| category.name == "Keyboard")
+                        .unwrap_or(0);
                 })),
             )
             .child(
@@ -156,34 +140,5 @@ impl Shell {
             return;
         }
         cx.open_with_system(&path);
-    }
-    pub(super) fn shortcuts_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        modal_panel("shortcuts", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::dialog_key))
-            .child(self.dialog_header("Keyboard shortcuts", cx))
-            .children(SHORTCUTS.iter().map(|(keys, what)| {
-                div()
-                    .h(zpx(size::ROW))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(zpx(size::SMALL))
-                            .text_color(color(theme::SUBTLE))
-                            .child(*what),
-                    )
-                    .child(key_hint(keys))
-            }))
-    }
-
-    /// Escape closes the dialogs that have nothing else to take keys.
-    fn dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            self.close_dialog(window, cx);
-            cx.stop_propagation();
-        }
     }
 }

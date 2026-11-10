@@ -1,0 +1,184 @@
+//! Reordering tabs by dragging them along the strip. Pinned tabs stay ahead
+//! of the rest; see [`tabs::move_tab`].
+use super::{
+    Shell,
+    tabs::{self, Tab},
+    terminal_card::{count_chip, tab_face, tab_label},
+};
+use crate::desktop::{
+    components::{dot, glyph, zpx},
+    theme::{self, color, icon, size},
+};
+use gpui::{
+    App, AppContext, Context, DragMoveEvent, InteractiveElement, IntoElement, ParentElement,
+    Render, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+};
+
+/// The tab being dragged, by id; drops and drag-moves carry it.
+#[derive(Clone)]
+pub(super) struct DraggedTab {
+    id: u64,
+}
+
+/// The tab under the pointer during a drag, drawn exactly as it sits in the
+/// strip. Built when the drag starts, not on every render.
+pub(super) struct TabPreview {
+    /// `None` when the tab was gone by the time the drag began.
+    tab: Option<Tab>,
+    active: bool,
+    name: String,
+    unsaved: bool,
+    light: Option<gpui::Hsla>,
+}
+
+impl Render for TabPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // The strip's fill behind it, so it reads as it does there.
+        div()
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .bg(color(theme::PANE))
+            .font_family(theme::look::font())
+            .font_weight(theme::look::weight())
+            .children(self.tab.as_ref().map(|tab| {
+                let count = tab.panes().len();
+                // The pin, or the close button an active tab always shows.
+                let trailing = if tab.pinned {
+                    Some(icon::PIN)
+                } else {
+                    self.active.then_some(icon::CLOSE)
+                };
+                tab_face(tab, self.active)
+                    .child(tab_label(self.name.clone(), self.active, self.unsaved))
+                    .children(self.light.map(|tint| dot(tint).size(zpx(7.))))
+                    .when(count > 1, |tab| tab.child(count_chip(count)))
+                    .children(trailing.map(|trailing| {
+                        div()
+                            .size(zpx(size::ICON_SMALL + 4.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(glyph(trailing, size::ICON_SMALL, color(theme::FAINT)))
+                    }))
+            }))
+    }
+}
+
+impl Shell {
+    /// The drag preview for tab `id`, as it looks in the strip now.
+    fn tab_preview(&self, id: u64, cx: &App) -> Option<TabPreview> {
+        let index = self.tabs.iter().position(|tab| tab.id == id)?;
+        let tab = &self.tabs[index];
+        Some(TabPreview {
+            tab: Some(tab.clone()),
+            active: tab.contains(&self.focus),
+            name: self.pane_title(&tab.focus),
+            unsaved: self.unsaved(&tab.focus, cx),
+            light: self.tab_light(index, cx),
+        })
+    }
+
+    /// Make the tab at `index` draggable and a drop target: it dims while
+    /// dragged, and a bar shows which side a drop lands.
+    pub(super) fn tab_drag_target(
+        &self,
+        element: Stateful<gpui::Div>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let key = self.tabs[index].id;
+        let dragging = cx.has_active_drag();
+        let source = dragging && self.tab_drop.is_some_and(|drop| drop.source == key);
+        let mark = self
+            .tab_drop
+            .filter(|drop| dragging && drop.target == key && drop.source != key)
+            .map(|drop| drop.after);
+        let shell = cx.entity().downgrade();
+        element
+            .when(self.renaming.is_none(), |element| {
+                element.on_drag(
+                    DraggedTab { id: key },
+                    move |dragged, _, _, cx: &mut App| {
+                        let source = dragged.id;
+                        let preview = shell
+                            .update(cx, |this, cx| {
+                                this.tab_menu = None;
+                                this.tab_drop = Some(TabDrop {
+                                    source,
+                                    target: source,
+                                    after: false,
+                                });
+                                cx.notify();
+                                this.tab_preview(source, cx)
+                            })
+                            .ok()
+                            .flatten();
+                        cx.new(|_| {
+                            preview.unwrap_or(TabPreview {
+                                tab: None,
+                                active: false,
+                                name: String::new(),
+                                unsaved: false,
+                                light: None,
+                            })
+                        })
+                    },
+                )
+            })
+            .when(source, |element| element.opacity(0.4))
+            .when_some(mark, |element, after| {
+                let bar = div()
+                    .absolute()
+                    .top(zpx(4.))
+                    .bottom(zpx(4.))
+                    .w(zpx(2.))
+                    .rounded(zpx(1.))
+                    .bg(color(theme::ACCENT));
+                // Centred in the gap between tabs.
+                element.child(if after {
+                    bar.right(zpx(-3.))
+                } else {
+                    bar.left(zpx(-3.))
+                })
+            })
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    let position = event.event.position;
+                    if !event.bounds.contains(&position) {
+                        return;
+                    }
+                    let after = position.x > event.bounds.center().x;
+                    if let Some(drop) = &mut this.tab_drop
+                        && (drop.target, drop.after) != (key, after)
+                    {
+                        drop.target = key;
+                        drop.after = after;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                let tracked = this.tab_drop.take().filter(|drop| drop.target == key);
+                // Without a drag-move over this tab, land on the side the
+                // tab was dragged towards.
+                let after = tracked.map_or_else(
+                    || {
+                        let at = |id| this.tabs.iter().position(|tab| tab.id == id);
+                        at(dragged.id) < at(key)
+                    },
+                    |drop| drop.after,
+                );
+                tabs::move_tab(&mut this.tabs, dragged.id, key, after);
+                cx.notify();
+            }))
+    }
+}
+
+/// A tab drag under way: the dragged tab, and the tab and side it would
+/// land beside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TabDrop {
+    pub source: u64,
+    pub target: u64,
+    pub after: bool,
+}

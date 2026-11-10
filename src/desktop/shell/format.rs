@@ -81,7 +81,7 @@ pub(super) fn state_tint(state: State) -> Hsla {
     match state {
         State::Live => color(theme::OK),
         State::Ended => color(theme::FAINT),
-        State::Recovered => color(theme::WARN),
+        State::Recovered => color(theme::RECOVERED),
     }
 }
 

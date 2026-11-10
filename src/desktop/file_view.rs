@@ -7,7 +7,7 @@ use super::{
         CodeEditor, EditorEvent, EditorOptions, EditorTheme,
         core::{LineType, Rope, buffer::Selection, rope_identity},
     },
-    input::{cycle_pane, pane_command, zoom_command},
+    input::{close_pane, cycle_pane, pane_command, zoom_command},
     settings::Settings,
     theme::{self, color, icon, size},
 };
@@ -59,6 +59,7 @@ pub(super) struct FileView {
     focus: FocusHandle,
     font: (String, f32, f32),
     blink: bool,
+    minimap: bool,
     find: find::FindBar,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -104,6 +105,7 @@ impl FileView {
             error: None,
             focus: cx.focus_handle(),
             blink: font.blink,
+            minimap: settings.flag("files.minimap"),
             find: find::FindBar::new(window, cx),
             font: (font.family, font.size, font.line_height),
             _watch: watch,
@@ -175,13 +177,15 @@ impl FileView {
         let font = settings.terminal_font();
         self.font = (font.family, font.size, font.line_height);
         self.blink = font.blink;
+        self.minimap = settings.flag("files.minimap");
         if let Content::Ready(editor) = &self.content {
             let (family, size, height) = self.font.clone();
-            let blink = self.blink;
+            let (blink, minimap) = (self.blink, self.minimap);
             editor.update(cx, |editor, cx| {
                 editor.set_font(&family, size, height, cx);
                 editor.set_theme(editor_theme(), cx);
                 editor.set_blink(blink, window, cx);
+                editor.set_minimap(minimap, cx);
             });
         }
     }
@@ -222,6 +226,7 @@ impl FileView {
             font_size: size,
             line_height: height,
             blink: self.blink,
+            minimap: self.minimap,
             ..Default::default()
         };
         let editor = cx.new(|cx| CodeEditor::new(options, window, cx));
@@ -390,7 +395,9 @@ impl FileView {
     /// Workspace shortcuts and Ctrl+S, before the editor sees the key.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let command = if key.modifiers.control && key.modifiers.shift {
+        let command = if let Some(close) = close_pane(key, cx) {
+            Some(close)
+        } else if key.modifiers.control && key.modifiers.shift {
             pane_command(&key.key)
         } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
             Some(PaneCommand::CycleTab(1))

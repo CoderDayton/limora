@@ -64,12 +64,6 @@ impl Session {
     }
 }
 
-impl Space {
-    pub fn count(&self, state: State) -> usize {
-        self.sessions.iter().filter(|s| s.state == state).count()
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Badge {
     Modified,

@@ -33,6 +33,8 @@ pub struct EditorOptions {
     pub read_only: bool,
     /// The caret blinks while focused.
     pub blink: bool,
+    /// Show the minimap beside the scrollbar when there is room.
+    pub minimap: bool,
 }
 impl Default for EditorOptions {
     fn default() -> Self {
@@ -51,6 +53,7 @@ impl Default for EditorOptions {
             max_rendered_line_bytes: 64 * 1024,
             read_only: false,
             blink: false,
+            minimap: true,
         }
     }
 }
@@ -92,6 +95,11 @@ pub struct CodeEditor {
     pub(crate) scroll_x: f32,
     pub(crate) scroll_y: f32,
     pub(crate) dragging: bool,
+    /// The minimap and scrollbar as last painted, and a drag on either.
+    pub(crate) overview: Option<super::overview::Layout>,
+    pub(crate) scroll_drag: Option<super::overview::Drag>,
+    pub(crate) overview_hover: bool,
+    pub(crate) minimap_cache: super::overview::MinimapCache,
     pub(crate) marked: Option<Range<usize>>,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) completions: Vec<lsp_types::CompletionItem>,
@@ -160,6 +168,10 @@ impl CodeEditor {
             scroll_x: 0.,
             scroll_y: 0.,
             dragging: false,
+            overview: None,
+            scroll_drag: None,
+            overview_hover: false,
+            minimap_cache: Default::default(),
             marked: None,
             diagnostics: Arc::default(),
             completions: vec![],
@@ -358,6 +370,13 @@ impl CodeEditor {
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.restart_blink(window, cx);
+    }
+    /// Show or hide the minimap.
+    pub fn set_minimap(&mut self, minimap: bool, cx: &mut Context<Self>) {
+        if self.options.minimap != minimap {
+            self.options.minimap = minimap;
+            cx.notify();
+        }
     }
     /// Turn caret blinking on or off.
     pub fn set_blink(&mut self, blink: bool, window: &Window, cx: &mut Context<Self>) {
@@ -607,6 +626,12 @@ impl Render for CodeEditor {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered && this.overview_hover {
+                    this.overview_hover = false;
+                    cx.notify();
+                }
+            }))
             .on_scroll(cx.listener(Self::scroll))
             .child(EditorElement {
                 editor: cx.entity(),

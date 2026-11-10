@@ -35,6 +35,9 @@ pub const ACCENT: u32 = 0xb3a4f7;
 pub const WARM: u32 = 0xe8c15a;
 pub const OK: u32 = 0x9fd7a0;
 pub const WARN: u32 = 0xe0b070;
+/// A session whose worker is gone but whose recording survives; blue so
+/// amber stays "needs you".
+pub const RECOVERED: u32 = 0x7fa8d9;
 pub const DANGER: u32 = 0xf28fad;
 pub const SELECTION: u32 = 0x3b3760;
 
@@ -137,6 +140,7 @@ pub mod look {
         (WARM, 0x9c7a10),
         (OK, 0x2f8f4e),
         (WARN, 0xa8691a),
+        (RECOVERED, 0x2f6fb0),
         (DANGER, 0xc2335f),
         (SELECTION, 0xd9d2fb),
     ];
@@ -297,6 +301,8 @@ pub mod icon {
     pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
     pub const WINDOW_RESTORE: &str = "hugeicons/copy-01.svg";
     pub const SPINNER: &str = "ui/spinner.svg";
+    pub const PIN: &str = "ui/pin.svg";
+    pub const DETACH: &str = "ui/detach.svg";
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";

@@ -14,7 +14,7 @@ const MAX_FILES: usize = 50_000;
 /// Larger files are not searched for contents.
 const MAX_BYTES: u64 = 1 << 20;
 /// Folders never searched: not the user's files.
-const SKIPPED: [&str; 3] = [".git", "target", "node_modules"];
+const SKIPPED: [&str; 5] = [".git", "target", "node_modules", "venv", ".venv"];
 /// How much of a matching line is kept, and how much of it may come first.
 const SNIPPET: usize = 90;
 const LEAD: usize = 24;

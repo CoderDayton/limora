@@ -5,6 +5,7 @@ mod element;
 mod find;
 mod input;
 mod language_server;
+mod overview;
 mod theme;
 mod view;
 
