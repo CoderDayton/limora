@@ -54,12 +54,13 @@ Open a folder in the window. It becomes a space and shows the shell last used th
 limora .
 ```
 
-Or drive sessions from the CLI. Start the coordinator, then create a shell and attach with the `session_id` from its receipt:
+Or drive the same sessions from the CLI. `lc` works on the window's data folder, and any unique start of an id names a session:
 
 ```sh
-lc core /tmp/limora-demo
-lc new /tmp/limora-demo -- /bin/sh
-lc attach /tmp/limora-demo SESSION_ID
+lc restart          # start the core, or pick up a new build
+lc new ~/src/app    # prints the new session's id
+lc ls
+lc attach a1b2c3d4
 ```
 
 Press Ctrl-] to detach; the shell keeps running.
@@ -67,14 +68,13 @@ Press Ctrl-] to detach; the shell keeps running.
 | Command | What it does |
 | --- | --- |
 | `limora FOLDER` | Save the folder as a space and open the window (the only `limora` command) |
-| `lc core ROOT` | Run the coordinator on a private root |
-| `lc new ROOT -- CMD` | Create a session; `--request-id` makes it idempotent |
-| `lc sessions ROOT` | List sessions |
-| `lc attach ROOT SESSION` | Attach interactively, or `--json` to observe |
-| `lc start`, `send`, `status`, `set-size`, `terminate` | Direct worker controls |
-| `lc init`, `record`, `checkpoint`, `resize`, `compact`, `show`, `verify` | Offline recordings |
+| `lc serve`, `stop`, `restart`, `status` | Run the core in the foreground, stop it (sessions keep running), restart it in the background, check on it |
+| `lc ls`, `new [DIR] [-- CMD]`, `attach` | List sessions, start one in a folder, take one over (`--json` observes) |
+| `lc read`, `send`, `receipt`, `resize`, `end`, `info` | Print a session's text, type into it, check a send, resize it, end it, inspect it |
+| `lc spaces` | The window's spaces and their live sessions |
+| `lc recording show\|verify\|checkpoint\|compact\|...` | Inspect or repair a recording file |
 
-Operational notes: the root must be owned by you with mode 0700; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
+Operational notes: `--root DIR` picks another data folder, which must be owned by you with mode 0700; output is JSON when piped; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
 
 ## When not to use this
 

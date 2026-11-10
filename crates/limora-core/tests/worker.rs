@@ -1,8 +1,9 @@
 #![cfg(unix)]
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -16,28 +17,59 @@ use limora_core::core::{
 use limora_core::terminal::Size;
 use serde_json::Value;
 
+/// A core of its own in a private temporary root, stopped on drop.
+struct Core {
+    root: tempfile::TempDir,
+    process: Child,
+}
+
+impl Core {
+    fn start() -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let process = Command::new(env!("CARGO_BIN_EXE_lc"))
+            .args(["serve", "--root"])
+            .arg(root.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let socket = root.path().join("core.sock");
+        wait(|| Ok(std::os::unix::net::UnixStream::connect(&socket).is_ok()))?;
+        Ok(Self { root, process })
+    }
+
+    /// `lc --root ROOT ARGS`. The data folder also points inside the temporary
+    /// root, so a misplaced `--root` cannot reach the user's own core.
+    fn lc(&self, args: &[&str]) -> Result<Output> {
+        Ok(Command::new(env!("CARGO_BIN_EXE_lc"))
+            .arg("--root")
+            .arg(self.root.path())
+            .args(args)
+            .env("XDG_DATA_HOME", self.root.path())
+            .output()?)
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
 struct Live {
     directory: PathBuf,
-    _root: tempfile::TempDir,
+    core: Core,
 }
 
 impl Live {
     fn start(script: &str) -> Result<Self> {
-        let root = tempfile::tempdir()?;
-        let directory = root.path().join("s");
-        let output = cli(&[
-            "start",
-            directory.to_str().unwrap(),
-            "--cwd",
-            root.path().to_str().unwrap(),
-            "--",
-            "/bin/sh",
-            "-c",
-            script,
-        ])?;
+        let core = Core::start()?;
+        let here = core.root.path().to_str().unwrap().to_owned();
+        let output = core.lc(&["new", &here, "--", "/bin/sh", "-c", script])?;
         ensure!(
             output.status.success(),
-            "start failed: {}",
+            "new failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         let receipt: Value = serde_json::from_slice(&output.stdout)?;
@@ -45,10 +77,8 @@ impl Live {
             receipt["worker_pid"].as_u64().is_some(),
             "missing readiness receipt"
         );
-        Ok(Self {
-            directory,
-            _root: root,
-        })
+        let directory = PathBuf::from(receipt["directory"].as_str().context("no directory")?);
+        Ok(Self { directory, core })
     }
 
     fn view(&self) -> Result<limora_core::core::SessionView> {
@@ -87,10 +117,6 @@ impl Drop for Live {
     }
 }
 
-fn cli(args: &[&str]) -> Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_lc")).args(args).output()?)
-}
-
 fn wait(mut condition: impl FnMut() -> Result<bool>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -122,7 +148,7 @@ fn detached_worker_records_after_launcher_exits_and_saves_exit_status() -> Resul
     assert!(
         view.terminal
             .text
-            .contains(live._root.path().to_str().unwrap())
+            .contains(live.core.root.path().to_str().unwrap())
     );
     assert_eq!(view.last_process.as_ref().unwrap()["exit_code"], 7);
     assert!(
@@ -151,7 +177,9 @@ fn input_receipts_prevent_duplicate_delivery_and_survive_exit() -> Result<()> {
     live.send(&uuid::Uuid::new_v4().to_string(), b"world\n")?;
     live.wait_exit()?;
     assert!(live.view()?.terminal.text.contains("next:world"));
-    let output = cli(&["input-receipt", live.directory.to_str().unwrap(), &id])?;
+    let output = live
+        .core
+        .lc(&["receipt", live.directory.to_str().unwrap(), &id])?;
     assert!(output.status.success());
     assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, receipt);
     assert_eq!(snapshot.view()?, snapshot_before);
@@ -250,26 +278,31 @@ fn killed_worker_leaves_history_and_releases_writer_without_respawning() -> Resu
 
 #[test]
 fn failed_spawn_is_recorded_and_existing_sessions_are_never_overwritten() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let directory = root.path().join("failed");
-    let output = cli(&[
-        "start",
-        directory.to_str().unwrap(),
+    let core = Core::start()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let directory = core.root.path().join(&id);
+    let output = core.lc(&[
+        "new",
+        "--request-id",
+        &id,
         "--",
         "/limora/command/does-not-exist",
     ])?;
     assert!(!output.status.success());
     let before = Session::open_read_only(&directory.join("session.db"))?.view()?;
     assert_eq!(before.last_process.as_ref().unwrap()["phase"], "failed");
-    let repeated = cli(&[
-        "start",
-        directory.to_str().unwrap(),
+    // The same request again names the failed session; nothing runs.
+    let repeated = core.lc(&[
+        "new",
+        "--request-id",
+        &id,
         "--",
         "/bin/sh",
         "-c",
         "echo must-not-run",
     ])?;
-    assert!(!repeated.status.success());
+    let repeated: Value = serde_json::from_slice(&repeated.stdout)?;
+    assert_eq!(repeated["reused"], true);
     assert_eq!(
         Session::open_read_only(&directory.join("session.db"))?.view()?,
         before

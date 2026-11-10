@@ -46,7 +46,7 @@ impl Harness {
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_lc"));
         command
-            .arg("core")
+            .args(["serve", "--root"])
             .arg(root.path())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());

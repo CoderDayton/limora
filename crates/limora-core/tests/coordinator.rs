@@ -104,7 +104,7 @@ impl Drop for Harness {
 
 fn spawn_core(root: &Path) -> Result<Child> {
     Ok(Command::new(env!("CARGO_BIN_EXE_lc"))
-        .arg("core")
+        .args(["serve", "--root"])
         .arg(root)
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -197,7 +197,7 @@ fn discovery_and_retry_do_not_duplicate_workers_across_core_restarts() -> Result
         original["process"]["child_pid"]
     );
     let second_core = Command::new(env!("CARGO_BIN_EXE_lc"))
-        .arg("core")
+        .args(["serve", "--root"])
         .arg(harness.root.path())
         .output()?;
     assert!(!second_core.status.success());
@@ -424,7 +424,7 @@ fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()>
     let root = tempfile::tempdir()?;
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755))?;
     let rejected = Command::new(env!("CARGO_BIN_EXE_lc"))
-        .arg("core")
+        .args(["serve", "--root"])
         .arg(root.path())
         .output()?;
     assert!(!rejected.status.success());
@@ -433,7 +433,7 @@ fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()>
     let socket = root.path().join("core.sock");
     std::fs::write(&socket, b"preserve")?;
     let rejected = Command::new(env!("CARGO_BIN_EXE_lc"))
-        .arg("core")
+        .args(["serve", "--root"])
         .arg(root.path())
         .output()?;
     assert!(!rejected.status.success());
@@ -686,7 +686,7 @@ struct JsonClient {
 impl JsonClient {
     fn new(root: &Path, id: &str) -> Result<Self> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_lc"))
-            .args(["attach", root.to_str().unwrap(), id, "--json"])
+            .args(["attach", id, "--json", "--root", root.to_str().unwrap()])
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()?;
@@ -850,8 +850,9 @@ impl PtyClient {
         })?;
         let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_lc"));
         command.arg("attach");
-        command.arg(root);
         command.arg(selector);
+        command.arg("--root");
+        command.arg(root);
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader()?;
@@ -1228,5 +1229,62 @@ fn a_recording_without_hints_still_streams() -> Result<()> {
         let took = echo(&harness, &id, &token, &mut stream, &mut replica, text)?;
         ensure!(took < Duration::from_secs(1), "echo took {took:?}");
     }
+    Ok(())
+}
+
+/// `lc --root ROOT ARGS`, with the data folder inside ROOT too, so a test can
+/// never reach the user's own core.
+fn lc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_lc"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .env("XDG_DATA_HOME", root)
+        .output()?)
+}
+
+fn lc_json(root: &Path, args: &[&str]) -> Result<Value> {
+    let output = lc(root, args)?;
+    ensure!(
+        output.status.success(),
+        "lc {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[test]
+fn stop_and_restart_keep_sessions_running() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = root.path();
+    assert_eq!(lc_json(root, &["status"])?["running"], false);
+    assert!(!lc(root, &["stop"])?.status.success());
+
+    let first = lc_json(root, &["restart"])?;
+    assert_eq!(first["restarted"], false);
+    let here = root.to_str().unwrap();
+    let started = lc_json(root, &["new", here, "--", "/bin/sh", "-c", "sleep 30"])?;
+    let directory = PathBuf::from(started["directory"].as_str().unwrap());
+    let name = directory.file_name().unwrap().to_str().unwrap().to_owned();
+
+    let stopped = lc_json(root, &["stop"])?;
+    assert_eq!(stopped["stopped"], first["pid"]);
+    assert_eq!(lc_json(root, &["status"])?["running"], false);
+    // The shell outlived its core.
+    assert!(protocol::request(&directory, WorkerRequest::Status).is_ok());
+
+    let second = lc_json(root, &["restart"])?;
+    assert_ne!(second["pid"], first["pid"]);
+    let status = lc_json(root, &["status"])?;
+    assert_eq!(status["running"], true);
+    assert_eq!(status["sessions"]["live"], 1);
+    // A unique start of the id names the session.
+    let info = lc_json(root, &["info", &name[..8]])?;
+    assert_eq!(info["connected"], true);
+
+    lc_json(root, &["end", &name[..8]])?;
+    wait(|| Ok(!directory.join("worker.sock").exists()))?;
+    lc_json(root, &["stop"])?;
     Ok(())
 }

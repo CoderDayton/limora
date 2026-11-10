@@ -30,7 +30,7 @@ limora .
 - There is one window per root. When one is open it takes the folder and comes forward; otherwise a window opens detached, so the terminal gets its prompt back.
 - The root is `$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700). A core starts there when none is running, and the window keeps its tabs, splits, panel sizes and position in `state.json`.
 - `limora` takes only a folder. The core's commands live in `lc` (see the [CLI reference](cli.md)); a folder called `core` is just a folder.
-- The window starts `lc core ROOT` itself when no core answers, using the `lc` beside `limora`, else the first on `PATH`.
+- The window starts `lc serve --root ROOT` itself when no core answers, using the `lc` beside `limora`, else the first on `PATH`.
 
 ## Run from login
 
@@ -181,6 +181,6 @@ The right end of the status bar shows the plan usage of the accounts Claude Code
 ## Platform notes
 
 - The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`; native Wayland startup is untested.
-- A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Restart `lc core` to pick up a new build.
+- A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Run `lc restart` to pick up a new build.
 - Native mouse reporting, drag-to-copy and real IME composition have unit or headless coverage but no automated native-window test.
 - Not supported: the Kitty keyboard protocol and alternate-scroll mode. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.

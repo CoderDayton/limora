@@ -58,7 +58,7 @@ pub fn connect(root: &Path, request: Request) -> Result<UnixStream> {
 
 fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(root.join("core.sock"))
-        .context("connect to coordinator (run `lc core ROOT`)")?;
+        .context("connect to the core (start it with `lc restart`)")?;
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     wire::write(
@@ -103,6 +103,9 @@ impl Drop for Slot {
 
 pub fn serve(root: &Path) -> Result<()> {
     if !root.exists() {
+        if let Some(parent) = root.parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::DirBuilder::new().mode(0o700).create(root)?;
     }
     let metadata = fs::symlink_metadata(root)?;

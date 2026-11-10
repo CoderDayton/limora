@@ -34,18 +34,6 @@ fn session_selector(started: &serde_json::Value) -> Result<String> {
     limora_core::api::Started::parse(started.clone())?.selector()
 }
 
-/// `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`.
-fn data_root(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf> {
-    let base = match xdg.filter(|path| path.is_absolute()) {
-        Some(path) => path,
-        None => home
-            .filter(|path| path.is_absolute())
-            .context("HOME is not set")?
-            .join(".local/share"),
-    };
-    Ok(base.join("limora"))
-}
-
 /// `limora FOLDER`: save it as a space, start a shell there, and open the
 /// window detached so the terminal gets its prompt back.
 /// Set on the detached copy of `limora PATH` that runs the window: the
@@ -56,10 +44,7 @@ fn open_folder(folder: &Path) -> Result<()> {
     use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
     use std::process::Stdio;
 
-    let root = data_root(
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
-    )?;
+    let root = limora_core::default_root()?;
     if !root.is_dir() {
         if let Some(parent) = root.parent() {
             std::fs::create_dir_all(parent)?;
@@ -114,42 +99,19 @@ fn core_binary() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("lc"))
 }
 
-/// Start `lc core ROOT` in the background unless one already answers,
-/// such as the systemd service. A second core exits on the root's lock.
+/// Start `lc serve` in the background unless a core already answers, such
+/// as the systemd service. A second core exits on the root's lock.
 fn ensure_core(root: &Path) -> Result<()> {
-    use std::os::unix::{net::UnixStream, process::CommandExt};
-    use std::process::Stdio;
-
-    let socket = root.join("core.sock");
-    if UnixStream::connect(&socket).is_ok() {
+    if std::os::unix::net::UnixStream::connect(root.join("core.sock")).is_ok() {
         return Ok(());
     }
     let core = core_binary();
-    std::process::Command::new(&core)
-        .arg("core")
-        .arg(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .with_context(|| {
-            format!(
-                "start the core ({} not found; install limora-core so `lc` is next to `limora` or on PATH)",
-                core.display()
-            )
-        })?;
-    // Up to 5s.
-    for _ in 0..100 {
-        if UnixStream::connect(&socket).is_ok() {
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    anyhow::bail!(
-        "the core did not start; run `lc core {}` to see why",
-        root.display()
-    )
+    limora_core::cli::service::spawn(&core, root).with_context(|| {
+        format!(
+            "no core at {}; install limora-core so `lc` is next to `limora` or on PATH",
+            core.display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -168,22 +130,5 @@ mod tests {
         let cli = Cli::try_parse_from(["limora", "sessions"]).unwrap();
         assert_eq!(cli.folder, Some(PathBuf::from("sessions")));
         assert!(Cli::try_parse_from(["limora", "sessions", "/tmp/x"]).is_err());
-    }
-
-    #[test]
-    fn data_root_follows_xdg_then_home() {
-        let root = |xdg: Option<&str>, home: Option<&str>| {
-            data_root(xdg.map(Into::into), home.map(Into::into)).ok()
-        };
-        assert_eq!(
-            root(Some("/data"), Some("/home/u")),
-            Some(PathBuf::from("/data/limora"))
-        );
-        // The XDG spec ignores relative values.
-        assert_eq!(
-            root(Some("rel"), Some("/home/u")),
-            Some(PathBuf::from("/home/u/.local/share/limora"))
-        );
-        assert_eq!(root(None, None), None);
     }
 }

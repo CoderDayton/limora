@@ -14,7 +14,7 @@ Measured throughput, latency and memory of the worker and coordinator pipeline, 
 timeout 900 cargo test --release -p limora-core --test bench -- --ignored --nocapture
 ```
 
-The test is `crates/limora-core/tests/bench.rs`. It starts `lc core` on a private 0700 tempdir and prints one line per metric.
+The test is `crates/limora-core/tests/bench.rs`. It starts `lc serve` on a private 0700 tempdir and prints one line per metric.
 
 - Machine: Intel Core i9-13900K (32 logical CPUs), 62.5 GiB RAM (63,971 MiB; 45,546 MiB available at the start of the second run), Linux 7.3.3-1-cachyos. The machine was shared, so other load was present.
 - Profile: `release`. Terminal size 120x30.

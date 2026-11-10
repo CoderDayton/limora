@@ -54,7 +54,7 @@ fn acknowledged_output_survives_kill_without_clean_shutdown() -> Result<()> {
     drop(Session::create(&path, Size::new(20, 4)?)?);
     let mut process = Process(
         Command::new(env!("CARGO_BIN_EXE_lc"))
-            .arg("record")
+            .args(["recording", "record"])
             .arg(&path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

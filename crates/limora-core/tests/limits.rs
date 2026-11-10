@@ -27,7 +27,7 @@ impl Core {
             std::fs::write(root.path().join("core.json"), config)?;
         }
         let child = Command::new(env!("CARGO_BIN_EXE_lc"))
-            .arg("core")
+            .args(["serve", "--root"])
             .arg(root.path())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -98,7 +98,7 @@ fn a_bad_core_json_stops_the_coordinator_with_its_reason() -> Result<()> {
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
     std::fs::write(root.path().join("core.json"), r#"{ "max_requests": 0 }"#)?;
     let output = Command::new(env!("CARGO_BIN_EXE_lc"))
-        .arg("core")
+        .args(["serve", "--root"])
         .arg(root.path())
         .output()?;
     assert!(!output.status.success());

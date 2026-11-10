@@ -1,57 +1,82 @@
 # CLI
 
-Every command of the `lc` binary (the `limora-core` crate): the coordinator and its sessions, direct worker controls, and offline recordings.
+Every command of `lc`, the core's binary (the `limora-core` crate): running the core, working with its sessions, and repairing recording files.
 
-- [Sessions and the coordinator](#sessions-and-the-coordinator)
-- [Direct worker controls](#direct-worker-controls)
-- [Durable recordings](#durable-recordings)
+- [Commands](#commands)
+- [The core](#the-core)
+- [Sessions](#sessions)
+- [Limits](#limits)
+- [Session behavior](#session-behavior)
+- [Recording files](#recording-files)
 - [Compaction](#compaction)
 
 Examples run an installed `lc`; from a checkout use `cargo run -p limora-core --bin lc --`.
 
-## Sessions and the coordinator
+## Commands
 
-Start the coordinator in one terminal:
+```text
+lc                          list live sessions (same as lc ls)
 
-```sh
-lc core /tmp/limora-demo
+The core
+  lc serve                  run the core in the foreground; sessions outlive it
+  lc stop                   stop the core; sessions keep running
+  lc restart                start the core in the background, stopping a running one first
+  lc status                 whether it runs: pid, root, version, session counts
+
+Sessions
+  lc ls [--all]             live sessions; --all adds ended ones
+  lc new [DIR] [-- CMD]     start a session in DIR (default: here) running $SHELL or CMD
+  lc attach SESSION         take it over in this terminal (Ctrl-] detaches)
+  lc read SESSION           print its text
+  lc send SESSION [TEXT]    type TEXT and Enter, or send stdin as it is
+  lc receipt SESSION ID     what became of an earlier send
+  lc resize SESSION 120x40  resize it
+  lc end SESSION            end its program
+  lc info SESSION           its process, size and folders
+  lc spaces                 the window's spaces and their live sessions
+
+Recording files
+  lc recording show|verify|checkpoint|compact|init|record|resize FILE
 ```
 
-In another terminal, create a shell and attach with the `session_id` from its JSON receipt:
+- `--root DIR` picks the data folder. It defaults to `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`, the same folder the window uses. It goes before or after the command, but not after `--`.
+- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking. `ls`, `status`, `new`, `read` and `spaces` print text for a person; the rest print indented JSON.
+- `SESSION` is a session's id, any unique start of one (8 characters is what `ls` shows), its terminal title (or program name), or the path of a session's folder. An exact id beats a prefix, a prefix beats a title, and a live session beats an ended one with the same title. A name that matches several sessions lists them. A folder path works with no core running.
+
+## The core
 
 ```sh
-lc new /tmp/limora-demo -- /bin/sh
-lc sessions /tmp/limora-demo
-lc attach /tmp/limora-demo SESSION_ID
+lc restart
+lc new ~/src/app
+lc ls
+lc attach a1b2c3d4
 ```
 
-Press **Ctrl-]** to detach. Closing a client leaves the worker and shell running. Ended sessions remain readable until you detach.
+- `serve` creates the root, and its parents, if needed. An existing root must be owned by your user with private permissions (normally mode 0700).
+- `stop` sends the core SIGTERM and waits up to 5 s for its lock to be released. It finds the core as the process holding `ROOT/core.lock` (from `/proc/locks`, Linux only). Workers run in their own OS sessions, so shells keep running.
+- `restart` stops a running core, then starts `lc serve` detached with the same binary and waits up to 5 s for its socket. If it does not come up, run `lc serve` to see why.
+- The window starts `lc serve --root ROOT` itself when no core answers, so `restart` is only needed after rebuilding the core or changing `core.json`. A running core keeps launching workers from the build it started with.
+- The core holds a single-instance lock, refuses a root others can read, and never replaces a regular file at `core.sock`. Commit hints from workers use `notify.sock`; if it cannot be set up, the core reads each journal every 25 ms instead.
+- A core can be killed and restarted with the same root while shells keep running. Attachments reconnect on their own, pin the recording identity and resume after their last fully applied event.
 
-### Attaching
+## Sessions
 
-- `attach ROOT SESSION --json` is a passive JSON observer. It exits after publishing the final recorded state and distinguishes a disconnected worker from a recorded process exit.
-- The session selector accepts its stable UUID or directory name. If copied recordings share a UUID, use the directory name; reconnects and controls keep that selector while checking the pinned recording identity.
-- One interactive attachment controls input and geometry per session. Reconnection replaces its controller token and stale tokens cannot submit new controls. Other attachments may observe with `--json`.
-- Direct worker commands stay available as administrative controls and bypass this ownership policy.
-- Input is disabled while disconnected. Each paste is one request of at most `max_input` bytes (1 MiB by default), including bracketed-paste delimiters. The worker writes what the PTY accepts and keeps the rest queued until the PTY has accepted nothing of it for 2 seconds, or 30 seconds after it reached the front of the queue; no byte is written twice or resent. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow for the 30 s cap (`not_written` if none). Later inputs wait behind it in order.
+- `new` runs `$SHELL` (falling back to `/bin/sh`) unless a command follows `--`; arguments after `--` go straight to the program. `--size COLSxROWS` sets the size (default 80x24). It prints the new session's short id, or the full receipt with `--json`.
+- `new --request-id UUID` deduplicates creation, including concurrent requests and core restarts. If an answer is lost, repeat with the same id: it names the existing session (`"reused": true`) and never starts another command, even when the first start failed.
+- `ls` shows each session's short id, state, space, title and starting folder. States are `live`, `lost` (recorded as running, but its worker does not answer), `ended` and `broken` (the recording cannot be read). Damaged recordings never hide healthy ones.
+- `attach SESSION --json` is a passive JSON observer. It exits after publishing the final recorded state and tells a disconnected worker from a recorded exit.
+- One interactive attachment controls input and size per session. Reconnecting replaces its controller token, and stale tokens cannot submit new controls. Other attachments may observe with `--json`. `send`, `resize` and `end` talk to the worker directly and bypass this ownership.
+- `read` prints the terminal's text as recorded; it never runs stored escape sequences on your terminal.
+- `send SESSION TEXT...` joins the words with spaces and presses Enter; `--no-enter`, placed before SESSION, leaves Enter off. Everything after SESSION is text, flags included. With no TEXT it sends stdin byte for byte.
+- Each send is at most `max_input` bytes (1 MiB by default) and gets a request id and a delivery receipt. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow, or `not_written`. `written` means the PTY accepted the bytes, not that the program processed them. Nothing is retried; reusing an id with `--request-id` returns its existing receipt without sending again. If the answer is lost, `lc receipt SESSION ID` reads the receipt, from the recording when the worker is gone.
+- `end` kills the foreground process group and the original child's group. Daemonized or unrelated processes are out of scope.
+- `info` separates a connected worker from a recovered recording. Recorded process details are historical evidence, not a liveness check; read-only inspection never restarts a command.
+- `spaces` reads `ROOT/spaces.json`, which the window writes; `lc` never changes it. A session belongs to the deepest space holding the folder it started in.
 - The CLI renders emulator cells; it does not replay raw program output or terminal effects onto the host terminal. It supports basic keyboard input, colors, Unicode, resizing and bracketed paste. Selection, scrollback navigation and mouse reporting exist only in the desktop window.
-
-### The root
-
-- `core` creates its root if needed. An existing root must be owned by your user with private permissions (normally mode 0700); its parent must already exist.
-- The coordinator discovers recordings in immediate child directories, including ones made with `start`. Damaged databases appear with an error in `sessions` and do not hide healthy recordings.
-- Worker status probes take at most 100 ms each, with a shared 500 ms budget per listing. A failed or skipped sample returns `connected: false` and a `connection_error`; that does not establish that the process exited. Heartbeats use the same budget, so stopped or busy workers do not force reconnects.
-- The coordinator holds a single-instance lock and never replaces a regular file at `core.sock`.
-
-### Restarts and creation
-
-- The coordinator can be killed and restarted with the same root while shells keep running. Attachments reconnect on their own, pin the recording identity and resume after their last fully applied event.
-- Initial attachment restores a binary snapshot, including unfinished parser input, then streams committed journal events. Archived events stay available to reconnecting clients. A stalled viewer never blocks the worker's recording.
-- `new --request-id UUID` deduplicates creation, including concurrent requests and coordinator restarts. If a response is lost, reuse the same ID. An existing but incomplete directory is reported for inspection and never starts another command.
 
 ## Limits
 
-Resource limits come from `ROOT/core.json`, read when `lc core` starts and by the window on launch. Omitted fields keep their default; unknown fields, or values outside their range, stop the coordinator with the file named. The coordinator passes its limits to the workers it starts, so both ends agree.
+Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by the window and every other `lc` command on launch, so a custom frame size applies to both ends. Omitted fields keep their default; unknown fields, or values outside their range, stop the core with the file named. The core passes its limits to the workers it starts. `lc status --json` prints the limits in force.
 
 ```json
 { "max_recordings": 4096, "response_frame": 33554432 }
@@ -59,13 +84,13 @@ Resource limits come from `ROOT/core.json`, read when `lc core` starts and by th
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `max_requests` | 256 | Short coordinator requests handled at once; extra connections are closed |
+| `max_requests` | 256 | Short core requests handled at once; extra connections are closed |
 | `max_attached` | 2048 | Attached panes streaming at once |
 | `max_recordings` | 4096 | Recordings under one root |
 | `viewer_queue_events` | 1024 | Journal events a recording's viewers may trail by before they resume from the journal; each event is at most 64 KiB and shared by all viewers, so the queue is bounded per recording, not per viewer |
 | `viewer_queue_bytes` | 16 MiB | Encoded event frames one recording's shared queue retains (at least 1 MiB); a frame is the event's JSON, several times its output bytes. Past it, events are announced without payload and viewers read them from the journal |
 | `memory_budget` | 0 | Payload all queues and cached snapshots retain together. 0 is one eighth of system memory, at least 256 MiB; otherwise at least 64 MiB. A snapshot over the budget is served uncached |
-| `tail_fallback_ms` | 250 | How long the coordinator waits before reading a recording's journal without a commit hint from its worker (25 to 60000). It only bounds the delay after a lost hint; a worker that sends no hints is polled every 25 ms |
+| `tail_fallback_ms` | 250 | How long the core waits before reading a recording's journal without a commit hint from its worker (25 to 60000). It only bounds the delay after a lost hint; a worker that sends no hints is polled every 25 ms |
 | `parser_threads` | 0 | Terminal-state rebuilds (ANSI/VT replay) run at once; 0 is half the CPUs, at least 2 |
 | `request_frame` | 16 MiB | Largest client request frame. A request has 250 ms for its header and first bytes plus 125 ms per MiB it claims (8 MiB/s), so 16 MiB gets 2.25 s; the buffer grows 64 KiB at a time as bytes arrive |
 | `response_frame` | 16 MiB | Largest response or update frame |
@@ -75,72 +100,51 @@ Resource limits come from `ROOT/core.json`, read when `lc core` starts and by th
 | `worker_config` | 64 KiB | Serialized command and directory a worker may be started with |
 | `max_replies` | 1 MiB | Terminal replies a worker queues for the program |
 
-Limits that change what a recording means (terminal size, image storage, output event size) are fixed in the engine and not configurable. `lc sessions`, `new` and `attach` read the same file from their root, so a custom frame size applies to both ends.
+Limits that change what a recording means (terminal size, image storage, output event size) are fixed in the engine and not configurable.
 
-## Direct worker controls
+## Session behavior
 
-```sh
-limora_live_root="$(mktemp -d)"
-lc start "$limora_live_root/session" -- /bin/sh
-printf 'pwd\n' | lc send "$limora_live_root/session"
-lc status "$limora_live_root/session"
-lc set-size "$limora_live_root/session" --cols 100 --rows 30
-lc show "$limora_live_root/session/session.db"
-lc terminate "$limora_live_root/session"
-```
-
-| Command | What it does | Notes |
-| --- | --- | --- |
-| `start DIR -- CMD` | Creates a private session directory and launches a worker in a separate OS session | Returns after its readiness receipt; the worker outlives the launcher |
-| `send DIR` | Sends stdin to the PTY | At most `max_input` bytes; records a request ID and delivery receipt; waits until the PTY has accepted nothing for 2 s, at most 30 s per input (the command allows 40 s) |
-| `input-receipt DIR UUID` | Shows a delivery receipt | For inspecting a send after a lost response |
-| `status DIR` | Shows the worker and recording state | Separates a connected worker from a recovered recording |
-| `set-size DIR --cols N --rows N` | Records the emulator resize and syncs the kernel PTY | Pending kernel changes stay visible in status |
-| `show DB` | Prints recovered terminal state as JSON | Works during recording |
-| `terminate DIR` | Kills the foreground process group and the original child group | Daemonized or unrelated processes are out of scope |
-
-### Behavior
-
-- `start` passes `--cwd`, `--cols` and `--rows` before `--`; arguments after `--` go straight to the program. With no command it uses `$SHELL`, falling back to `/bin/sh`. Existing session directories are never overwritten or restarted.
-- The directory holds `session.db`, `worker.sock` and `worker.log`. Its parent must exist and its socket path must fit the Unix socket length limit. The control protocol caps serialized command and directory configuration at 8 KiB.
-- `send` reports delivery explicitly, including partial and uncertain delivery. `written` means the PTY accepted the bytes, not that the program processed them. Use `--request-id UUID` to choose an ID; reusing one returns its existing receipt without resending. No input is retried, including after a worker crash.
+- Each session lives in its own folder under the root, named by its request id, holding `session.db`, `worker.sock` and `worker.log`. The core finds recordings in the root's immediate child folders.
+- Worker status probes take at most 100 ms each, with a shared 500 ms budget per listing. A failed or skipped sample shows the session as not connected, which does not establish that its process exited. Heartbeats use the same budget, so stopped or busy workers do not force reconnects.
+- Initial attachment restores a binary snapshot, including unfinished parser input, then streams committed journal events. Archived events stay available to reconnecting clients. A stalled viewer never blocks the worker's recording.
+- Input is disabled while an attachment is disconnected. The worker writes what the PTY accepts and keeps the rest queued until the PTY has accepted nothing of it for 2 seconds, or 30 seconds after it reached the front of the queue; no byte is written twice or resent. Later inputs wait behind it in order.
 - Terminal-generated column changes also reach the PTY. Query replies are sent only after the corresponding output commits. Size queries use current geometry at startup, after recovery and within batches that contain terminal-driven column changes. Clipboard writes get permission errors where the protocol supports acknowledgements; notifications stay disabled.
-- Persisted `last_process` information in `status` is historical evidence, not a liveness check. If a worker disappears, process liveness is reported as unknown. Read-only inspection never restarts a command.
 - Normal completion saves a final checkpoint and exit details. The original leader stays waitable until the session finishes, which keeps a safe group identity even when descendants hold the PTY open after it exits.
-- A writer lease stops offline mutation or a competing worker from interleaving events with the live owner. `show` and `verify` work during recording; offline recording, resizing, checkpointing and compaction need the lease, so run them after the worker exits.
-- Live storage failures pause consumption of new PTY output, keep the pending batch, and expose the error through `status`. Fixing storage resumes the batch without duplicating it. Termination stays available while paused.
+- A writer lease stops offline changes or a competing worker from interleaving events with the live owner. `recording show` and `recording verify` work during recording; recording, resizing, checkpointing and compacting a file need the lease, so run them after the worker exits.
+- Live storage failures pause consumption of new PTY output, keep the pending batch, and show the error in `info`. Fixing storage resumes the batch without duplicating it. Ending stays available while paused.
 - Final checkpoint and exit-metadata failures also pause and retry. The worker stays connected, keeps the observed exit code and publishes `exited` only after the final writes succeed; an already saved checkpoint is not written again.
 
-## Durable recordings
+## Recording files
+
+A recording is one SQLite file. These commands work on any of them, inside a session's folder or not, with no core.
 
 ```sh
-limora_demo_dir="$(mktemp -d)"
-lc init "$limora_demo_dir/session.db" --cols 80 --rows 24
-printf '\033[32mSaved terminal state\033[0m\r\n' |
-  lc record "$limora_demo_dir/session.db"
-lc checkpoint "$limora_demo_dir/session.db"
-lc resize "$limora_demo_dir/session.db" --cols 100 --rows 30
-lc compact "$limora_demo_dir/session.db"
-lc show "$limora_demo_dir/session.db"
-lc verify "$limora_demo_dir/session.db"
+demo="$(mktemp -d)/session.db"
+lc recording init "$demo" --size 80x24
+printf '\033[32mSaved terminal state\033[0m\r\n' | lc recording record "$demo"
+lc recording checkpoint "$demo"
+lc recording resize "$demo" 100x30
+lc recording compact "$demo"
+lc recording show "$demo"
+lc recording verify "$demo"
 ```
 
 - `record` reads raw output bytes from stdin. Each JSON receipt is flushed only after its SQLite transaction commits and the emulator applies the event.
 - `show` recovers terminal state as JSON, so stored escape sequences cannot run on the viewer's terminal.
-- `resize` changes the emulator only, not a PTY.
-- Stores use SQLite WAL mode with FULL synchronization. New database files are created exclusively with private permissions on Unix. Read and record commands never create a missing database, and `init` never overwrites an existing file.
+- `resize` changes the emulator only, not a PTY; use `lc resize` for a live session.
+- Stores use SQLite WAL mode with FULL synchronization. New files are created exclusively with private permissions on Unix. Only `init` creates a file, and it never overwrites one.
 - Writers hold an exclusive advisory file lease, with sequence checks as a second guard. Failed writes do not publish new terminal state.
 - Snapshots are checksummed and verified before the checkpoint commits. Recovery rejects corrupt state, sequence gaps, unknown schemas and incompatible codecs.
 - `verify` checks active and archived events and compares each retained snapshot's visible state, formatted modes and styles, and parser continuation against replay from the beginning. That comparison is not an exhaustive proof that every terminal feature is preserved.
 
 ## Compaction
 
-`compact` checkpoints current state, then losslessly archives events through the previous checkpoint.
+`lc recording compact` checkpoints current state, then losslessly archives events through the previous checkpoint.
 
 - It keeps the initial snapshot, the two newest checkpoints and the active journal suffix. With only the initial and current snapshots, nothing is archived yet.
 - Each archive block holds at most 16 events, gzip-compressed and checksummed. Original event bytes and checksums survive.
 - Archiving, source-event deletion and removal of older checkpoints happen in one transaction. History is verified before and after those changes, before commit.
-- The command returns the number of newly archived events and the cumulative archive sequence. Repeating it with no new checkpoints is safe.
+- It returns the number of newly archived events and the cumulative archive sequence. Repeating it with no new checkpoints is safe.
 - There is no automatic compaction or history deletion. Full-history verification can take time on large recordings, so compaction is an explicit maintenance operation.
 - New recordings use schema version 3 (process metadata and input receipts). Versions 1 and 2 stay readable and writable as offline recordings; explicit compaction upgrades version 1 to version 2 atomically. Live workers always create version 3. Older binaries reject unsupported schemas.
 - Compression frees database pages for reuse but does not necessarily shrink the file right away. Raw history stays recoverable independently of the newer snapshots.
