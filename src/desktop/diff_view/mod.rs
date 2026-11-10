@@ -767,7 +767,7 @@ fn counts(added: usize, removed: usize) -> Div {
 }
 
 /// A toolbar button with a word on it, lit while what it controls is on.
-fn pill(id: &'static str, text: &'static str, on: bool) -> Stateful<Div> {
+pub(super) fn pill(id: &'static str, text: &'static str, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()

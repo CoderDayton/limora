@@ -3,7 +3,7 @@
 //! Files are dragged wider or narrower by their inner edge.
 use super::{Shell, state};
 use crate::desktop::{
-    components::{icon_button, line, zpx},
+    components::{dismiss_layer, icon_button, line, zpx},
     theme::{self, color, size},
 };
 use gpui::{
@@ -194,13 +194,10 @@ impl Render for Shell {
                     || self.files_menu,
                 |shell| {
                     shell.child(
-                        deferred(
-                            div()
-                                .id("menu-backdrop")
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .on_click(cx.listener(|this, _, _, cx| {
+                        deferred({
+                            let shell = cx.entity().downgrade();
+                            dismiss_layer("menu-backdrop", move |_, cx| {
+                                let _ = shell.update(cx, |this, cx| {
                                     this.space_menu = None;
                                     this.tab_menu = None;
                                     this.session_menu = None;
@@ -208,8 +205,9 @@ impl Render for Shell {
                                     this.help_menu = false;
                                     this.files_menu = false;
                                     cx.notify();
-                                })),
-                        )
+                                });
+                            })
+                        })
                         .with_priority(1),
                     )
                 },

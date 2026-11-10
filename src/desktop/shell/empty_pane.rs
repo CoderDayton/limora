@@ -2,7 +2,7 @@
 //! menu picks what to run; only the default shell exists so far.
 use super::Shell;
 use crate::desktop::{
-    components::{empty, glyph, keep_focus, line, meta, zpx},
+    components::{dismiss_layer, empty, glyph, keep_focus, line, meta, zpx},
     paths,
     theme::{self, color, icon, size},
     workspace,
@@ -31,12 +31,13 @@ impl Shell {
             .bg(self.center_fill())
             // Under everything: with the menu open, a click elsewhere closes it.
             .when(self.launcher, |pane| {
-                pane.child(div().id("launcher-backdrop").absolute().inset_0().on_click(
-                    cx.listener(|this, _, _, cx| {
+                let shell = cx.entity().downgrade();
+                pane.child(dismiss_layer("launcher-backdrop", move |_, cx| {
+                    let _ = shell.update(cx, |this, cx| {
                         this.launcher = false;
                         cx.notify();
-                    }),
-                ))
+                    });
+                }))
             })
             .child(
                 empty(icon::TERMINAL, "No open tabs", hint)

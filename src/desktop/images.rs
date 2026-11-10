@@ -131,7 +131,7 @@ fn layout(
 }
 
 /// RGBA pixels as GPUI's image, which holds BGRA.
-fn render_image(width: u32, height: u32, rgba: &[u8]) -> Option<RenderImage> {
+pub(super) fn render_image(width: u32, height: u32, rgba: &[u8]) -> Option<RenderImage> {
     let mut bgra = rgba.to_vec();
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

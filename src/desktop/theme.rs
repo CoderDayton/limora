@@ -303,6 +303,8 @@ pub mod icon {
     pub const SPINNER: &str = "ui/spinner.svg";
     pub const PIN: &str = "ui/pin.svg";
     pub const DETACH: &str = "ui/detach.svg";
+    /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
+    pub const ZOOM_IN: &str = "ui/zoom-in.svg";
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";

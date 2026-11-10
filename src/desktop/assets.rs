@@ -86,6 +86,13 @@ const DRAWN: &[(&str, &[u8])] = &[
         "ui/detach.svg",
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/detach.svg")),
     ),
+    (
+        "ui/zoom-in.svg",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/ui/zoom-in.svg"
+        )),
+    ),
 ];
 
 pub(super) struct Assets;

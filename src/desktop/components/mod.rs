@@ -31,7 +31,7 @@ pub(super) use icon_button::icon_button;
 pub(super) use input::{Changed, Input, InputState, search_option_key, search_toggles};
 pub(super) use keep_focus::keep_focus;
 pub(super) use label::label;
-pub(super) use menu::{menu, menu_item, menu_separator};
+pub(super) use menu::{dismiss_layer, menu, menu_item, menu_separator};
 pub(super) use meta::meta;
 pub(super) use meter::meter;
 pub(super) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, modal_title};

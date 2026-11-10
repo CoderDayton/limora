@@ -8,6 +8,7 @@ use crate::desktop::{
     diff_view::{self, DiffView},
     file_view::{Dirtied, FileView},
     git_diff::Source,
+    image_view::{ImageView, is_image},
     open, paths,
     settings::Settings,
     theme::{self, color, icon, size},
@@ -41,13 +42,14 @@ pub(super) fn is_document(key: &str) -> bool {
 /// A file or diff tab's view, kept while any tab holds it.
 pub(super) struct FileTab {
     pub(super) view: Doc,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Clone)]
 pub(super) enum Doc {
     File(Entity<FileView>),
     Diff(Entity<DiffView>),
+    Image(Entity<ImageView>),
 }
 
 impl Doc {
@@ -55,13 +57,14 @@ impl Doc {
         match self {
             Doc::File(view) => view.clone().into(),
             Doc::Diff(view) => view.clone().into(),
+            Doc::Image(view) => view.clone().into(),
         }
     }
 
     pub(super) fn file(&self) -> Option<&Entity<FileView>> {
         match self {
             Doc::File(view) => Some(view),
-            Doc::Diff(_) => None,
+            Doc::Diff(_) | Doc::Image(_) => None,
         }
     }
 
@@ -74,6 +77,7 @@ impl Doc {
         match self {
             Doc::File(view) => view.read(cx).focused(window, cx),
             Doc::Diff(view) => view.read(cx).focused(window, cx),
+            Doc::Image(view) => view.read(cx).focused(window, cx),
         }
     }
 
@@ -84,6 +88,7 @@ impl Doc {
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             }
+            Doc::Image(view) => view.update(cx, |view, cx| view.focus(window, cx)),
         }
     }
 
@@ -91,6 +96,7 @@ impl Doc {
         match self {
             Doc::File(view) => view.update(cx, |view, cx| view.restyle(settings, window, cx)),
             Doc::Diff(view) => view.update(cx, |view, cx| view.restyle(settings, cx)),
+            Doc::Image(_) => {}
         }
     }
 }
@@ -117,13 +123,18 @@ impl Shell {
         if let Some(tab) = self.editors.get(key) {
             return Some(tab.view.clone());
         }
-        let (view, subscriptions) = if let Some(path) = file_path(key) {
+        let (view, subscriptions) = if let Some(path) = file_path(key).filter(|p| is_image(p)) {
+            let path = path.to_owned();
+            let view = cx.new(|cx| ImageView::new(path, window, cx));
+            let commands = self.follow_commands(key, &view, window, cx);
+            (Doc::Image(view), vec![commands])
+        } else if let Some(path) = file_path(key) {
             let path = path.to_owned();
             let view = cx.new(|cx| FileView::new(path, &self.settings, window, cx));
             // Only the unsaved marker in the chrome follows the file.
             let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
             let commands = self.follow_commands(key, &view, window, cx);
-            (Doc::File(view), [commands, dirtied])
+            (Doc::File(view), vec![commands, dirtied])
         } else {
             let (cwd, source) = diff_view::parse_key(key)?;
             let cwd = cwd.to_owned();
@@ -132,7 +143,7 @@ impl Shell {
                 this.edit_file(link.clone(), window, cx)
             });
             let commands = self.follow_commands(key, &view, window, cx);
-            (Doc::Diff(view), [commands, opens])
+            (Doc::Diff(view), vec![commands, opens])
         };
         self.editors.insert(
             key.to_owned(),
@@ -213,7 +224,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.text("files.open_in") == "command" {
+        if self.settings.text("files.open_in") == "command" && !is_image(&link.path) {
             let template = self.settings.text("files.editor");
             match open::in_editor(&template, &link.path, link.line, link.column) {
                 Ok(true) => {}

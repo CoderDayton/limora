@@ -10,6 +10,7 @@ mod fonts;
 mod git_diff;
 mod git_log;
 mod glyphs;
+mod image_view;
 mod images;
 mod input;
 mod link_input;

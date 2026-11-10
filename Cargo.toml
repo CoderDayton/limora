@@ -35,7 +35,7 @@ flate2 = "1"
 # `png` decodes Kitty graphics PNGs, with the png crate GPUI already builds.
 ghostty-vt = { version = "=0.8.0", features = ["png"] }
 # GPUI's image type; the same version GPUI builds, for drawing Kitty images.
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "dds"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

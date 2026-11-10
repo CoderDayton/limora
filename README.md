@@ -194,6 +194,15 @@ bar fixed along the bottom edge.
   in place. It follows `cd` within about a quarter second and switches with the
   focused pane.
   Ctrl+Shift+B hides the sidebar.
+- **Images** (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS) open in a
+  viewer tab instead of the text editor. The wheel zooms around the pointer,
+  dragging pans, and double-click toggles real size and fit; `+`, `-`, `0`/`F`
+  (fit), `1` (real size), arrows, `B` (background) and Ctrl+C work from the
+  keyboard. The status bar shows size, format, colour depth and file size,
+  and the coordinates and colour under the pointer. Photos turn by their EXIF
+  orientation, and the tab reloads when the file changes. The `…` menu opens the
+  containing folder or the default app, copies the image or its path, and
+  reloads. Only the first frame of an animated GIF shows; SVG opens as text.
 - **Zoom** scales the whole interface except terminal text: Ctrl+= / Ctrl+-
   when focus is outside the terminal (click the sidebar or a panel first;
   inside the terminal those keys go to the program). Zoom is remembered per
