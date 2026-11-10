@@ -4,7 +4,7 @@
 
 # Limora
 
-A desktop workspace for terminals and coding agents, built on a core that keeps terminal state durable.
+Native desktop workspace for coding agents: close the window, the terminals keep running.
 
 </div>
 
