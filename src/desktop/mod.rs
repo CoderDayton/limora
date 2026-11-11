@@ -930,6 +930,8 @@ pub(super) struct OpenFile {
     pub path: PathBuf,
     pub line: Option<u32>,
     pub column: Option<u32>,
+    /// Exclusive end column for a selection on the same line, in characters.
+    pub end_column: Option<u32>,
 }
 
 impl gpui::EventEmitter<OpenFile> for TerminalView {}

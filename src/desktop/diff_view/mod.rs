@@ -273,6 +273,7 @@ impl DiffView {
             path,
             line,
             column: None,
+            end_column: None,
         });
     }
 

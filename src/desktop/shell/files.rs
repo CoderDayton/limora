@@ -482,6 +482,7 @@ impl Shell {
                         path: path.clone(),
                         line: None,
                         column: None,
+                        end_column: None,
                     };
                     this.edit_file(link, window, cx)
                 }))

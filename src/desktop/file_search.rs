@@ -4,6 +4,7 @@
 use super::editor::core::search::{Matcher, SearchOptions};
 use std::{
     fs,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -47,6 +48,8 @@ pub struct Hit {
     pub folder: String,
     /// The matching line's number and its text, for a contents search.
     pub line: Option<(usize, String)>,
+    /// Original matching columns, 1-based characters; independent of the snippet.
+    pub columns: Option<Range<u32>>,
 }
 
 /// The query's text compiled with its switches; `None` for blank text, the
@@ -120,24 +123,25 @@ fn file_hits(root: &Path, path: PathBuf, name: String, mode: Mode, text: &Matche
         .parent()
         .map(|parent| relative(root, parent))
         .unwrap_or_default();
-    let hit = |line| Hit {
+    let hit = |line, columns| Hit {
         path: path.clone(),
         name: name.clone(),
         folder: folder.clone(),
         line,
+        columns,
     };
     match mode {
         Mode::Names => {
             let shown = Path::new(&folder).join(&name);
             if text.first(&shown.to_string_lossy()).is_some() {
-                vec![hit(None)]
+                vec![hit(None, None)]
             } else {
                 Vec::new()
             }
         }
         Mode::Contents => matching_lines(&path, text)
             .into_iter()
-            .map(|line| hit(Some(line)))
+            .map(|(number, snippet, columns)| hit(Some((number, snippet)), Some(columns)))
             .collect(),
     }
 }
@@ -155,7 +159,7 @@ fn finish(mut hits: Vec<Hit>, mode: Mode, text: &Matcher) -> Vec<Hit> {
 /// Up to a few lines of a text file matching `text`, numbered from 1, each
 /// cut down to a snippet around the match. Binary, huge and unreadable files
 /// have none.
-fn matching_lines(path: &Path, text: &Matcher) -> Vec<(usize, String)> {
+fn matching_lines(path: &Path, text: &Matcher) -> Vec<(usize, String, Range<u32>)> {
     const PER_FILE: usize = 5;
     let Ok(meta) = fs::metadata(path) else {
         return Vec::new();
@@ -175,9 +179,13 @@ fn matching_lines(path: &Path, text: &Matcher) -> Vec<(usize, String)> {
     content
         .lines()
         .enumerate()
-        .filter(|(_, line)| text.first(line).is_some())
+        .filter_map(|(index, line)| {
+            let found = text.first(line)?;
+            let start = line[..found.start].chars().count() as u32 + 1;
+            let end = start + line[found.start..found.end].chars().count() as u32;
+            Some((index + 1, snippet(line.trim(), text), start..end))
+        })
         .take(PER_FILE)
-        .map(|(index, line)| (index + 1, snippet(line.trim(), text)))
         .collect()
 }
 
@@ -301,6 +309,28 @@ mod tests {
             .collect();
         found.sort();
         assert_eq!(found, [("README.md", 1), ("main.rs", 2)]);
+    }
+
+    #[test]
+    fn contents_keep_original_character_columns_when_snippets_are_trimmed() {
+        let root = tempfile::tempdir().unwrap();
+        let line = format!("    {}éNeedle tail", "界".repeat(60));
+        fs::write(
+            root.path().join("match.txt"),
+            format!("first\r\n{line}\r\n"),
+        )
+        .unwrap();
+        let mut q = query(Mode::Contents, "éN[a-z]+");
+        q.options.regex = true;
+        let hits = search(root.path(), &q);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].columns, Some(65..72));
+        let (number, snippet) = hits[0].line.as_ref().unwrap();
+        assert_eq!(*number, 2);
+        assert!(snippet.starts_with('…'));
+        assert!(snippet.contains("éNeedle"));
+        let names = search(root.path(), &query(Mode::Names, "match"));
+        assert!(names[0].line.is_none() && names[0].columns.is_none());
     }
 
     #[test]

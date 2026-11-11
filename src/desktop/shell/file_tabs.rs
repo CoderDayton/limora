@@ -264,16 +264,24 @@ impl Shell {
             cx.notify();
             return;
         }
-        self.open_file(&link.path, link.line, link.column, window, cx);
+        self.open_file(
+            &link.path,
+            link.line,
+            link.column,
+            link.end_column,
+            window,
+            cx,
+        );
     }
 
     /// Open a file in a tab of the space being shown, or focus the tab that
-    /// has it, and put the caret at `line` and `column`.
+    /// has it, and put the caret or selection at the requested columns.
     pub(super) fn open_file(
         &mut self,
         path: &Path,
         line: Option<u32>,
         column: Option<u32>,
+        end_column: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -283,8 +291,11 @@ impl Shell {
         if let (Some(line), Some(view)) =
             (line, self.editors.get(&key).and_then(|tab| tab.view.file()))
         {
-            view.update(cx, |view, cx| view.go_to(line, column, window, cx));
+            view.update(cx, |view, cx| {
+                view.go_to(line, column, end_column, window, cx)
+            });
         }
+        self.focus_pane(window, cx);
     }
 
     /// Whether a file pane has unsaved edits.

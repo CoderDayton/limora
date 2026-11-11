@@ -126,6 +126,7 @@ impl TerminalView {
                 path: path.clone(),
                 line: *line,
                 column: *column,
+                end_column: None,
             }),
         }
         cx.notify();

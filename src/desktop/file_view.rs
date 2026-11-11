@@ -55,7 +55,7 @@ pub(super) struct FileView {
     content: Content,
     disk: Option<Disk>,
     /// Where the caret goes once the file has loaded.
-    pending: Option<(u32, Option<u32>)>,
+    pending: Option<(u32, Option<u32>, Option<u32>)>,
     /// Where the tab was left, applied once the file has loaded.
     restore: Option<Place>,
     /// The file changed on disk while this tab had unsaved edits.
@@ -199,21 +199,23 @@ impl FileView {
         });
     }
 
-    /// Put the caret on a 1-based line and column, now or once loaded.
+    /// Put the caret or selection on 1-based character columns, now or once loaded.
     pub(super) fn go_to(
         &mut self,
         line: u32,
         column: Option<u32>,
+        end_column: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Content::Ready(editor) = &self.content else {
-            self.pending = Some((line, column));
+            self.pending = Some((line, column, end_column));
             return;
         };
         editor.update(cx, |editor, cx| {
-            let byte = byte_at(editor.text(), line, column);
-            let _ = editor.set_selections(vec![Selection::caret(byte)], window, cx);
+            let anchor = byte_at(editor.text(), line, column);
+            let head = end_column.map_or(anchor, |end| byte_at(editor.text(), line, Some(end)));
+            let _ = editor.set_selections(vec![Selection { anchor, head }], window, cx);
         });
     }
 
@@ -290,8 +292,8 @@ impl FileView {
         if let Some(place) = self.restore.take() {
             self.restore(place, window, cx);
         }
-        if let Some((line, column)) = self.pending.take() {
-            self.go_to(line, column, window, cx);
+        if let Some((line, column, end_column)) = self.pending.take() {
+            self.go_to(line, column, end_column, window, cx);
         }
         if had_focus {
             self.focus(window, cx);
@@ -677,6 +679,47 @@ fn line_column(text: &Rope, byte: usize) -> (u32, u32) {
 mod tests {
     // Not a glob: gpui's `test` macro would shadow the std one.
     use super::{Path, Result, Rope, byte_at, language, line_column, read_text, write_text};
+
+    #[gpui::test]
+    fn match_selection_survives_loading_and_moves_in_an_open_file(cx: &mut gpui::TestAppContext) {
+        use super::{FileView, Place, Settings};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("match.txt");
+        std::fs::write(&path, "first\r\n    界éNeedle tail\r\nlast").unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = FileView::new(path.clone(), &Settings::default(), window, cx);
+            view.restore(
+                Place {
+                    line: 3,
+                    column: 1,
+                    top: 0.,
+                },
+                window,
+                cx,
+            );
+            view.go_to(1, Some(1), Some(3), window, cx);
+            // A newer click while loading replaces the previous request.
+            view.go_to(2, Some(6), Some(13), window, cx);
+            view
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let editor = view.editor().unwrap().read(cx);
+                assert_eq!(editor.selected_text().as_deref(), Some("éNeedle"));
+                view.go_to(3, Some(2), Some(5), window, cx);
+                assert_eq!(
+                    view.editor().unwrap().read(cx).selected_text().as_deref(),
+                    Some("ast")
+                );
+                view.go_to(1, None, None, window, cx);
+                assert_eq!(
+                    view.editor().unwrap().read(cx).selections(),
+                    &[super::Selection::caret(0)]
+                );
+            });
+        });
+    }
 
     #[test]
     fn lines_and_columns_land_on_their_byte() {

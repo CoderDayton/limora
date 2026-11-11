@@ -4,6 +4,7 @@
 //! for a contents search.
 use super::Shell;
 use crate::desktop::{
+    OpenFile,
     components::{
         Changed, Input, InputState, SNAPPY, chevron, glyph, icon_button, lit, meta, mix,
         search_option_key, search_toggles, tip, zpx,
@@ -320,14 +321,21 @@ impl Shell {
         ];
         for (index, group) in files.into_iter().enumerate() {
             match self.find.query.mode {
-                Mode::Names => rows.push(self.name_hit(index, &group[0], text)),
+                Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
                 Mode::Contents => rows.extend(self.content_hits(index, group, text, cx)),
             }
         }
         rows
     }
 
-    fn name_hit(&self, index: usize, hit: &Hit, text: Option<&Matcher>) -> AnyElement {
+    fn name_hit(
+        &self,
+        index: usize,
+        hit: &Hit,
+        text: Option<&Matcher>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let link = hit_link(hit);
         div()
             .id(("name-hit", index))
             .mx(zpx(6.))
@@ -346,6 +354,10 @@ impl Shell {
             ))
             .child(marked(&hit.name, text, theme::TEXT))
             .child(folder_label(&hit.folder))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.edit_file(link.clone(), window, cx);
+            }))
             .into_any_element()
     }
 
@@ -413,6 +425,7 @@ impl Shell {
         }
         rows.extend(group.iter().enumerate().filter_map(|(at, hit)| {
             let (number, line) = hit.line.as_ref()?;
+            let link = hit_link(hit);
             Some(
                 div()
                     .id(SharedString::from(format!("line-hit-{index}-{at}")))
@@ -437,6 +450,10 @@ impl Shell {
                             .child(number.to_string()),
                     )
                     .child(marked(line, text, theme::SUBTLE))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_file(link.clone(), window, cx);
+                    }))
                     .into_any_element(),
             )
         }));
@@ -481,5 +498,15 @@ fn marked(line: &str, text: Option<&Matcher>, tint: u32) -> Div {
             )
             .child(div().flex_none().child(line[end..].to_owned())),
         None => row.child(div().flex_none().child(line.to_owned())),
+    }
+}
+
+/// Open the original match, whose columns do not include snippet trimming.
+fn hit_link(hit: &Hit) -> OpenFile {
+    OpenFile {
+        path: hit.path.clone(),
+        line: hit.line.as_ref().map(|(number, _)| *number as u32),
+        column: hit.columns.as_ref().map(|columns| columns.start),
+        end_column: hit.columns.as_ref().map(|columns| columns.end),
     }
 }
