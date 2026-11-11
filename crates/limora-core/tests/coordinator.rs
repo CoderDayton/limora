@@ -1254,6 +1254,28 @@ fn lc_json(root: &Path, args: &[&str]) -> Result<Value> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn core_lock_is_found_on_the_project_filesystem() -> Result<()> {
+    // /tmp is often tmpfs and misses Btrfs subvolume device remapping.
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let file = std::fs::File::create(root.path().join("core.lock"))?;
+    file.lock()?;
+    assert_eq!(
+        limora_core::cli::service::running(root.path())?,
+        Some(std::process::id())
+    );
+    drop(file);
+    assert_eq!(limora_core::cli::service::running(root.path())?, None);
+    let first = lc_json(root.path(), &["restart"])?;
+    let second = lc_json(root.path(), &["restart"])?;
+    assert_eq!(second["restarted"], true);
+    assert_ne!(first["pid"], second["pid"]);
+    assert_eq!(lc_json(root.path(), &["stop"])?["stopped"], second["pid"]);
+    Ok(())
+}
+
+#[test]
 fn stop_and_restart_keep_sessions_running() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;

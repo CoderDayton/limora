@@ -742,13 +742,22 @@ pub mod service {
         let Ok(file) = std::fs::File::open(&lock) else {
             return Ok(None);
         };
-        if file.try_lock().is_ok() {
-            return Ok(None);
-        }
         let metadata = file.metadata()?;
-        holder(metadata.dev(), metadata.ino())?
-            .map(Some)
-            .with_context(|| format!("{} is locked, but by no process found", lock.display()))
+        let deadline = Instant::now() + Duration::from_millis(100);
+        loop {
+            if file.try_lock().is_ok() {
+                return Ok(None);
+            }
+            if let Some(pid) = holder(metadata.dev(), metadata.ino())? {
+                return Ok(Some(pid));
+            }
+            // During exit /proc can lose the holder's descriptors before
+            // the kernel releases its lock. Let that transition finish.
+            if Instant::now() >= deadline {
+                bail!("{} is locked, but by no process found", lock.display());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The pid holding a flock on the file with this device and inode, from
@@ -761,12 +770,45 @@ pub mod service {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let id: Vec<&str> = fields.get(5)?.split(':').collect();
             let [maj, min, ino] = id[..] else { return None };
-            let same = fields.get(1) == Some(&"FLOCK")
-                && u64::from_str_radix(maj, 16).ok()? == major
-                && u64::from_str_radix(min, 16).ok()? == minor
-                && ino.parse::<u64>().ok()? == inode;
-            same.then(|| fields.get(4)?.parse().ok()).flatten()
+            if fields.get(1) != Some(&"FLOCK") || ino.parse::<u64>().ok()? != inode {
+                return None;
+            }
+            let pid = fields.get(4)?.parse().ok()?;
+            let same_device = u64::from_str_radix(maj, 16).ok()? == major
+                && u64::from_str_radix(min, 16).ok()? == minor;
+            (same_device || mapped_holder(pid, device, inode, &fields)).then_some(pid)
         }))
+    }
+
+    /// Btrfs subvolumes can report a different st_dev from the superblock
+    /// device in /proc/locks. Confirm both the file identity and the lock on
+    /// the holder's descriptor before accepting such a device mismatch.
+    #[cfg(target_os = "linux")]
+    fn mapped_holder(pid: u32, device: u64, inode: u64, lock: &[&str]) -> bool {
+        let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let Ok(metadata) = std::fs::metadata(entry.path()) else {
+                return false;
+            };
+            if metadata.dev() != device || metadata.ino() != inode {
+                return false;
+            }
+            let Ok(info) = std::fs::read_to_string(
+                Path::new(&format!("/proc/{pid}/fdinfo")).join(entry.file_name()),
+            ) else {
+                return false;
+            };
+            info.lines().any(|line| {
+                line.strip_prefix("lock:").is_some_and(|description| {
+                    description
+                        .split_whitespace()
+                        .skip(1)
+                        .eq(lock.iter().copied().skip(1))
+                })
+            })
+        })
     }
 
     #[cfg(not(target_os = "linux"))]
