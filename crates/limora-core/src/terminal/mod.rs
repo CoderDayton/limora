@@ -9,6 +9,7 @@ pub mod surface;
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
+use ghostty_vt::style::RgbColor;
 use ghostty_vt::terminal::{
     ClipboardWritePolicy, CompressionActivity, CompressionMode, CompressionResult, Mode, Point,
     PointCoordinate,
@@ -18,6 +19,8 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum output batch accepted as one durable event.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+pub const DEFAULT_FOREGROUND: u32 = 0xe2e3e8;
+pub const DEFAULT_BACKGROUND: u32 = 0x1d1e22;
 const CONTINUATION_BYTES: usize = 65 * 1024 * 1024;
 const MAX_CELLS: u32 = 1_000_000;
 /// Kitty images kept per terminal, and the largest one accepted, as Orca.
@@ -441,6 +444,13 @@ fn png_decoder() -> Result<()> {
 }
 
 fn configure(terminal: &mut Terminal) -> Result<Size> {
+    // Applications query these colors even when no desktop viewer is attached.
+    if terminal.default_fg_color()?.is_none() {
+        terminal.set_default_fg_color(Some(rgb8(DEFAULT_FOREGROUND)))?;
+    }
+    if terminal.default_bg_color()?.is_none() {
+        terminal.set_default_bg_color(Some(rgb8(DEFAULT_BACKGROUND)))?;
+    }
     // Clipboard effects are unsupported. Deny at the protocol boundary so
     // acknowledged writes receive EPERM rather than a misleading DONE reply.
     terminal.set_clipboard_write_policy(ClipboardWritePolicy::Deny);
@@ -454,6 +464,14 @@ fn configure(terminal: &mut Terminal) -> Result<Size> {
     terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
     terminal.set_apc_max_bytes_kitty(Some(IMAGE_MAX_BYTES))?;
     refresh_geometry(terminal, (0, 0))
+}
+
+const fn rgb8(value: u32) -> RgbColor {
+    RgbColor {
+        r: (value >> 16) as u8,
+        g: (value >> 8) as u8,
+        b: value as u8,
+    }
 }
 
 fn refresh_geometry(terminal: &mut Terminal, cell: (u32, u32)) -> Result<Size> {
@@ -483,6 +501,27 @@ pub struct TerminalView {
 mod tests {
     use super::*;
     use ghostty_vt::terminal::Mode;
+
+    #[test]
+    fn terminal_color_queries_report_defaults_and_preserve_program_overrides() -> Result<()> {
+        let mut engine = Engine::new(Size::new(80, 24)?)?;
+        let query = Event::Output(b"\x1b]10;?\x07\x1b]11;?\x07".to_vec());
+        let defaults = engine.apply_live(&query)?.replies.concat();
+        assert_eq!(
+            defaults,
+            b"\x1b]10;rgb:e2e2/e3e3/e8e8\x07\x1b]11;rgb:1d1d/1e1e/2222\x07"
+        );
+
+        engine.apply(&Event::Output(b"\x1b]11;#123456\x07".to_vec()))?;
+        let mut restored = Engine::restore(&engine.snapshot()?)?;
+        assert_eq!(
+            restored.apply_live(&query)?.replies.concat(),
+            b"\x1b]10;rgb:e2e2/e3e3/e8e8\x07\x1b]11;rgb:1212/3434/5656\x07"
+        );
+        restored.apply(&Event::Output(b"\x1b]111\x07".to_vec()))?;
+        assert_eq!(restored.apply_live(&query)?.replies.concat(), defaults);
+        Ok(())
+    }
 
     #[test]
     fn size_reports_work_on_creation_and_after_restore_without_resetting_modes() -> Result<()> {

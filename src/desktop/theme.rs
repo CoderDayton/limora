@@ -2,6 +2,7 @@
 //! Herdr's blue-gray and lavender base, the teaching session's type and one warm
 //! accent, and Orca's file-panel badges.
 use crate::terminal::surface::Colors;
+use crate::terminal::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND};
 use ghostty_vt::style::RgbColor;
 use gpui::{Hsla, rgb};
 
@@ -21,7 +22,7 @@ pub const ICONS: &str = "Symbols Nerd Font";
 pub const CHROME: u32 = 0x111215;
 pub const APP: u32 = 0x131417;
 pub const PANE: u32 = 0x18191c;
-pub const BACKDROP: u32 = 0x1d1e22;
+pub const BACKDROP: u32 = DEFAULT_BACKGROUND;
 pub const RAISED: u32 = 0x232429;
 /// A notch brighter than it would be at 1.5px, since borders are now 1px.
 pub const BORDER: u32 = 0x34353c;
@@ -247,8 +248,8 @@ const fn rgb8(value: u32) -> RgbColor {
 /// Soft pastel defaults. Programs that set their own colours still win.
 pub fn terminal_colors() -> Colors {
     Colors {
-        foreground: rgb8(0xe2e3e8),
-        background: rgb8(PANE),
+        foreground: rgb8(DEFAULT_FOREGROUND),
+        background: rgb8(DEFAULT_BACKGROUND),
         cursor: rgb8(0xc7bbff),
         ansi: [
             rgb8(0x2a2b30),
