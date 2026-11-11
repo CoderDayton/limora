@@ -1,4 +1,5 @@
 //! Optional native GPUI desktop, attached to the independent core.
+mod agent_hooks;
 mod assets;
 mod components;
 mod diff_view;
@@ -1100,6 +1101,18 @@ pub fn launch_space(root: &Path, folder: &Path, home: Option<&Path>) -> Result<s
 /// answers.
 pub fn show_folder(root: &Path, folder: &Path) -> bool {
     shell::hand_off(root, &shell::Message::Folder(folder.to_owned()))
+}
+
+/// Bring back the saved layout's sessions whose workers died, such as with
+/// a reboot, in their own panes. Only while no window is open.
+pub fn revive_saved(root: &Path) {
+    shell::revive_saved(root)
+}
+
+/// Keep the agents' session hooks as the setting says, off the caller's
+/// thread.
+pub fn sync_agent_hooks() {
+    agent_hooks::apply(settings::load().flag("agents.resume"));
 }
 
 /// The live session a new window should open for `folder`; `None` when a

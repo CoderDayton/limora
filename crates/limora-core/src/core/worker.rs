@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Session;
+use super::agents::{self, Conversation};
 use crate::limits::limits;
 use crate::terminal::{
     Event, Size,
@@ -99,6 +100,18 @@ pub(super) const COMPRESS_IDLE: Duration = Duration::from_secs(2);
 /// Status changes alone save at most this often, so a program reporting in a
 /// tight loop costs at most 10 commits a second.
 const STATUS_SAVE: Duration = Duration::from_millis(100);
+/// How often, at most, to note the program in front, its folder and its
+/// agent report while output flows.
+const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+/// A revived shell gets its typed command once it printed and went quiet
+/// this long, at its first prompt mark, or after [`TYPE_CAP`].
+const TYPE_QUIET: Duration = Duration::from_millis(300);
+const TYPE_CAP: Duration = Duration::from_secs(5);
+/// Leaves whatever modes the dead program had on before the banner. The
+/// screen switch is 1047, not 1049, which would move the cursor back over
+/// the history.
+const REVIVE_RESET: &str = "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\
+    \x1b[?1004l\x1b[?2004l\x1b[?2026l\x1b[?1l\x1b>\x1b[=0u\x1b[?25h\x1b[0m";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Runtime {
@@ -118,10 +131,37 @@ struct Runtime {
     /// conversation title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     title: String,
+    /// The program last seen in front, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    foreground: Option<String>,
+    /// The shell's folder when last seen; it follows `cd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory: Option<PathBuf>,
+    /// The conversation the agent in front last reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<Conversation>,
 }
 
-/// Create a private session directory and wait for the detached worker's receipt.
-pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>) -> Result<Value> {
+/// A session that continues an earlier one's recording.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Seed {
+    /// The earlier session's folder.
+    pub from: PathBuf,
+    /// Printed under the earlier history.
+    pub banner: String,
+    /// Typed into the program once it is ready.
+    pub typed: Option<String>,
+}
+
+/// Create a private session directory and wait for the detached worker's
+/// receipt, continuing `seed`'s recording when given.
+pub fn launch(
+    directory: &Path,
+    cwd: &Path,
+    size: Size,
+    mut command: Vec<String>,
+    seed: Option<&Seed>,
+) -> Result<Value> {
     size.validate()?;
     let cwd = cwd.canonicalize().context("resolve working directory")?;
     ensure!(cwd.is_dir(), "working directory is not a directory");
@@ -130,7 +170,7 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
     }
     ensure!(!command[0].is_empty(), "empty command");
     ensure!(
-        serde_json::to_vec(&(&cwd, &command))?.len() <= limits().worker_config,
+        serde_json::to_vec(&(&cwd, &command, seed))?.len() <= limits().worker_config,
         "worker command and directory exceed the {}-byte control-message budget (raise worker_config in core.json)",
         limits().worker_config
     );
@@ -157,7 +197,8 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
         .create_new(true)
         .mode(0o600)
         .open(directory.join("worker.log"))?;
-    let mut child = Command::new(own_executable()?)
+    let mut worker = Command::new(own_executable()?);
+    worker
         .arg("_worker")
         .arg(&directory)
         .arg("--cwd")
@@ -165,7 +206,15 @@ pub fn launch(directory: &Path, cwd: &Path, size: Size, mut command: Vec<String>
         .arg("--cols")
         .arg(size.cols.to_string())
         .arg("--rows")
-        .arg(size.rows.to_string())
+        .arg(size.rows.to_string());
+    if let Some(seed) = seed {
+        worker.arg("--seed").arg(&seed.from);
+        worker.arg("--banner").arg(&seed.banner);
+        if let Some(typed) = &seed.typed {
+            worker.arg("--type").arg(typed);
+        }
+    }
+    let mut child = worker
         .arg("--")
         .args(&command)
         .env(crate::limits::ENV, crate::limits::to_env())
@@ -222,10 +271,25 @@ pub fn status(directory: &Path) -> Result<Value> {
     }
 }
 
-pub fn run(directory: &Path, cwd: &Path, size: Size, command: Vec<String>) -> Result<()> {
+pub fn run(
+    directory: &Path,
+    cwd: &Path,
+    size: Size,
+    command: Vec<String>,
+    seed: Option<Seed>,
+) -> Result<()> {
     nix::unistd::setsid().context("detach worker from launcher session")?;
     ensure!(!command.is_empty(), "worker requires a command");
-    let mut session = Session::create(&directory.join(DATABASE), size)?;
+    let path = directory.join(DATABASE);
+    let mut session = match &seed {
+        Some(seed) => {
+            let mut session = Session::create_from(&path, &seed.from.join(DATABASE), size)?;
+            let banner = format!("{REVIVE_RESET}\r\n\x1b[2m── {} ──\x1b[0m\r\n", seed.banner);
+            session.append(Event::Output(banner.into_bytes()))?;
+            session
+        }
+        None => Session::create(&path, size)?,
+    };
     let mut runtime = Runtime {
         phase: "starting".into(),
         command: command.clone(),
@@ -238,9 +302,13 @@ pub fn run(directory: &Path, cwd: &Path, size: Size, command: Vec<String>) -> Re
         resize_pending: false,
         status: Records::default(),
         title: String::new(),
+        foreground: None,
+        directory: None,
+        agent: None,
     };
     session.set_runtime(&runtime)?;
-    let result = run_inner(directory, &mut session, &mut runtime, size);
+    let typed = seed.and_then(|seed| seed.typed).map(String::into_bytes);
+    let result = run_inner(directory, &mut session, &mut runtime, size, typed);
     if let Err(error) = &result {
         runtime.phase = "failed".into();
         runtime.error = Some(format!("{error:#}"));
@@ -254,6 +322,7 @@ fn run_inner(
     session: &mut Session,
     runtime: &mut Runtime,
     size: Size,
+    typed: Option<Vec<u8>>,
 ) -> Result<()> {
     let listener = UnixListener::bind(directory.join("worker.sock"))?;
     let _socket = SocketGuard(directory.join("worker.sock"));
@@ -273,6 +342,8 @@ fn run_inner(
     command.args(&runtime.command[1..]);
     command.cwd(&runtime.cwd);
     command.env("TERM", "xterm-256color");
+    // Agent hooks report their conversation here (see `agents`).
+    command.env(agents::SESSION_VAR, directory);
     // Whatever launched the worker may itself run inside another Claude Code
     // session; its markers must not leak into the shells started here.
     for name in INHERITED_SESSION_VARS {
@@ -335,6 +406,17 @@ fn run_inner(
         uncompressed: 0,
         output_at: Instant::now(),
         hint: Hinter::new(directory),
+        report: directory.join(agents::REPORT),
+        report_seen: None,
+        agent_leader: None,
+        sample_due: true,
+        sampled: Instant::now(),
+        typing: typed.map(|bytes| TypeAhead {
+            bytes,
+            since: Instant::now(),
+            printed: false,
+            prompted: false,
+        }),
     };
     owner.serve()
 }
@@ -382,6 +464,28 @@ struct Owner<'a> {
     /// When output was last applied.
     output_at: Instant,
     hint: Hinter,
+    /// Where agent hooks write their report.
+    report: PathBuf,
+    /// The report's modification time, and the program in front, when
+    /// last read.
+    report_seen: Option<(SystemTime, u32)>,
+    /// The program in front whose conversation `runtime.agent` holds.
+    agent_leader: Option<u32>,
+    /// Output arrived since the last sample.
+    sample_due: bool,
+    sampled: Instant,
+    /// A revived session's command, until it is typed.
+    typing: Option<TypeAhead>,
+}
+
+/// Bytes to type once the program is ready, for a revived session.
+struct TypeAhead {
+    bytes: Vec<u8>,
+    since: Instant,
+    /// The program printed something since it started.
+    printed: bool,
+    /// A shell prompt mark was seen.
+    prompted: bool,
 }
 
 /// Tells the coordinator, after a commit, which recording to read. A hint
@@ -647,6 +751,10 @@ impl Owner<'_> {
             self.output_at = Instant::now();
             self.pending_output = None;
             self.hint.send();
+            self.sample_due = true;
+            if let Some(typing) = &mut self.typing {
+                typing.printed = true;
+            }
             self.signals(live.signals);
             if live.title != self.runtime.title {
                 self.runtime.title = live.title;
@@ -661,6 +769,8 @@ impl Owner<'_> {
             }
         }
         self.check_reporter();
+        self.sample();
+        self.type_ahead();
         self.sync_size()?;
         if !self.replies.is_empty() && !self.eof && self.pending_input.is_empty() {
             let bytes = self.replies.make_contiguous();
@@ -726,6 +836,9 @@ impl Owner<'_> {
                     self.runtime.status.apply(report, unix_millis())
                 }
                 status::Signal::Prompt => {
+                    if let Some(typing) = &mut self.typing {
+                        typing.prompted = true;
+                    }
                     self.reporters.clear();
                     self.seen_group.store(0, Ordering::Relaxed);
                     self.runtime.status.program_ended()
@@ -757,6 +870,105 @@ impl Owner<'_> {
         for id in gone {
             self.reporters.remove(&id);
             self.status_dirty |= self.runtime.status.ended(&id);
+        }
+    }
+
+    /// Note the program in front, the shell's folder and a new agent
+    /// report, at most once a [`SAMPLE_EVERY`] while output flows. They say
+    /// what to bring back if the worker dies with the machine.
+    fn sample(&mut self) {
+        if !self.sample_due || self.sampled.elapsed() < SAMPLE_EVERY || self.exited {
+            return;
+        }
+        self.sample_due = false;
+        self.sampled = Instant::now();
+        let leader = self
+            .master
+            .process_group_leader()
+            .and_then(|group| u32::try_from(group).ok())
+            .filter(|group| *group > 0);
+        let mut changed = false;
+        let cmdline = leader.and_then(|group| fs::read(format!("/proc/{group}/cmdline")).ok());
+        let foreground = cmdline.as_deref().and_then(agents::program_name);
+        if foreground.is_some() && foreground != self.runtime.foreground {
+            self.runtime.foreground = foreground;
+            changed = true;
+        }
+        let directory = self
+            .runtime
+            .child_pid
+            .and_then(|pid| fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        if directory.is_some() && directory != self.runtime.directory {
+            self.runtime.directory = directory;
+            changed = true;
+        }
+        let reported = leader.and_then(|leader| self.read_report(leader));
+        // The agent whose conversation is kept left the front: a later run
+        // there must not be resumed in it.
+        if leader.is_some() && self.agent_leader.is_some() && leader != self.agent_leader {
+            changed |= self.runtime.agent.take().is_some();
+            self.agent_leader = None;
+        }
+        // `claude -p` in front answers and quits: no conversation to keep.
+        if let (Some(name), Some(cmdline)) = (self.runtime.foreground.as_deref(), &cmdline)
+            && agents::one_shot(name, cmdline)
+        {
+            changed |= self.runtime.agent.take().is_some();
+            self.agent_leader = None;
+            self.status_dirty |= changed;
+            return;
+        }
+        // An agent started as `claude --resume ID` names its conversation,
+        // once per process; a later report from it wins.
+        let named = || {
+            if self.agent_leader == leader {
+                return None;
+            }
+            agents::from_argv(self.runtime.foreground.as_deref()?, cmdline.as_deref()?)
+        };
+        if let Some(conversation) = reported.or_else(named) {
+            self.agent_leader = leader;
+            if self.runtime.agent.as_ref() != Some(&conversation) {
+                self.runtime.agent = Some(conversation);
+                changed = true;
+            }
+        }
+        self.status_dirty |= changed;
+    }
+
+    /// A report written since the last read, when the agent that wrote it
+    /// is the program in front (or its direct child, for agents a launcher
+    /// script starts). A nested agent an agent runs is neither. A new
+    /// program in front reads it again.
+    fn read_report(&mut self, leader: u32) -> Option<Conversation> {
+        let modified = fs::metadata(&self.report).ok()?.modified().ok()?;
+        if self.report_seen == Some((modified, leader)) {
+            return None;
+        }
+        self.report_seen = Some((modified, leader));
+        let bytes = fs::read(&self.report).ok()?;
+        let (conversation, pid) = agents::parse_report(&bytes)?;
+        (pid == leader || parent(pid) == Some(leader)).then_some(conversation)
+    }
+
+    /// Type a revived session's command once its program is ready for it.
+    fn type_ahead(&mut self) {
+        let Some(typing) = &self.typing else {
+            return;
+        };
+        let quiet = typing.printed && self.output_at.elapsed() >= TYPE_QUIET;
+        if !(typing.prompted || quiet || typing.since.elapsed() >= TYPE_CAP) {
+            return;
+        }
+        let bytes = typing.bytes.clone();
+        // No one waits on this input's reply.
+        let (reply, _) = mpsc::sync_channel(1);
+        let id = uuid::Uuid::new_v4().to_string();
+        match self.begin_input(id, bytes, &reply) {
+            Ok(_) => self.typing = None,
+            // Pending terminal replies clear on their own; try again later.
+            Err(_) if !self.exited && !self.eof => {}
+            Err(_) => self.typing = None,
         }
     }
 
@@ -1043,6 +1255,12 @@ fn relay(
     answer
         .recv_timeout(wait)
         .context("worker did not answer in time")?
+}
+
+/// A process's parent, from `/proc/PID/stat`.
+fn parent(pid: u32) -> Option<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    agents::stat_field(&stat, 1)?.parse().ok()
 }
 
 fn unix_millis() -> u64 {

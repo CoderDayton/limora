@@ -96,7 +96,13 @@ impl Store {
         })
     }
     pub fn create(path: &Path, size: Size) -> Result<Self> {
-        let engine = Engine::new(size)?;
+        Self::create_from(path, &Engine::new(size)?)
+    }
+
+    /// A new recording whose first snapshot is `engine`'s state, such as
+    /// another recording's history.
+    pub fn create_from(path: &Path, engine: &Engine) -> Result<Self> {
+        let size = engine.size()?;
         let snapshot = engine.snapshot()?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);

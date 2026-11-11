@@ -18,7 +18,7 @@ use limora_core::core::{
     worker::protocol::{self, Request as WorkerRequest},
 };
 use limora_core::terminal::{Event, Size};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 struct Harness {
     root: tempfile::TempDir,
@@ -1307,6 +1307,241 @@ fn stop_and_restart_keep_sessions_running() -> Result<()> {
 
     lc_json(root, &["end", &name[..8]])?;
     wait(|| Ok(!directory.join("worker.sock").exists()))?;
+    lc_json(root, &["stop"])?;
+    Ok(())
+}
+
+/// [`lc`] with `/bin/sh` as the login shell and `bin` first on PATH.
+fn lc_in(root: &Path, bin: &Path, args: &[&str]) -> Result<Value> {
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let output = Command::new(env!("CARGO_BIN_EXE_lc"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .env("XDG_DATA_HOME", root)
+        .env("SHELL", "/bin/sh")
+        .env("PATH", path)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "lc {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// What a reboot does to a session: its worker and every process in its
+/// terminal die at once, with no chance to record an exit.
+fn kill_session(directory: &Path) -> Result<()> {
+    let info = limora_core::core::worker::status(directory)?;
+    let process = &info["process"];
+    let worker = process["worker_pid"].as_i64().context("worker pid")? as i32;
+    let leader = process["child_pid"].as_i64().context("child pid")?;
+    // The worker first, so it never sees its program end.
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(worker),
+        nix::sys::signal::Signal::SIGKILL,
+    )?;
+    for entry in std::fs::read_dir("/proc")? {
+        let Ok(pid) = entry?.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let session: Option<i64> =
+            limora_core::core::agents::stat_field(&stat, 3).and_then(|field| field.parse().ok());
+        if session == Some(leader) {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    }
+    wait(|| Ok(protocol::request(directory, WorkerRequest::Status).is_err()))
+}
+
+fn screen_text(root: &Path, session: &str) -> Result<String> {
+    Ok(lc_json(root, &["read", session])?["terminal"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+#[test]
+fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
+    const PANES: usize = 6;
+    let root = tempfile::tempdir()?;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = root.path();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin)?;
+    let here = root.to_str().context("utf-8 root")?;
+    lc_in(root, &bin, &["restart"])?;
+    let mut lost = Vec::new();
+    for _ in 0..=PANES {
+        let started = lc_in(root, &bin, &["new", here])?;
+        let directory = PathBuf::from(started["directory"].as_str().context("directory")?);
+        let name = directory
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("name")?;
+        // Some history for each new worker to read back.
+        lc_json(root, &["send", name, "seq 1 4000"])?;
+        lost.push((directory.clone(), name.to_owned()));
+    }
+    for (_, name) in &lost {
+        wait(|| Ok(screen_text(root, name)?.contains("4000")))?;
+    }
+    lc_json(root, &["stop"])?;
+    for (directory, _) in &lost {
+        kill_session(directory)?;
+    }
+    lc_in(root, &bin, &["restart"])?;
+    let size = Size::new(80, 24)?;
+
+    // One alone, for what a revive costs here.
+    let (_, first) = lost.remove(0);
+    let alone = Instant::now();
+    limora_core::cli::revive_session(root, &first, size)?;
+    let alone = alone.elapsed();
+
+    let together = Instant::now();
+    std::thread::scope(|scope| {
+        let revivals: Vec<_> = lost
+            .iter()
+            .map(|(_, name)| {
+                scope.spawn(move || limora_core::cli::revive_session(root, name, size))
+            })
+            .collect();
+        revivals
+            .into_iter()
+            .try_for_each(|revival| revival.join().expect("revive thread").map(drop))
+    })?;
+    let together = together.elapsed();
+    // In a line they would take PANES times one; side by side, far less.
+    ensure!(
+        together < alone * (PANES as u32) / 2,
+        "{PANES} revives took {together:?}; one alone took {alone:?}"
+    );
+    lc_json(root, &["stop"])?;
+    Ok(())
+}
+
+#[test]
+fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = root.path();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin)?;
+    let hook = limora_core::core::agents::agent("claude")
+        .context("claude")?
+        .hook();
+    // Prints its arguments, reports a conversation through the real hook,
+    // then waits as a process still named `claude`.
+    let wait_dir = root.join("wait");
+    std::fs::create_dir(&wait_dir)?;
+    std::os::unix::fs::symlink("/bin/sleep", wait_dir.join("claude"))?;
+    let fake = format!(
+        "#!/bin/sh\necho \"fake-claude args:$*\"\n\
+         printf '{{\"session_id\":\"conv-1\",\"cwd\":\"%s\"}}' \"$PWD\" | /bin/sh -c '{}'\n\
+         echo ready\nexec {} 60\n",
+        hook.replace('\'', "'\\''"),
+        wait_dir.join("claude").display()
+    );
+    std::fs::write(bin.join("claude"), fake)?;
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755))?;
+    let here = root.to_str().context("utf-8 root")?;
+
+    lc_in(root, &bin, &["restart"])?;
+    let agent = lc_in(root, &bin, &["new", here])?;
+    let shell = lc_in(root, &bin, &["new", here])?;
+    let named = |value: &Value| -> Result<(PathBuf, String)> {
+        let directory = PathBuf::from(value["directory"].as_str().context("directory")?);
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("name")?
+            .to_owned();
+        Ok((directory, name))
+    };
+    let (agent_dir, agent_name) = named(&agent)?;
+    let (shell_dir, shell_name) = named(&shell)?;
+    lc_json(root, &["send", &agent_name, "claude"])?;
+    lc_json(root, &["send", &shell_name, "echo before-restart"])?;
+    // The worker confirms the report once it sees claude in front.
+    wait(|| {
+        let process = &limora_core::core::worker::status(&agent_dir)?["process"];
+        Ok(process["agent"]["id"] == "conv-1" && process["foreground"] == "claude")
+    })
+    .with_context(|| {
+        let status = limora_core::core::worker::status(&agent_dir);
+        let text = screen_text(root, &agent_name).unwrap_or_default();
+        format!("agent never confirmed: {status:?}\n{text}")
+    })?;
+    // The typed line, then what it printed.
+    wait(|| {
+        Ok(screen_text(root, &shell_name)?
+            .matches("before-restart")
+            .count()
+            >= 2)
+    })?;
+
+    lc_json(root, &["stop"])?;
+    kill_session(&agent_dir)?;
+    kill_session(&shell_dir)?;
+    lc_in(root, &bin, &["restart"])?;
+
+    let size = Size::new(100, 30)?;
+    let revived = limora_core::cli::revive_session(root, &agent_name, size)?;
+    assert_eq!(revived["revived_from"], agent_name);
+    let (_, new_agent) = named(&revived)?;
+    wait(|| Ok(screen_text(root, &new_agent)?.contains("fake-claude args:--resume conv-1")))?;
+    let text = screen_text(root, &new_agent)?;
+    let first = text.find("fake-claude args:").context("old history kept")?;
+    let banner = text
+        .find("restored after restart")
+        .context("banner under it")?;
+    assert!(first < banner, "{text}");
+
+    // Asking again gives the same session; the old one reads replaced.
+    let again = limora_core::cli::revive_session(root, &agent_name, size)?;
+    assert_eq!(again["reused"], true);
+    assert_eq!(named(&again)?.1, new_agent);
+    let listed = lc_json(root, &["ls", "--all"])?;
+    let old = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["name"] == agent_name.as_str())
+        .context("old session listed")?;
+    assert_eq!(old["last_process"]["phase"], json!("replaced"));
+    assert_eq!(old["last_process"]["replaced_by"], json!(new_agent));
+    let live = lc_json(root, &["ls"])?;
+    assert!(!live.to_string().contains(&agent_name), "{live}");
+
+    // A shell at its prompt comes back as a shell; nothing is typed.
+    let revived = limora_core::cli::revive_session(root, &shell_name, size)?;
+    let (_, new_shell) = named(&revived)?;
+    lc_json(root, &["send", &new_shell, "echo after-restart"])?;
+    wait(|| {
+        Ok(screen_text(root, &new_shell)?
+            .matches("after-restart")
+            .count()
+            >= 2)
+    })?;
+    let text = screen_text(root, &new_shell)?;
+    assert!(
+        text.contains("before-restart") && !text.contains("fake-claude"),
+        "{text}"
+    );
+
+    assert!(limora_core::cli::revive_session(root, &new_shell, size).is_err());
+
+    for name in [new_agent, new_shell] {
+        lc_json(root, &["end", &name])?;
+    }
     lc_json(root, &["stop"])?;
     Ok(())
 }

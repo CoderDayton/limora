@@ -27,12 +27,45 @@ pub struct Recording {
     pub error: Option<String>,
 }
 
+/// Where a recording stands, from its last process and its worker's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingState {
+    /// Running, and its worker answers.
+    Live,
+    /// Recorded as running, but its worker does not answer.
+    Lost,
+    Ended,
+    /// Continued in another session.
+    Replaced,
+    /// Its recording cannot be read.
+    Broken,
+}
+
 impl Recording {
     /// The recording's directory name, which stays unique even if two
     /// recordings share a session id.
     pub fn selector(&self) -> Option<&str> {
         self.name.as_deref()
     }
+
+    pub fn state(&self) -> RecordingState {
+        if self.error.is_some() {
+            return RecordingState::Broken;
+        }
+        if self.last_process["phase"] == "replaced" {
+            return RecordingState::Replaced;
+        }
+        match (self.connected, running(&self.last_process)) {
+            (true, true) => RecordingState::Live,
+            (false, true) => RecordingState::Lost,
+            (_, false) => RecordingState::Ended,
+        }
+    }
+}
+
+/// Whether a recorded process was starting or running when last saved.
+pub fn running(process: &Value) -> bool {
+    matches!(process["phase"].as_str(), Some("starting" | "running"))
 }
 
 /// Parse a `List` reply.

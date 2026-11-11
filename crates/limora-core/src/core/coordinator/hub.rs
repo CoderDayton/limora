@@ -311,9 +311,12 @@ impl Hubs {
 }
 
 fn finished(process: &Option<Value>) -> bool {
-    process
-        .as_ref()
-        .is_some_and(|process| matches!(process["phase"].as_str(), Some("exited" | "failed")))
+    process.as_ref().is_some_and(|process| {
+        matches!(
+            process["phase"].as_str(),
+            Some("exited" | "failed" | "replaced")
+        )
+    })
 }
 
 /// Read what the journal gained since `sequence`, and every half second

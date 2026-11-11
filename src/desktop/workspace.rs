@@ -2,10 +2,11 @@
 //! sessions inside them, and git and file state for the focused directory.
 //! Gathered off the UI thread.
 use super::spaces as store;
+use crate::core::agents;
 use crate::core::coordinator::{self, wire::Request};
 use crate::terminal::status::Records;
 use git2::{DiffOptions, Repository, Status, StatusOptions};
-use limora_core::api::Recording;
+use limora_core::api::{Recording, RecordingState};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -139,20 +140,9 @@ impl Session {
     }
 }
 
-/// A shell with only options, none of them `-c`: `zsh`, `bash -l`, `fish
-/// --login`. `sh -c 'agent …'` or `bash script.sh` runs something else.
+/// A shell with only options, none of them `-c` (see the core's rule).
 fn interactive_shell(program: &str, args: &[&str]) -> bool {
-    const SHELLS: [&str; 12] = [
-        "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
-    ];
-    let known = SHELLS.contains(&program) || login_shell() == Some(program);
-    known
-        && args.iter().all(|arg| {
-            arg.starts_with("--")
-                || arg
-                    .strip_prefix('-')
-                    .is_some_and(|flags| !flags.contains('c'))
-        })
+    agents::interactive_shell(program, args, login_shell())
 }
 
 /// The login shell's name (`$SHELL`'s file name), read once.
@@ -391,12 +381,12 @@ fn spaces(root: &Path, list: &[Recording]) -> Vec<Space> {
 fn session(entry: &Recording) -> Option<Session> {
     let selector = entry.name.clone()?;
     let process = &entry.last_process;
-    let phase = process["phase"].as_str().unwrap_or("");
-    let running = matches!(phase, "starting" | "running");
-    let state = match (entry.connected, running) {
-        (true, true) => State::Live,
-        (_, false) => State::Ended,
-        (false, true) => State::Recovered,
+    let state = match entry.state() {
+        RecordingState::Live => State::Live,
+        RecordingState::Lost => State::Recovered,
+        RecordingState::Ended | RecordingState::Broken => State::Ended,
+        // Continued in another session, which stands in for it everywhere.
+        RecordingState::Replaced => return None,
     };
     let start = PathBuf::from(process["cwd"].as_str().unwrap_or("/"));
     // A live local child's directory follows `cd`; the start directory does not.
@@ -455,43 +445,14 @@ pub fn foreground(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let group = foreground_group(&stat)?;
     let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
-    program_name(&cmdline)
+    agents::program_name(&cmdline)
 }
 
 /// `tpgid` from `/proc/PID/stat`, the sixth field after the bracketed name
 /// (which may itself hold spaces and brackets).
 fn foreground_group(stat: &str) -> Option<u32> {
-    let rest = &stat[stat.rfind(')')? + 1..];
-    let group: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
+    let group: i64 = agents::stat_field(stat, 5)?.parse().ok()?;
     u32::try_from(group).ok().filter(|group| *group > 0)
-}
-
-/// A process's program name from its NUL-separated arguments. A script run
-/// by an interpreter (`node /usr/bin/claude`) is named by the script.
-fn program_name(cmdline: &[u8]) -> Option<String> {
-    let mut args = cmdline
-        .split(|&byte| byte == 0)
-        .filter(|arg| !arg.is_empty())
-        .map(|arg| String::from_utf8_lossy(arg).into_owned());
-    let base = |arg: &str| {
-        let name = arg.rsplit('/').next().unwrap_or(arg);
-        let name = name.strip_prefix('-').unwrap_or(name); // login shells: `-zsh`
-        [".js", ".mjs", ".cjs", ".py"]
-            .iter()
-            .find_map(|ext| name.strip_suffix(ext))
-            .unwrap_or(name)
-            .to_owned()
-    };
-    let first = base(&args.next()?);
-    // Versioned names too: `python3.12`, `node22`, `ruby3.3`.
-    let stem = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    if !matches!(stem, "node" | "nodejs" | "bun" | "deno" | "python" | "ruby") {
-        return Some(first);
-    }
-    Some(
-        args.find(|arg| !arg.starts_with('-'))
-            .map_or(first, |script| base(&script)),
-    )
 }
 
 /// A folder's own name, the default name of a space.
@@ -773,27 +734,6 @@ mod tests {
         let stat = "1234 (my (odd) prog) S 1 1234 1234 34816 5678 4194560 0 0";
         assert_eq!(foreground_group(stat), Some(5678));
         assert_eq!(foreground_group("1 (init) S 0 1 1 0 -1 4194560"), None);
-    }
-
-    #[test]
-    fn program_names_skip_interpreters_and_login_dashes() {
-        let name = |args: &[&str]| program_name(args.join("\0").as_bytes());
-        assert_eq!(
-            name(&["/usr/bin/claude", "--resume"]).as_deref(),
-            Some("claude")
-        );
-        assert_eq!(
-            name(&["node", "--no-warnings", "/opt/bin/codex.js"]).as_deref(),
-            Some("codex")
-        );
-        assert_eq!(name(&["-zsh"]).as_deref(), Some("zsh"));
-        assert_eq!(name(&["python3"]).as_deref(), Some("python3"));
-        assert_eq!(
-            name(&["/usr/bin/python3.12", "/usr/bin/aider"]).as_deref(),
-            Some("aider")
-        );
-        assert_eq!(name(&["nodejs", "claude.js"]).as_deref(), Some("claude"));
-        assert_eq!(name(&[]), None);
     }
 
     #[test]

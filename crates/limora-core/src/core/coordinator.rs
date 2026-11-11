@@ -25,6 +25,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use super::Session;
+use super::agents;
 use super::worker::{self, protocol};
 use crate::api::Recording;
 use crate::limits::{self, limits};
@@ -37,6 +39,10 @@ const STATUS_PROBE_BUDGET: Duration = Duration::from_millis(100);
 const LIST_PROBE_BUDGET: Duration = Duration::from_millis(500);
 /// Worker probes a listing runs at once.
 const PROBE_THREADS: usize = 16;
+/// Names a revived session after the one it continues, so asking twice
+/// gives the same session.
+const REVIVE_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x6c1f_0e2a_9d4b_4f61_a3c8_52e7_b1d0_9a44);
 
 pub fn request(root: &Path, request: Request) -> Result<Value> {
     request_within(root, request, Duration::from_secs(3))
@@ -74,7 +80,12 @@ fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<Unix
 struct ContextState {
     registry: Registry,
     controllers: Mutex<HashMap<String, String>>,
-    starts: Mutex<()>,
+    /// One lock per session being started, so a repeated request waits for
+    /// the first while starts of different sessions run side by side.
+    starts: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Sessions being started, counted against the recording limit before
+    /// their folders exist.
+    reserved: Mutex<usize>,
     requests: Arc<AtomicUsize>,
     attached: Arc<AtomicUsize>,
     hubs: Arc<Hubs>,
@@ -153,7 +164,8 @@ pub fn serve(root: &Path) -> Result<()> {
     let state = Arc::new(ContextState {
         registry: Registry::new(root),
         controllers: Mutex::new(HashMap::new()),
-        starts: Mutex::new(()),
+        starts: Mutex::new(HashMap::new()),
+        reserved: Mutex::new(0),
         requests: Arc::new(AtomicUsize::new(0)),
         attached: Arc::new(AtomicUsize::new(0)),
         hubs: Arc::new(Hubs::default()),
@@ -310,23 +322,131 @@ fn start(
     command: Vec<String>,
 ) -> Result<Value> {
     let request_id = uuid::Uuid::parse_str(&request_id)?.to_string();
-    let _start = state.starts.lock().unwrap();
-    let path = state.registry.root().join(request_id);
-    if path.exists() {
-        let mut store = Store::open(&path.join("session.db"), false).context(
-            "original start may be pending; inspect its directory; do not launch a duplicate",
-        )?;
-        let (sequence, process) = store.head()?;
-        return Ok(
-            json!({ "directory": path, "session_id": store.id, "reused": true,
-            "committed_sequence": sequence, "last_process": process }),
-        );
-    }
-    ensure!(
-        state.registry.list(true)?.len() < limits().max_recordings,
-        "coordinator recording limit reached"
+    alone(state, &request_id, || {
+        let path = state.registry.root().join(&request_id);
+        if path.exists() {
+            return reused(&path);
+        }
+        let _place = Reservation::take(state)?;
+        worker::launch(&path, Path::new(&cwd), size, command, None)
+    })
+}
+
+/// Run `start` holding `id`'s lock: the same id waits, others do not.
+fn alone<T>(state: &ContextState, id: &str, start: impl FnOnce() -> Result<T>) -> Result<T> {
+    let lock = Arc::clone(
+        state
+            .starts
+            .lock()
+            .unwrap()
+            .entry(id.to_owned())
+            .or_default(),
     );
-    worker::launch(&path, Path::new(&cwd), size, command)
+    let result = {
+        let _held = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        start()
+    };
+    let mut starts = state.starts.lock().unwrap();
+    // The map's reference and this one: nobody else waits on it.
+    if Arc::strong_count(&lock) == 2 {
+        starts.remove(id);
+    }
+    result
+}
+
+/// A start's place under the recording limit, held until its folder exists.
+struct Reservation<'a>(&'a ContextState);
+
+impl<'a> Reservation<'a> {
+    fn take(state: &'a ContextState) -> Result<Self> {
+        let mut reserved = state.reserved.lock().unwrap();
+        ensure!(
+            state.registry.list(true)?.len() + *reserved < limits().max_recordings,
+            "coordinator recording limit reached"
+        );
+        *reserved += 1;
+        Ok(Self(state))
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        *self.0.reserved.lock().unwrap() -= 1;
+    }
+}
+
+/// The start that already made `path`.
+fn reused(path: &Path) -> Result<Value> {
+    let mut store = Store::open(&path.join("session.db"), false).context(
+        "original start may be pending; inspect its directory; do not launch a duplicate",
+    )?;
+    let (sequence, process) = store.head()?;
+    Ok(
+        json!({ "directory": path, "session_id": store.id, "reused": true,
+        "committed_sequence": sequence, "last_process": process }),
+    )
+}
+
+/// Continue a session whose worker is gone, such as after a reboot: a new
+/// session with its history, in its last folder, its agent resumed. The old
+/// one is marked replaced. Refused while its worker still holds it.
+fn revive(state: &ContextState, session: &str, size: crate::terminal::Size) -> Result<Value> {
+    size.validate()?;
+    let (old, _) = state.registry.resolve(session)?;
+    let name = old
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("session folder name")?;
+    let id = uuid::Uuid::new_v5(&REVIVE_NAMESPACE, name.as_bytes()).to_string();
+    alone(state, &id, || revive_alone(state, &old, name, &id, size))
+}
+
+fn revive_alone(
+    state: &ContextState,
+    old: &Path,
+    name: &str,
+    id: &str,
+    size: crate::terminal::Size,
+) -> Result<Value> {
+    let path = state.registry.root().join(id);
+    if path.exists() {
+        return reused(&path);
+    }
+    // A live worker holds this lock, so taking it proves the worker is gone.
+    let mut previous = Session::open(&old.join("session.db")).context(
+        "the session's worker still holds it; only a session whose worker is gone can be revived",
+    )?;
+    let mut process = previous.view()?.last_process.unwrap_or(Value::Null);
+    ensure!(
+        crate::api::running(&process),
+        "the session ended; only one whose worker died with it can be revived"
+    );
+    let _place = Reservation::take(state)?;
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let home = std::env::var_os("HOME").map_or_else(|| "/".into(), std::path::PathBuf::from);
+    // A conversation closed before its first message has no transcript, and
+    // resuming it fails; the pane gets a shell and a note instead.
+    if serde_json::from_value::<agents::Conversation>(process["agent"].clone())
+        .is_ok_and(|conversation| !conversation.resumable())
+    {
+        process["agent"] = Value::Null;
+    }
+    let plan = agents::revival(&process, &shell, &home, Path::is_dir);
+    let seed = worker::Seed {
+        from: old.to_path_buf(),
+        banner: plan.banner,
+        typed: plan.typed,
+    };
+    let mut receipt = worker::launch(&path, &plan.cwd, size, plan.command, Some(&seed))?;
+    process["phase"] = json!("replaced");
+    process["replaced_by"] = json!(id);
+    previous
+        .set_runtime(&process)
+        .context("mark the old session replaced")?;
+    receipt["revived_from"] = json!(name);
+    Ok(receipt)
 }
 
 fn control(
@@ -391,6 +511,10 @@ async fn handle(
         } => {
             let state = Arc::clone(state);
             blocking(move || start(&state, request_id, cwd, size, command)).await?
+        }
+        Request::Revive { session, size } => {
+            let state = Arc::clone(state);
+            blocking(move || revive(&state, &session, size)).await?
         }
         Request::Control {
             session,

@@ -18,6 +18,7 @@ mod history;
 mod layout;
 mod panes;
 mod rename;
+mod revive;
 mod running;
 mod session_menu;
 mod sessions;
@@ -248,6 +249,7 @@ pub(super) struct Shell {
 
 pub(super) use files::badge_tint;
 pub(super) use handoff::{Message, folder_session, launch_space, send as hand_off};
+pub(super) use revive::saved_sessions as revive_saved;
 
 /// The root's saved state, read once at start for the window and its shell.
 pub(super) struct Saved(state::State);

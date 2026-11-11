@@ -1,5 +1,6 @@
 //! Durable terminal sessions, shared by offline tools and live workers.
 
+pub mod agents;
 #[cfg(unix)]
 pub mod attach;
 #[cfg(unix)]
@@ -29,6 +30,16 @@ pub struct Session {
 impl Session {
     pub fn create(path: &Path, size: Size) -> Result<Self> {
         Self::recover(Store::create(path, size)?)
+    }
+
+    /// A new recording that continues `from`'s history at `size`.
+    pub fn create_from(path: &Path, from: &Path, size: Size) -> Result<Self> {
+        let previous = Self::open_read_only(from)?;
+        let mut session = Self::recover(Store::create_from(path, &previous.engine)?)?;
+        if session.engine.size()? != size {
+            session.append(Event::Resize(size))?;
+        }
+        Ok(session)
     }
 
     pub fn open(path: &Path) -> Result<Self> {

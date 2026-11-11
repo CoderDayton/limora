@@ -14,6 +14,7 @@ How the GPUI window behaves: launching, spaces, tabs, panes, panels, images, zoo
 - [Settings](#settings)
 - [The terminal](#the-terminal)
 - [Closing and reconnecting](#closing-and-reconnecting)
+- [Coming back after a restart](#coming-back-after-a-restart)
 - [Agent status](#agent-status)
 - [Plan usage](#plan-usage)
 - [Platform notes](#platform-notes)
@@ -26,7 +27,7 @@ limora .
 
 `limora FOLDER` saves the folder as a space and shows it: the shell last used there if it still runs, else a new `$SHELL`.
 
-- The window remembers the open space and each space's last session. The launcher entry passes your home folder, which names no choice, so it reopens the space you last had open; any other folder opens as asked, on its own last session. A session that is gone starts a new shell. A window closed on a file or a diff reopens on that tab: a file with its caret on the same line and column and the same lines in view, a diff scrolled to the same row.
+- The window remembers the open space and each space's last session. The launcher entry passes your home folder, which names no choice, so it reopens the space you last had open; any other folder opens as asked, on its own last session. A session that is gone starts a new shell. After a reboot, see [Coming back after a restart](#coming-back-after-a-restart). A window closed on a file or a diff reopens on that tab: a file with its caret on the same line and column and the same lines in view, a diff scrolled to the same row.
 - There is one window per root. When one is open it takes the folder and comes forward; otherwise a window opens detached, so the terminal gets its prompt back.
 - The root is `$XDG_DATA_HOME/limora` (else `~/.local/share/limora`, created mode 0700). A core starts there when none is running, and the window keeps its tabs, splits, panel sizes and position in `state.json`.
 - `limora` takes only a folder. The core's commands live in `lc` (see the [CLI reference](cli.md)); a folder called `core` is just a folder.
@@ -152,6 +153,33 @@ Unset values follow the monitor. Terminal rows are 1.3x the font size. Box-drawi
 - While the coordinator is unreachable the window keeps the last state, disables input and reconnects on its own. Input is never queued or retried. Closing waits at most half a second for the coordinator before giving up.
 - Ended or offline sessions stay readable.
 - Like the CLI, the window takes the session's single controller, so a second window on the same session is refused.
+
+## Coming back after a restart
+
+A reboot kills every shell and program. When `limora` next opens a window, each pane of the saved layout whose session died that way comes back in the same tab and split:
+
+- Its history is kept, with a dim `restored after restart` line under it.
+- A shell starts in the folder it was last in.
+- If a coding agent was in front, it is resumed in its own conversation (`claude --resume ID`, `codex resume ID`, typed into the shell so quitting leaves you at a prompt). The id is the one the agent reported, never the folder's latest conversation. An agent with no reported id gets a shell and a note saying so.
+- Other programs (`npm run dev`, `vim`) are not re-run.
+
+The id comes from a hook or plugin in the agent's own settings. With **Settings → Agents → Resume agents in their conversation** on (the default), the window adds them when it starts, for every agent whose config folder exists. Hooks are for session detection only: the session's start and each prompt (`SessionStart` and `UserPromptSubmit`, `BeforeAgent` for Gemini), so an agent that reloads its hooks while running, as Claude Code does, reports on its next prompt. A run that answers and quits (`claude -p`, `codex exec` and the like) is not resumed, and neither is a conversation whose transcript was never written (closed before its first message).
+
+| Agent | Program | What Limora adds | Resumed with |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | session hooks in `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `--resume ID` |
+| Codex | `codex` | session hooks in `~/.codex/hooks.json` (`$CODEX_HOME`) | `resume ID` |
+| OpenCode 2 | `opencode`, `opencode2` | TUI plugin `limora-opencode/`, listed in `cli.json` | `--session ID` |
+| Gemini CLI | `gemini` | session hooks in `~/.gemini/settings.json` | `--resume ID` |
+| Qwen Code | `qwen` | session hooks in `~/.qwen/settings.json` (`$QWEN_HOME`) | `--resume ID` |
+| Factory Droid | `droid` | session hooks in `~/.factory/settings.json` | `--resume ID` |
+| Cursor CLI | `cursor-agent`, `agent` | `sessionStart` hook in `~/.cursor/hooks.json` | `--resume ID` |
+| Copilot CLI | `copilot` | `~/.copilot/hooks/limora-resume.json` | `--session-id ID` |
+| Hermes | `hermes` | plugin `~/.hermes/plugins/limora-resume/`, one `- limora-resume` line under `plugins.enabled` in `config.yaml` | `--resume ID` |
+| pi, omp | `pi`, `omp` | extension `extensions/limora-resume.ts` in `~/.pi/agent`, `~/.omp/agent` | `--session ID`, `--resume ID` |
+| Amp | `amp` | plugin `~/.config/amp/plugins/limora-resume.ts` | `threads continue ID` |
+
+Nothing is written for an agent whose config folder does not exist. In settings files, other keys and hooks are kept, the first change leaves a `.limora-backup` copy, a file that is not valid JSON is left alone, and only Limora's entry is ever removed. Turning the setting off removes every entry and file Limora added: a file whose content is back to the backup's gets the backup's exact bytes and the backup goes, so each file is as it was before. A Hermes `plugins.enabled` written as a flow list (`[a, b]`) is not edited. The hooks do nothing outside a Limora session. Hermes reports on a conversation's first turn, so one closed before any prompt is not resumed. Aider, Goose, Crush and Kimi are not resumed: they either have no conversation id or no supported place for the hook.
 
 ## Agent status
 

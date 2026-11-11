@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::api::{self, Recording};
+use crate::api::{self, Recording, RecordingState};
 use crate::core::Session;
 #[cfg(unix)]
 use crate::core::worker::{
@@ -123,6 +123,13 @@ enum Command {
         cols: u16,
         #[arg(long)]
         rows: u16,
+        /// Continue this earlier session's recording.
+        #[arg(long)]
+        seed: Option<PathBuf>,
+        #[arg(long, requires = "seed", default_value = "")]
+        banner: String,
+        #[arg(long = "type", requires = "seed")]
+        typed: Option<String>,
         #[arg(last = true)]
         command: Vec<String>,
     },
@@ -323,8 +330,18 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
             cwd,
             cols,
             rows,
+            seed,
+            banner,
+            typed,
             command,
-        } => worker::run(&directory, &cwd, Size::new(cols, rows)?, command)?,
+        } => {
+            let seed = seed.map(|from| worker::Seed {
+                from,
+                banner,
+                typed,
+            });
+            worker::run(&directory, &cwd, Size::new(cols, rows)?, command, seed)?
+        }
         Command::Recording(_) => unreachable!("handled before the root is known"),
     }
     Ok(())
@@ -333,10 +350,7 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
 #[cfg(unix)]
 fn list_sessions(root: &Path, all: bool, output: Output) -> Result<()> {
     let list = listing(root)?;
-    let shown: Vec<&Recording> = list
-        .iter()
-        .filter(|entry| all || state(entry) != "ended")
-        .collect();
+    let shown: Vec<&Recording> = list.iter().filter(|entry| all || !over(entry)).collect();
     if output.json {
         print_json(&shown)?;
     } else if shown.is_empty() {
@@ -359,7 +373,7 @@ fn list_spaces(root: &Path, output: Output) -> Result<()> {
     let spaces = spaces::load(root);
     let live = |space: &spaces::Space| -> Vec<&str> {
         list.iter()
-            .filter(|entry| state(entry) != "ended")
+            .filter(|entry| !over(entry))
             .filter(|entry| spaces::owner(&spaces, &start_dir(entry)) == Some(space))
             .filter_map(Recording::selector)
             .collect()
@@ -496,11 +510,7 @@ fn listing(root: &Path) -> Result<Vec<Recording>> {
 fn status(root: &Path, output: Output) -> Result<()> {
     let pid = service::running(root)?;
     let list = pid.and_then(|_| listing(root).ok());
-    let live = list
-        .iter()
-        .flatten()
-        .filter(|entry| state(entry) != "ended")
-        .count();
+    let live = list.iter().flatten().filter(|entry| !over(entry)).count();
     let total = list.as_ref().map(Vec::len);
     if output.json {
         return print_json(&json!({
@@ -570,11 +580,7 @@ fn pick<'a>(list: &'a [Recording], words: &str) -> Result<&'a Recording> {
     ];
     for matches in tiers {
         let found: Vec<&Recording> = list.iter().filter(|entry| matches(entry)).collect();
-        let live: Vec<&Recording> = found
-            .iter()
-            .copied()
-            .filter(|entry| state(entry) != "ended")
-            .collect();
+        let live: Vec<&Recording> = found.iter().copied().filter(|entry| !over(entry)).collect();
         match (found.as_slice(), live.as_slice()) {
             ([], _) => continue,
             ([one], _) | (_, [one]) => return Ok(one),
@@ -590,18 +596,23 @@ fn pick<'a>(list: &'a [Recording], words: &str) -> Result<&'a Recording> {
     bail!("no session {words:?}; `lc ls --all` lists them")
 }
 
-/// live, lost (recorded as running, but its worker does not answer), ended
-/// or broken (its recording cannot be read).
+/// The recording's [`RecordingState`] as `lc` prints it.
 fn state(entry: &Recording) -> &'static str {
-    if entry.error.is_some() {
-        return "broken";
+    match entry.state() {
+        RecordingState::Live => "live",
+        RecordingState::Lost => "lost",
+        RecordingState::Ended => "ended",
+        RecordingState::Replaced => "replaced",
+        RecordingState::Broken => "broken",
     }
-    let phase = entry.last_process["phase"].as_str().unwrap_or("");
-    match (entry.connected, matches!(phase, "starting" | "running")) {
-        (true, true) => "live",
-        (false, true) => "lost",
-        (_, false) => "ended",
-    }
+}
+
+/// Ended, or continued in another session.
+fn over(entry: &Recording) -> bool {
+    matches!(
+        entry.state(),
+        RecordingState::Ended | RecordingState::Replaced
+    )
 }
 
 /// The terminal's title, else the program's name.
@@ -899,6 +910,23 @@ pub fn start_session(
         },
     )
     .with_context(|| format!("start {id}; repeat with --request-id {id} if unsure it started"))
+}
+
+/// Bring back a session whose worker is gone: a new session that continues
+/// its recording in the same folder, resuming the agent that was in front.
+/// Asking again returns the same new session.
+#[cfg(unix)]
+pub fn revive_session(root: &Path, session: &str, size: Size) -> Result<Value> {
+    // Copying a long history takes longer than a plain start.
+    crate::core::coordinator::request_within(
+        root,
+        crate::core::coordinator::wire::Request::Revive {
+            session: session.into(),
+            size,
+        },
+        std::time::Duration::from_secs(20),
+    )
+    .with_context(|| format!("revive {session}"))
 }
 
 pub fn print_json(value: &impl Serialize) -> Result<()> {

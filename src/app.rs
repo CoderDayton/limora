@@ -58,6 +58,8 @@ fn open_folder(folder: &Path) -> Result<()> {
     // The same limits the core reads from `ROOT/core.json`.
     limora_core::limits::init(&root)?;
     if let Some(selector) = std::env::var_os(WINDOW_SESSION) {
+        // In the window's process, which outlives the sync's thread.
+        crate::desktop::sync_agent_hooks();
         return crate::desktop::run(&root, &selector.to_string_lossy(), folder);
     }
     ensure_core(&root)?;
@@ -66,6 +68,9 @@ fn open_folder(folder: &Path) -> Result<()> {
     if crate::desktop::show_folder(&root, &folder) {
         return Ok(());
     }
+    // No window is open: panes whose shells died with the machine come back
+    // before one opens on them.
+    crate::desktop::revive_saved(&root);
     // A live shell already there is reused; else one starts.
     let selector = match crate::desktop::folder_session(&root, &folder) {
         Some(selector) => selector,

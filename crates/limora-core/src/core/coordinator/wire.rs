@@ -29,6 +29,11 @@ pub enum Request {
         size: Size,
         command: Vec<String>,
     },
+    /// Continue a session whose worker is gone in a new one.
+    Revive {
+        session: String,
+        size: Size,
+    },
     Control {
         session: String,
         token: Option<String>,

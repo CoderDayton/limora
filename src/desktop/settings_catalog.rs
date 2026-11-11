@@ -1092,6 +1092,16 @@ pub(super) const CATEGORIES: &[Category] = &[
                     ),
                 ],
             ),
+            group(
+                "After a restart",
+                "",
+                &[toggle(
+                    "agents.resume",
+                    "Resume agents in their conversation",
+                    "Adds a small session hook or plugin to each installed agent's settings that tells Limora which conversation a pane has open. Turning this off removes them.",
+                    true,
+                )],
+            ),
         ],
     },
     Category {

@@ -50,6 +50,9 @@ impl Shell {
         if item.key == catalog::ZOOM_KEY || item.key.starts_with("terminal.") {
             self.apply_sizes(window, cx);
         }
+        if item.key == "agents.resume" {
+            crate::desktop::agent_hooks::apply(self.settings.flag(item.key));
+        }
         if item.key == "keys.close_pane" {
             input::set_close_key(self.settings.text(item.key), cx);
         }
