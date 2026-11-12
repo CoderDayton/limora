@@ -183,8 +183,6 @@ pub(super) struct Shell {
     /// The session whose right-click menu is open.
     session_menu: Option<session_menu::SessionMenu>,
     tab_drop: Option<tab_drag::TabDrop>,
-    /// The tab under the pointer, which shows its close button.
-    hovered_tab: Option<u64>,
     space_drag: Option<space_drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
     /// shows its branch at once when reopened. A space missing here is not
@@ -381,7 +379,6 @@ impl Shell {
             tab_menu: None,
             session_menu: None,
             tab_drop: None,
-            hovered_tab: None,
             space_drag: None,
             space_git: HashMap::new(),
             renaming: None,

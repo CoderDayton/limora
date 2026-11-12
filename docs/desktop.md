@@ -77,7 +77,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - A tab shows a small glyph of its layout with the focused pane filled, the focused pane's name (a custom name, else the title the program set, paths skipped, else the program), and how many panes it holds when more than one. Past four panes the glyph shows only its frame.
 - Double-click a tab to rename its focused session; Enter saves, Escape cancels, and an empty name restores the automatic one. Names are saved in `ROOT/tab-names.json`.
 - `+` or Ctrl+Shift+T starts a new `$SHELL` in the space's folder in a new tab. Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. Panes stay attached while hidden, so switching back is instant.
-- Hovering a tab shows `×`, which closes the tab but leaves its sessions running in the sidebar; closing the focused tab moves to its neighbour.
+- The active tab shows `×` (middle-click closes any tab), which closes the tab but leaves its sessions running in the sidebar; closing the focused tab moves to its neighbour.
 - Closing the last tab leaves an empty pane with a button that starts your login shell (Ctrl+Shift+T also works); its menu is where other session kinds will go.
 - The pointer stays an arrow over the terminal.
 

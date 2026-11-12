@@ -170,15 +170,6 @@ impl Shell {
             .id(id.clone())
             .group(id.clone())
             .flex_shrink_1()
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                let now = hovered
-                    .then_some(key)
-                    .or(this.hovered_tab.filter(|&tab| tab != key));
-                if this.hovered_tab != now {
-                    this.hovered_tab = now;
-                    cx.notify();
-                }
-            }))
             .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
             .child(self.tab_name(&selector, active, cx))
             .children(
@@ -204,7 +195,8 @@ impl Shell {
         } else {
             element
                 .child(
-                    // Takes no room until the pointer is over an inactive tab.
+                    // Only the active tab has one; others close by middle
+                    // click or their menu.
                     hover_button(
                         SharedString::from(format!("close-tab-{key}")),
                         id.clone(),
@@ -213,9 +205,7 @@ impl Shell {
                     )
                     // Hidden by state, not by a hover style: a style that
                     // shows it only at paint skips its layout and panics.
-                    .when(!active && self.hovered_tab != Some(key), |button| {
-                        button.hidden()
-                    })
+                    .when(!active, |button| button.hidden())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.end_tabs(vec![key], window, cx);
