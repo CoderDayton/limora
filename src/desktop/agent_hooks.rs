@@ -246,6 +246,10 @@ fn sync(enabled: bool) -> Vec<String> {
     if let Some(config) = opencode_config() {
         note(&config, sync_opencode(&config, enabled));
     }
+    if let Some(kimi) = config_folder(Some("KIMI_SHARE_DIR"), ".kimi") {
+        let path = kimi.join("config.toml");
+        note(&path, sync_kimi(&path, enabled));
+    }
     problems
 }
 
@@ -555,6 +559,87 @@ fn list_hook(settings: &mut Value, command: &str, enabled: bool) -> Result<bool>
         root.remove("hooks");
     }
     Ok(true)
+}
+
+/// Kimi reads hooks from `[[hooks]]` tables in `config.toml`. Limora adds
+/// its own at the end of the file and takes exactly those out again. Kimi
+/// writes the file on its first start; a missing one is never created.
+fn sync_kimi(path: &Path, enabled: bool) -> Result<()> {
+    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("read"),
+    };
+    let command = agents::agent("kimi")
+        .map(|agent| agent.hook())
+        .unwrap_or_default();
+    let edited = kimi_hooks_listed(&text, &command, enabled)
+        .context("`hooks` in config.toml is not a list of `[[hooks]]` tables; left as it is")?;
+    if edited == text {
+        return Ok(());
+    }
+    let mode = fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
+    write_atomic(path, edited.as_bytes(), mode)
+}
+
+/// `config.toml` with Limora's `[[hooks]]` tables at its end, one for each
+/// of [`SESSION_EVENTS`], or with none. `None` when `hooks` is written
+/// another way (`hooks = [...]`), which a `[[hooks]]` table cannot follow.
+fn kimi_hooks_listed(text: &str, command: &str, enabled: bool) -> Option<String> {
+    let header = |line: &str| line.trim_start().starts_with('[');
+    let lines: Vec<&str> = text.lines().collect();
+    let inline = lines.iter().take_while(|line| !header(line)).any(|line| {
+        line.strip_prefix("hooks")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    });
+    if inline && enabled {
+        return None;
+    }
+    // A literal string holds the command as it is; it cannot hold `'''`.
+    let block: String = SESSION_EVENTS
+        .iter()
+        .map(|event| {
+            format!("\n[[hooks]]\nevent = \"{event}\"\ncommand = '''{command}'''\ntimeout = 5\n")
+        })
+        .collect();
+    if enabled
+        && text.ends_with(&block)
+        && text.matches(HOOK_MARKER).count() == SESSION_EVENTS.len()
+    {
+        return Some(text.to_owned());
+    }
+    // Limora's tables, each with the blank line before it.
+    let mut keep = vec![true; lines.len()];
+    for start in (0..lines.len()).filter(|&at| lines[at].trim() == "[[hooks]]") {
+        let end = (start + 1..lines.len())
+            .find(|&at| header(lines[at]))
+            .unwrap_or(lines.len());
+        if lines[start..end]
+            .iter()
+            .any(|line| line.contains(HOOK_MARKER))
+        {
+            let from = start - usize::from(start > 0 && lines[start - 1].trim().is_empty());
+            let last = (start..end).rfind(|&at| !lines[at].trim().is_empty())?;
+            keep[from..=last].fill(false);
+        }
+    }
+    let mut out: String = lines
+        .iter()
+        .zip(&keep)
+        .filter(|(_, keep)| **keep)
+        .flat_map(|(line, _)| [line, "\n"])
+        .collect();
+    if keep.iter().all(|keep| *keep) && !text.ends_with('\n') {
+        out.pop();
+    }
+    if enabled {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&block);
+    }
+    Some(out)
 }
 
 /// Put the plugin in OpenCode's config folder and list it in `cli.json`, or
@@ -952,6 +1037,37 @@ mod tests {
         list_hook(&mut settings, HOOK, false)?;
         assert_eq!(settings, original);
         Ok(())
+    }
+
+    #[test]
+    fn kimi_gets_its_hook_tables_at_the_end_and_loses_exactly_those() {
+        let configs = [
+            "",
+            "default_model = \"k2\"\n\n[providers.kimi]\ntype = \"kimi\"\n",
+            "[[hooks]]\nevent = \"Stop\"\ncommand = \"mine\"\n\n[loop_control]\nmax_steps_per_turn = 5\n",
+        ];
+        for config in configs {
+            let added = kimi_hooks_listed(config, HOOK, true).unwrap();
+            assert!(added.starts_with(config), "{added}");
+            assert_eq!(
+                added.matches("[[hooks]]\nevent = \"SessionStart\"").count(),
+                1
+            );
+            assert_eq!(added.matches("event = \"UserPromptSubmit\"").count(), 1);
+            assert_eq!(kimi_hooks_listed(&added, HOOK, true).unwrap(), added);
+            assert_eq!(kimi_hooks_listed(&added, HOOK, false).unwrap(), config);
+            // An older command is replaced, not kept beside the new one.
+            let newer = kimi_hooks_listed(&added, &format!("new {HOOK}"), true).unwrap();
+            assert_eq!(newer.matches(HOOK_MARKER).count(), 2, "{newer}");
+        }
+        // The hook's own quotes and backslashes sit in a literal string.
+        let real = agents::agent("kimi").unwrap().hook();
+        assert!(!real.contains("'''") && !real.contains('\n'));
+        assert_eq!(kimi_hooks_listed("hooks = []\n", HOOK, true), None);
+        assert_eq!(
+            kimi_hooks_listed("hooks = []\n", HOOK, false).unwrap(),
+            "hooks = []\n"
+        );
     }
 
     #[test]

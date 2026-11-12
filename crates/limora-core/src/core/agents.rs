@@ -78,6 +78,12 @@ pub const AGENTS: &[Agent] = &[
         &["threads", "continue"],
         &["-x", "--execute"],
     ),
+    entry(
+        "kimi",
+        &["kimi"],
+        &["--resume"],
+        &["-p", "--prompt", "-c", "--command", "--print", "--quiet"],
+    ),
 ];
 
 /// The agent a report names.
