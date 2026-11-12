@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use limora_core::core::{
     Session,
     attach::Replica,
@@ -103,8 +103,10 @@ fn terminate_workers(root: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.join("worker.sock").exists() {
-            let _ = protocol::request(&path, WorkerRequest::Terminate);
+        // A killed worker leaves its socket behind and never answers.
+        if path.join("worker.sock").exists()
+            && protocol::request(&path, WorkerRequest::Terminate).is_ok()
+        {
             let _ = wait(|| Ok(!path.join("worker.sock").exists()));
         }
     }
@@ -1343,13 +1345,17 @@ fn stop_and_restart_keep_sessions_running() -> Result<()> {
 
 /// [`lc`] with `/bin/sh` as the login shell and `bin` first on PATH.
 fn lc_in(root: &Path, bin: &Path, args: &[&str]) -> Result<Value> {
+    lc_shell(root, bin, Path::new("/bin/sh"), args)
+}
+
+fn lc_shell(root: &Path, bin: &Path, shell: &Path, args: &[&str]) -> Result<Value> {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
     let output = Command::new(env!("CARGO_BIN_EXE_lc"))
         .arg("--root")
         .arg(root)
         .args(args)
         .env("XDG_DATA_HOME", root)
-        .env("SHELL", "/bin/sh")
+        .env("SHELL", shell)
         .env("PATH", path)
         .output()?;
     ensure!(
@@ -1407,9 +1413,26 @@ fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
     std::fs::create_dir(&bin)?;
     let here = root.to_str().context("utf-8 root")?;
     lc_in(root, &bin, &["restart"])?;
+    // Wall-clock times: a busy machine gets a second and third go, a core
+    // that revives in a line fails them all.
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        let (alone, together) = revive_times(root, &bin, here, PANES)?;
+        // In a line they would take PANES times one; side by side, far less.
+        if together < alone * (PANES as u32) / 2 {
+            return Ok(());
+        }
+        times.push((alone, together));
+    }
+    bail!("{PANES} revives against one alone, each try: {times:?}")
+}
+
+/// Lose `panes + 1` sessions with the machine, then time one revive alone
+/// and the rest at once.
+fn revive_times(root: &Path, bin: &Path, here: &str, panes: usize) -> Result<(Duration, Duration)> {
     let mut lost = Vec::new();
-    for _ in 0..=PANES {
-        let started = lc_in(root, &bin, &["new", here])?;
+    for _ in 0..=panes {
+        let started = lc_in(root, bin, &["new", here])?;
         let directory = PathBuf::from(started["directory"].as_str().context("directory")?);
         let name = directory
             .file_name()
@@ -1426,7 +1449,7 @@ fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
     for (directory, _) in &lost {
         kill_session(directory)?;
     }
-    lc_in(root, &bin, &["restart"])?;
+    lc_in(root, bin, &["restart"])?;
     let size = Size::new(80, 24)?;
 
     // One alone, for what a revive costs here.
@@ -1447,28 +1470,18 @@ fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
             .into_iter()
             .try_for_each(|revival| revival.join().expect("revive thread").map(drop))
     })?;
-    let together = together.elapsed();
-    // In a line they would take PANES times one; side by side, far less.
-    ensure!(
-        together < alone * (PANES as u32) / 2,
-        "{PANES} revives took {together:?}; one alone took {alone:?}"
-    );
-    lc_json(root, &["stop"])?;
-    Ok(())
+    Ok((alone, together.elapsed()))
 }
 
-#[test]
-fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> Result<()> {
-    let root = LcRoot::new()?;
-    let root = root.path();
+/// A `claude` in `root/bin` that prints its arguments, then, once its
+/// screen is quiet, reports conversation `conv-1` through the real hook and
+/// waits as a process still named `claude`. Returns `root/bin`.
+fn fake_claude(root: &Path) -> Result<PathBuf> {
     let bin = root.join("bin");
     std::fs::create_dir(&bin)?;
     let hook = limora_core::core::agents::agent("claude")
         .context("claude")?
         .hook();
-    // Prints its arguments, then, once its screen is quiet, reports a
-    // conversation through the real hook and waits as a process still named
-    // `claude`.
     let wait_dir = root.join("wait");
     std::fs::create_dir(&wait_dir)?;
     std::os::unix::fs::symlink("/bin/sleep", wait_dir.join("claude"))?;
@@ -1481,20 +1494,75 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
     );
     std::fs::write(bin.join("claude"), fake)?;
     std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755))?;
+    Ok(bin)
+}
+
+fn session_name(value: &Value) -> Result<(PathBuf, String)> {
+    let directory = PathBuf::from(value["directory"].as_str().context("directory")?);
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("name")?
+        .to_owned();
+    Ok((directory, name))
+}
+
+#[test]
+fn a_resume_waits_for_a_shell_that_asks_something_first() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let bin = fake_claude(root)?;
+    // A shell whose startup asks, as an update check would, before its
+    // line editor comes up.
+    let shell = bin.join("zsh");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nprintf 'Update? [Y/n] '\nread answer\necho \"answered:$answer\"\n\
+         exec /bin/bash --norc --noprofile -i\n",
+    )?;
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755))?;
+    let here = root.to_str().context("utf-8 root")?;
+    let asked = |name: &str| -> Result<usize> {
+        Ok(screen_text(root, name)?.matches("Update? [Y/n]").count())
+    };
+
+    lc_shell(root, &bin, &shell, &["restart"])?;
+    let (directory, name) = session_name(&lc_shell(root, &bin, &shell, &["new", here])?)?;
+    wait(|| Ok(asked(&name)? == 1))?;
+    lc_json(root, &["send", &name, "n"])?;
+    wait(|| Ok(screen_text(root, &name)?.contains("answered:n")))?;
+    lc_json(root, &["send", &name, "claude"])?;
+    wait(|| {
+        let process = &limora_core::core::worker::status(&directory)?["process"];
+        Ok(process["agent"]["id"] == "conv-1" && process["foreground"] == "claude")
+    })?;
+
+    lc_json(root, &["stop"])?;
+    kill_session(&directory)?;
+    lc_shell(root, &bin, &shell, &["restart"])?;
+    let revived = limora_core::cli::revive_session(root, &name, Size::new(100, 30)?)?;
+    let (_, revived) = session_name(&revived)?;
+    wait(|| Ok(asked(&revived)? == 2))?;
+    // Long past the quiet the command would otherwise be typed after.
+    std::thread::sleep(Duration::from_millis(1500));
+    let text = screen_text(root, &revived)?;
+    assert!(!text.contains("answered:claude"), "{text}");
+    lc_json(root, &["send", &revived, "n"])?;
+    wait(|| Ok(screen_text(root, &revived)?.contains("fake-claude args:--resume conv-1")))?;
+    Ok(())
+}
+
+#[test]
+fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let bin = fake_claude(root)?;
     let here = root.to_str().context("utf-8 root")?;
 
     lc_in(root, &bin, &["restart"])?;
     let agent = lc_in(root, &bin, &["new", here])?;
     let shell = lc_in(root, &bin, &["new", here])?;
-    let named = |value: &Value| -> Result<(PathBuf, String)> {
-        let directory = PathBuf::from(value["directory"].as_str().context("directory")?);
-        let name = directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .context("name")?
-            .to_owned();
-        Ok((directory, name))
-    };
+    let named = session_name;
     let (agent_dir, agent_name) = named(&agent)?;
     let (shell_dir, shell_name) = named(&shell)?;
     lc_json(root, &["send", &agent_name, "claude"])?;
@@ -1515,6 +1583,26 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
             .matches("before-restart")
             .count()
             >= 2)
+    })?;
+    // The shell moves to another folder, then dies as a full-screen
+    // program would leave it: scrolling held to a few rows, a status line
+    // drawn under the cursor.
+    lc_json(
+        root,
+        &[
+            "send",
+            &shell_name,
+            // Spelled in two parts, so only the drawn line reads whole.
+            r"cd wait; printf '\033[2;6r\033[20;1HLEFT%sSTATUS\033[8;1H' OVER-",
+        ],
+    )?;
+    let space = limora_core::core::worker::status(&shell_dir)?["process"]["cwd"].clone();
+    wait(|| {
+        let process = &limora_core::core::worker::status(&shell_dir)?["process"];
+        Ok(screen_text(root, &shell_name)?.contains("LEFTOVER-STATUS")
+            && process["directory"]
+                .as_str()
+                .is_some_and(|folder| folder.ends_with("/wait")))
     })?;
 
     lc_json(root, &["stop"])?;
@@ -1552,7 +1640,22 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
 
     // A shell at its prompt comes back as a shell; nothing is typed.
     let revived = limora_core::cli::revive_session(root, &shell_name, size)?;
-    let (_, new_shell) = named(&revived)?;
+    let (new_shell_dir, new_shell) = named(&revived)?;
+    let process = limora_core::core::worker::status(&new_shell_dir)?["process"].clone();
+    assert_eq!(process["cwd"], space);
+    assert!(
+        process["directory"]
+            .as_str()
+            .is_some_and(|folder| folder.ends_with("/wait")),
+        "{process}"
+    );
+    lc_json(root, &["send", &new_shell, "seq 101 140"])?;
+    wait(|| Ok(screen_text(root, &new_shell)?.contains("\n140")))?;
+    let text = screen_text(root, &new_shell)?;
+    assert!(
+        text.contains("\n101\n") && !text.contains("LEFTOVER-STATUS"),
+        "{text}"
+    );
     lc_json(root, &["send", &new_shell, "echo after-restart"])?;
     wait(|| {
         Ok(screen_text(root, &new_shell)?

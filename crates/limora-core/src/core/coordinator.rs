@@ -423,15 +423,21 @@ fn revive_alone(
 ) -> Result<Value> {
     let path = state.registry.root().join(id);
     if path.exists() {
+        let receipt = reused(&path)?;
         // An earlier revive may have started it but failed to mark the old
-        // one; finish that now, best effort.
-        if let Ok(mut previous) = Store::open(&old.join("session.db"), true)
+        // one; finish that now, best effort. One that never started
+        // replaces nothing.
+        let started = receipt["last_process"]["phase"]
+            .as_str()
+            .is_some_and(|phase| phase != "failed");
+        if started
+            && let Ok(mut previous) = Store::open(&old.join("session.db"), true)
             && let Ok((_, Some(process))) = previous.head()
             && crate::api::running(&process)
         {
             let _ = mark_replaced(&mut previous, process, id);
         }
-        return reused(&path);
+        return Ok(receipt);
     }
     // A live worker holds this lock, so taking it proves the worker is gone.
     let mut previous = Store::open(&old.join("session.db"), true).context(

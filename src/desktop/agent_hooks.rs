@@ -210,7 +210,7 @@ fn sync(enabled: bool) -> Vec<String> {
         };
         note(
             &path,
-            sync_json(&path, enabled, |value| {
+            sync_json(&path, enabled, enabled, |value| {
                 merge(value, events, &command, timeout, enabled)
             }),
         );
@@ -222,7 +222,9 @@ fn sync(enabled: bool) -> Vec<String> {
             .unwrap_or_default();
         note(
             &path,
-            sync_json(&path, enabled, |value| list_hook(value, &command, enabled)),
+            sync_json(&path, enabled, enabled, |value| {
+                list_hook(value, &command, enabled)
+            }),
         );
     }
     // Hermes is told before its plugin goes and after it arrives.
@@ -230,8 +232,13 @@ fn sync(enabled: bool) -> Vec<String> {
     if let Some(hermes) = hermes.as_ref().filter(|_| !enabled) {
         note(hermes, enable_hermes(hermes, enabled));
     }
+    let mut made = load_made();
+    let noted = made.clone();
     for (_, folder, files) in dropped_files() {
-        note(&folder, sync_files(&folder, &files, enabled));
+        note(&folder, sync_files(&folder, &files, enabled, &mut made));
+    }
+    if made != noted {
+        save_made(&made);
     }
     if let Some(hermes) = hermes.as_ref().filter(|_| enabled) {
         note(hermes, enable_hermes(hermes, enabled));
@@ -242,26 +249,87 @@ fn sync(enabled: bool) -> Vec<String> {
     problems
 }
 
+/// The folders Limora made for its files, noted beside its settings:
+/// turning the setting off removes those, never an empty one of the user's.
+fn made_path() -> Option<PathBuf> {
+    Some(super::settings::path()?.with_file_name("agent-hook-folders.json"))
+}
+
+fn load_made() -> Vec<PathBuf> {
+    made_path()
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_made(made: &[PathBuf]) {
+    let Some(path) = made_path() else {
+        return;
+    };
+    let saved = if made.is_empty() {
+        fs::remove_file(&path).map_err(anyhow::Error::from)
+    } else {
+        serde_json::to_vec(made)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| write_atomic(&path, &bytes, 0o600))
+    };
+    if let Err(error) = saved {
+        eprintln!("limora: {}: {error:#}", path.display());
+    }
+}
+
+/// Note in `made` each folder from `parent` up to `folder` that is not
+/// there yet, deepest first.
+fn note_missing(folder: &Path, parent: &Path, made: &mut Vec<PathBuf>) {
+    let missing = parent
+        .ancestors()
+        .take_while(|dir| *dir != folder && !dir.exists());
+    for dir in missing {
+        if !made.iter().any(|noted| noted == dir) {
+            made.push(dir.to_owned());
+        }
+    }
+}
+
 /// Write each file under `folder`, or take back the ones that are Limora's.
-/// A folder of Limora's own that ends up empty goes too.
-fn sync_files(folder: &Path, files: &[(&str, String)], enabled: bool) -> Result<()> {
+/// A folder Limora made (`made` notes them) that ends up empty goes too.
+fn sync_files(
+    folder: &Path,
+    files: &[(&str, String)],
+    enabled: bool,
+    made: &mut Vec<PathBuf>,
+) -> Result<()> {
     for (relative, contents) in files {
         let path = folder.join(relative);
         if enabled {
             if fs::read(&path).ok().as_deref() != Some(contents.as_bytes()) {
                 if let Some(parent) = path.parent() {
+                    note_missing(folder, parent, made);
                     fs::create_dir_all(parent).context("create the folder")?;
                 }
                 write_atomic(&path, contents.as_bytes(), 0o644)?;
             }
-        } else if fs::read_to_string(&path).is_ok_and(|text| text.contains(HOOK_MARKER)) {
-            fs::remove_file(&path).context("remove")?;
+        } else {
+            if fs::read_to_string(&path).is_ok_and(|text| text.contains(HOOK_MARKER)) {
+                fs::remove_file(&path).context("remove")?;
+            }
             if let Some(parent) = path.parent()
                 && parent.file_name().is_some_and(|name| name == HOOK_MARKER)
             {
+                // Python's cache of the plugin would keep the folder.
+                let _ = fs::remove_dir_all(parent.join("__pycache__"));
                 let _ = fs::remove_dir(parent);
             }
         }
+    }
+    if !enabled {
+        // Deepest first, as they were noted; one holding something stays.
+        made.retain(|dir| {
+            if dir.starts_with(folder) {
+                let _ = fs::remove_dir(dir);
+            }
+            !dir.starts_with(folder)
+        });
     }
     Ok(())
 }
@@ -343,13 +411,22 @@ fn hermes_add(mut lines: Vec<String>, plugins: Option<usize>) -> Option<String> 
         ]);
         return Some(lines.join("\n") + "\n");
     };
-    let list = (plugins + 1..block_end(&lines, plugins)).find(|&at| {
-        indent(&lines[at]) > 0 && lines[at].trim_start().split(':').next() == Some("enabled")
+    let end = block_end(&lines, plugins);
+    // `plugins`' own keys: a deeper `enabled:` is some plugin's setting.
+    let key = (plugins + 1..end)
+        .find(|&at| content(&lines[at]))
+        .map_or(0, |at| indent(&lines[at]));
+    let list = (plugins + 1..end).find(|&at| {
+        key > 0
+            && indent(&lines[at]) == key
+            && lines[at].trim_start().split(':').next() == Some("enabled")
     });
     let Some(list) = list else {
+        // Beside the keys already there, at their indentation.
+        let pad = " ".repeat(if key > 0 { key } else { 2 });
         lines.splice(
             plugins + 1..plugins + 1,
-            ["  enabled:".into(), format!("    {item}")],
+            [format!("{pad}enabled:"), format!("{pad}  {item}")],
         );
         return Some(lines.join("\n") + "\n");
     };
@@ -473,12 +550,9 @@ fn list_hook(settings: &mut Value, command: &str, enabled: bool) -> Result<bool>
     } else if list.is_empty() {
         hooks.remove("sessionStart");
     }
+    // `version` stays: whether it was Limora's is for `sync_json` to tell.
     if hooks.is_empty() {
         root.remove("hooks");
-        // A file holding only what Limora wrote goes back to empty.
-        if root.len() == 1 && root.get("version") == Some(&json!(1)) {
-            root.remove("version");
-        }
     }
     Ok(true)
 }
@@ -503,7 +577,9 @@ fn sync_opencode(config: &Path, enabled: bool) -> Result<()> {
             write_atomic(&plugin, OPENCODE_PLUGIN.as_bytes(), 0o644)?;
         }
     }
-    sync_json(&cli, false, |value| list_plugin(value, &entry, enabled))?;
+    sync_json(&cli, false, enabled, |value| {
+        list_plugin(value, &entry, enabled)
+    })?;
     if !enabled && folder.is_dir() {
         let _ = fs::remove_file(folder.join("tui.js"));
         let _ = fs::remove_dir(&folder);
@@ -541,9 +617,12 @@ fn list_plugin(settings: &mut Value, entry: &str, enabled: bool) -> Result<bool>
 
 /// Change a JSON settings file with `edit`, keeping its mode and, the first
 /// time, a backup. A missing file is created only when `create` is set.
+/// With `enabled` off nothing of Limora's stays: not the backup, and not a
+/// file Limora created.
 fn sync_json(
     path: &Path,
     create: bool,
+    enabled: bool,
     edit: impl FnOnce(&mut Value) -> Result<bool>,
 ) -> Result<()> {
     // A symlinked file (a dotfiles checkout) is changed where it lives.
@@ -563,15 +642,34 @@ fn sync_json(
     let changed = edit(&mut value)?;
     let backup = path.with_extension("json.limora-backup");
     let mode = fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
+    let original = fs::read(&backup).ok();
     // Back to what the backup holds: its bytes go back exactly as they were
     // and the backup goes.
-    if let Ok(original) = fs::read(&backup)
-        && serde_json::from_slice::<Value>(&original).is_ok_and(|kept| kept == value)
+    if let Some(original) = &original
+        && serde_json::from_slice::<Value>(original)
+            .is_ok_and(|kept| same_settings(&kept, &value, enabled))
     {
         if existing.as_deref() != Some(original.as_slice()) {
-            write_atomic(path, &original, mode)?;
+            write_atomic(path, original, mode)?;
         }
         return fs::remove_file(&backup).context("remove the backup");
+    }
+    if !enabled {
+        // Every file there before Limora got a backup, so one without is
+        // Limora's own.
+        if original.is_none() && changed && blank(&value) {
+            return fs::remove_file(path).context("remove");
+        }
+        if changed {
+            let mut bytes = serde_json::to_vec_pretty(&value)?;
+            bytes.push(b'\n');
+            write_atomic(path, &bytes, mode)?;
+        }
+        // The settings were edited since; the backup is of an older file.
+        if original.is_some() {
+            fs::remove_file(&backup).context("remove the backup")?;
+        }
+        return Ok(());
     }
     if !changed {
         return Ok(());
@@ -585,6 +683,29 @@ fn sync_json(
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
     write_atomic(path, &bytes, mode)
+}
+
+/// Whether `now` is what the backup `kept` holds. Turned off, a
+/// `version: 1` the backup never had is Limora's (Cursor's file needs one)
+/// and does not count.
+fn same_settings(kept: &Value, now: &Value, enabled: bool) -> bool {
+    if kept == now {
+        return true;
+    }
+    let mut without = now.clone();
+    !enabled
+        && kept.get("version").is_none()
+        && without
+            .as_object_mut()
+            .is_some_and(|root| root.remove("version") == Some(json!(1)))
+        && *kept == without
+}
+
+/// Nothing but what Limora itself puts in a new file.
+fn blank(settings: &Value) -> bool {
+    settings.as_object().is_some_and(|root| {
+        root.is_empty() || (root.len() == 1 && root.get("version") == Some(&json!(1)))
+    })
 }
 
 fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
@@ -668,15 +789,15 @@ fn merge(
         let Some(groups) = groups.as_array_mut() else {
             continue;
         };
-        for group in groups.iter_mut() {
-            if let Some(list) = group["hooks"].as_array_mut() {
-                list.retain(|hook| !ours(hook));
-            }
-        }
-        groups.retain(|group| {
-            group["hooks"]
-                .as_array()
-                .is_none_or(|list| !list.is_empty())
+        // Only a group Limora's entry was the last of goes. `get_mut`, not
+        // indexing, which would add a `hooks` key to a group without one.
+        groups.retain_mut(|group| {
+            let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = list.len();
+            list.retain(|hook| !ours(hook));
+            list.len() == before || !list.is_empty()
         });
     }
     if enabled {
@@ -711,7 +832,9 @@ mod tests {
     }
 
     fn sync_file(path: &Path, command: &str, enabled: bool) -> Result<()> {
-        sync_json(path, enabled, |value| merge(value, command, enabled))
+        sync_json(path, enabled, enabled, |value| {
+            merge(value, command, enabled)
+        })
     }
 
     #[test]
@@ -749,6 +872,14 @@ mod tests {
             hermes_plugin_listed("plugins:\n  enabled: [a, b]\n", true),
             None
         );
+        // A plugin's own `enabled` setting is not the list.
+        let nested = "plugins:\n    entries:\n        orca:\n            enabled: true\n";
+        let added = hermes_plugin_listed(nested, true).unwrap();
+        assert!(
+            added.starts_with("plugins:\n    enabled:\n      - limora-resume\n    entries:\n"),
+            "{added:?}"
+        );
+        assert_eq!(hermes_plugin_listed(&added, false).unwrap(), nested);
         // What `hermes plugins enable` and `disable` left goes too.
         let left = "model: x\nplugins:\n  enabled:\n    - orca\n  disabled:\n    - limora-resume\n  entries:\n    limora-resume:\n      allow_tool_override: false\nnext: 1\n";
         assert_eq!(
@@ -764,7 +895,7 @@ mod tests {
         let original = b"{\"model\":\"opus\",\"hooks\":{\"Stop\":[]}}";
         fs::write(&path, original)?;
         let sync = |enabled| {
-            sync_json(&path, enabled, |v| {
+            sync_json(&path, enabled, enabled, |v| {
                 super::merge(v, SESSION_EVENTS, HOOK, 5, enabled)
             })
         };
@@ -812,7 +943,7 @@ mod tests {
             json!({ "version": 1, "hooks": { "sessionStart": [{ "command": HOOK, "timeout": 5 }] } })
         );
         assert!(list_hook(&mut settings, HOOK, false)?);
-        assert_eq!(settings, json!({}));
+        assert_eq!(settings, json!({ "version": 1 }));
 
         let original =
             json!({ "version": 1, "hooks": { "sessionStart": [{ "command": "mine" }] } });
@@ -820,6 +951,35 @@ mod tests {
         list_hook(&mut settings, HOOK, true)?;
         list_hook(&mut settings, HOOK, false)?;
         assert_eq!(settings, original);
+        Ok(())
+    }
+
+    #[test]
+    fn turning_off_leaves_no_backup_and_no_file_of_limoras() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("hooks.json");
+        let backup = path.with_extension("json.limora-backup");
+        let cursor = |enabled| sync_json(&path, enabled, enabled, |v| list_hook(v, HOOK, enabled));
+        cursor(true)?;
+        assert!(path.exists() && !backup.exists());
+        cursor(false)?;
+        assert!(!path.exists());
+        fs::write(&path, "{ }")?;
+        cursor(true)?;
+        cursor(false)?;
+        assert_eq!(fs::read_to_string(&path)?, "{ }");
+        assert!(!backup.exists());
+        // One edited while the hook was in keeps the edit and loses the
+        // backup, now of an older file.
+        fs::write(&path, r#"{"a":1}"#)?;
+        cursor(true)?;
+        let mut edited: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        edited["b"] = json!(2);
+        fs::write(&path, serde_json::to_vec(&edited)?)?;
+        cursor(false)?;
+        let left: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(left, json!({ "a": 1, "b": 2, "version": 1 }));
+        assert!(!backup.exists());
         Ok(())
     }
 
@@ -836,14 +996,25 @@ mod tests {
         ];
         fs::create_dir_all(folder.join("extensions"))?;
         fs::write(folder.join("extensions/other.ts"), "mine")?;
-        sync_files(folder, &files, true)?;
-        sync_files(folder, &files, true)?;
+        let mut made = Vec::new();
+        sync_files(folder, &files, true, &mut made)?;
+        sync_files(folder, &files, true, &mut made)?;
+        assert_eq!(
+            made,
+            [folder.join("plugins/limora-resume"), folder.join("plugins")]
+        );
         assert_eq!(fs::read_to_string(folder.join(files[0].0))?, files[0].1);
+        fs::create_dir(folder.join("plugins/limora-resume/__pycache__"))?;
+        fs::write(
+            folder.join("plugins/limora-resume/__pycache__/a.cpython-313.pyc"),
+            "",
+        )?;
         // A file of the same name that is not Limora's is never removed.
         fs::write(folder.join(files[1].0), "edited by hand")?;
-        sync_files(folder, &files, false)?;
-        assert!(!folder.join("plugins/limora-resume").exists());
-        assert!(folder.join("plugins").is_dir());
+        sync_files(folder, &files, false, &mut made)?;
+        // The folders Limora made go; the one that was there stays.
+        assert!(!folder.join("plugins").exists() && made.is_empty());
+        assert!(folder.join("extensions").is_dir());
         assert_eq!(
             fs::read_to_string(folder.join(files[1].0))?,
             "edited by hand"
@@ -893,6 +1064,22 @@ mod tests {
         merge(&mut settings, HOOK, false)?;
         assert_eq!(settings, original);
         assert!(merge(&mut json!([1]), HOOK, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn groups_of_any_shape_stay_as_they_are() -> Result<()> {
+        let original = json!({ "hooks": { "SessionStart": [
+            { "matcher": "startup" }, "odd", { "hooks": [] }
+        ] } });
+        let mut settings = original.clone();
+        assert!(merge(&mut settings, HOOK, true)?);
+        assert_eq!(
+            settings["hooks"]["SessionStart"].as_array().unwrap()[..3],
+            original["hooks"]["SessionStart"].as_array().unwrap()[..]
+        );
+        assert!(merge(&mut settings, HOOK, false)?);
+        assert_eq!(settings, original);
         Ok(())
     }
 

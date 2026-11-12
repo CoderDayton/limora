@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail, ensure};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{Signal, killpg};
+use nix::sys::termios::LocalFlags;
 use nix::unistd::Pid;
 use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 use super::Session;
 use super::agents::{self, Conversation};
 use crate::limits::limits;
+use crate::storage::Store;
 use crate::terminal::{
     Event, Size,
     status::{self, Records},
@@ -105,8 +107,9 @@ const STATUS_SAVE: Duration = Duration::from_millis(100);
 /// How often, at most, to note the program in front, its folder and its
 /// agent report while output flows.
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
-/// A revived shell gets its typed command once it printed and went quiet
-/// this long, at its first prompt mark, or after [`TYPE_CAP`].
+/// A revived shell gets its typed command at its first prompt mark, or once
+/// it reads a command line (see [`reads_command`]) and has printed and gone
+/// quiet this long, or been up for [`TYPE_CAP`].
 const TYPE_QUIET: Duration = Duration::from_millis(300);
 const TYPE_CAP: Duration = Duration::from_secs(5);
 /// Leaves whatever modes the dead program had on before the banner. The
@@ -114,6 +117,41 @@ const TYPE_CAP: Duration = Duration::from_secs(5);
 /// the history.
 const REVIVE_RESET: &str = "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\
     \x1b[?1004l\x1b[?2004l\x1b[?2026l\x1b[?1l\x1b>\x1b[=0u\x1b[?25h\x1b[0m";
+/// Origin mode off, wrapping on, the whole screen scrolling again. Each
+/// moves the cursor home, so the banner puts it back.
+const REVIVE_REGION: &str = "\x1b[?6l\x1b[?7h\x1b[r";
+
+/// The banner under a revived session's history: at the dead program's
+/// cursor, with what it had drawn below (a status line, the rest of an
+/// input box) erased.
+fn revive_banner(session: &mut Session, text: &str) -> Result<()> {
+    session.append(Event::Output(REVIVE_RESET.into()))?;
+    let (col, row) = session.engine.cursor()?;
+    let banner = format!(
+        "{REVIVE_REGION}\x1b[{};{}H\x1b[J\r\n\x1b[2m── {text} ──\x1b[0m\r\n",
+        row + 1,
+        col + 1
+    );
+    session.append(Event::Output(banner.into_bytes()))?;
+    Ok(())
+}
+
+/// The folder the session `from` belongs to in the window, if it is still
+/// there: a revived session stays in that space wherever its shell went.
+fn space_of(from: &Path) -> Option<PathBuf> {
+    let (_, process) = Store::open(&from.join(DATABASE), false).ok()?.head().ok()?;
+    let cwd = PathBuf::from(process?["cwd"].as_str()?);
+    cwd.is_dir().then_some(cwd)
+}
+
+/// Whether a shell with these terminal modes reads a command line, not an
+/// answer to something its startup asked (an update prompt, a passphrase).
+/// A line editor (zsh, bash, fish) reads keys raw and draws them itself. A
+/// plain shell reads whole echoed lines, as a question would; nothing tells
+/// those apart.
+fn reads_command(shell: &str, canonical: bool, echo: bool) -> bool {
+    (!canonical && !echo) || (canonical && echo && matches!(shell, "sh" | "dash" | "ash"))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Runtime {
@@ -286,8 +324,7 @@ pub fn run(
     let mut session = match &seed {
         Some(seed) => {
             let mut session = Session::create_from(&path, &seed.from.join(DATABASE), size)?;
-            let banner = format!("{REVIVE_RESET}\r\n\x1b[2m── {} ──\x1b[0m\r\n", seed.banner);
-            session.append(Event::Output(banner.into_bytes()))?;
+            revive_banner(&mut session, &seed.banner)?;
             session
         }
         None => Session::create(&path, size)?,
@@ -295,7 +332,11 @@ pub fn run(
     let mut runtime = Runtime {
         phase: "starting".into(),
         command: command.clone(),
-        cwd: cwd.into(),
+        // A revived session keeps its space and starts in `cwd`.
+        cwd: seed
+            .as_ref()
+            .and_then(|seed| space_of(&seed.from))
+            .unwrap_or_else(|| cwd.into()),
         worker_pid: std::process::id(),
         child_pid: None,
         exit_code: None,
@@ -305,7 +346,7 @@ pub fn run(
         status: Records::default(),
         title: String::new(),
         foreground: None,
-        directory: None,
+        directory: seed.is_some().then(|| cwd.into()),
         agent: None,
     };
     session.set_runtime(&runtime)?;
@@ -342,7 +383,7 @@ fn run_inner(
     let writer = master.take_writer()?;
     let mut command = CommandBuilder::new(&runtime.command[0]);
     command.args(&runtime.command[1..]);
-    command.cwd(&runtime.cwd);
+    command.cwd(runtime.directory.as_ref().unwrap_or(&runtime.cwd));
     command.env("TERM", "xterm-256color");
     // Agent hooks report their conversation here (see `agents`).
     command.env(agents::SESSION_VAR, directory);
@@ -965,13 +1006,37 @@ impl Owner<'_> {
         (pid == leader || parent(pid) == Some(leader)).then_some(conversation)
     }
 
+    /// Whether the shell reads a command line now, by its terminal modes.
+    fn at_prompt(&self) -> bool {
+        let Some(raw) = self.master.as_raw_fd() else {
+            return true;
+        };
+        // SAFETY: `master` owns the descriptor for the length of this call.
+        let descriptor = unsafe { BorrowedFd::borrow_raw(raw) };
+        let Ok(modes) = nix::sys::termios::tcgetattr(descriptor) else {
+            return true;
+        };
+        let shell = Path::new(&self.runtime.command[0])
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .trim_start_matches('-');
+        reads_command(
+            shell,
+            modes.local_flags.contains(LocalFlags::ICANON),
+            modes.local_flags.contains(LocalFlags::ECHO),
+        )
+    }
+
     /// Type a revived session's command once its program is ready for it.
     fn type_ahead(&mut self) {
         let Some(typing) = &self.typing else {
             return;
         };
         let quiet = typing.printed && self.output_at.elapsed() >= TYPE_QUIET;
-        if !(typing.prompted || quiet || typing.since.elapsed() >= TYPE_CAP) {
+        let settled = quiet || typing.since.elapsed() >= TYPE_CAP;
+        // No cap past this: a shell still asking something is its user's.
+        if !(typing.prompted || (settled && self.at_prompt())) {
             return;
         }
         let bytes = typing.bytes.clone();

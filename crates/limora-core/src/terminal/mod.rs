@@ -398,6 +398,11 @@ impl Engine {
         })
     }
 
+    /// The cursor's column and row on the screen, from 0.
+    pub fn cursor(&self) -> Result<(u16, u16)> {
+        Ok((self.terminal.cursor_x()?, self.terminal.cursor_y()?))
+    }
+
     pub fn size(&self) -> Result<Size> {
         Size::new(self.terminal.cols()?, self.terminal.rows()?)
     }

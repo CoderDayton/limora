@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use limora_core::api::RecordingState;
+use limora_core::api::{Recording, RecordingState};
 use limora_core::core::coordinator::{self, wire::Request};
 use limora_core::terminal::Size;
 
@@ -28,31 +28,46 @@ pub(crate) fn saved_sessions(root: &Path) {
     else {
         return;
     };
-    let lost: Vec<&str> = list
+    // A revive the core finished whose layout was never saved (the launch
+    // was interrupted, or the save failed) left its pane on the replaced
+    // session: the pane follows it to the one that continues it.
+    let now: Vec<(&str, &str)> = held
         .iter()
-        .filter(|entry| entry.state() == RecordingState::Lost)
-        .filter_map(|entry| entry.name.as_deref())
-        .filter(|name| held.iter().any(|h| h == name))
+        .map(|pane| (pane.as_str(), successor(&list, pane)))
+        // One already in a pane of its own is not shown twice.
+        .filter(|(pane, session)| pane == session || !held.iter().any(|h| h == session))
         .collect();
+    let mut renamed: BTreeMap<String, String> = now
+        .iter()
+        .filter(|(pane, session)| pane != session)
+        .map(|(pane, session)| ((*pane).to_owned(), (*session).to_owned()))
+        .collect();
+    let lost = now.iter().filter(|(_, session)| {
+        list.iter()
+            .find(|entry| entry.name.as_deref() == Some(*session))
+            .is_some_and(|entry| entry.state() == RecordingState::Lost)
+    });
     // All at once: the core starts different sessions side by side, so the
     // wait is the slowest one, not their sum.
-    let renamed: BTreeMap<String, String> = std::thread::scope(|scope| {
+    let revived: Vec<(&str, String)> = std::thread::scope(|scope| {
         let revivals: Vec<_> = lost
-            .iter()
-            .map(|name| scope.spawn(move || (*name, revive(root, name))))
+            .map(|&(pane, session)| scope.spawn(move || (pane, session, revive(root, session))))
             .collect();
         revivals
             .into_iter()
             .filter_map(|revival| revival.join().ok())
-            .filter_map(|(name, result)| match result {
-                Ok(selector) => Some((name.to_owned(), selector)),
+            .filter_map(|(pane, session, result)| match result {
+                Ok(selector) => Some((pane, selector)),
                 Err(error) => {
-                    eprintln!("limora: {name} stays as it was: {error:#}");
+                    eprintln!("limora: {session} stays as it was: {error:#}");
                     None
                 }
             })
             .collect()
     });
+    for (pane, selector) in revived {
+        renamed.insert(pane.to_owned(), selector);
+    }
     if renamed.is_empty() {
         return;
     }
@@ -60,6 +75,29 @@ pub(crate) fn saved_sessions(root: &Path) {
     if let Err(error) = state::encode(&saved).and_then(|bytes| state::write(root, &bytes)) {
         eprintln!("limora: revived sessions not saved in the layout: {error:#}");
     }
+}
+
+/// The session standing in for `name`: itself, or the last still listed of
+/// those that replaced it in turn.
+fn successor<'a>(list: &'a [Recording], name: &'a str) -> &'a str {
+    let mut now = name;
+    // Bounded, so a damaged chain cannot loop.
+    for _ in 0..list.len() {
+        let next = list
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some(now))
+            .filter(|entry| entry.state() == RecordingState::Replaced)
+            .and_then(|entry| entry.last_process["replaced_by"].as_str())
+            .filter(|next| {
+                list.iter()
+                    .any(|entry| entry.name.as_deref() == Some(*next))
+            });
+        match next {
+            Some(next) => now = next,
+            None => break,
+        }
+    }
+    now
 }
 
 /// The new session continuing `name`.
@@ -126,5 +164,27 @@ mod tests {
         assert_eq!(state.maximized.as_deref(), Some("new"));
         assert_eq!(state.space_focus[Path::new("/p")].as_str(), "new");
         assert_eq!(state.seen.get("new"), Some(&7));
+    }
+
+    #[test]
+    fn a_replaced_session_leads_to_the_one_that_continues_it() {
+        let entry = |name: &str, phase: &str, by: Option<&str>| Recording {
+            name: Some(name.into()),
+            last_process: serde_json::json!({ "phase": phase, "replaced_by": by }),
+            ..Recording::default()
+        };
+        let list = [
+            entry("a", "replaced", Some("b")),
+            entry("b", "replaced", Some("c")),
+            entry("c", "running", None),
+            // Its replacement is gone from the listing.
+            entry("d", "replaced", Some("gone")),
+            entry("loop", "replaced", Some("loop")),
+        ];
+        assert_eq!(successor(&list, "a"), "c");
+        assert_eq!(successor(&list, "c"), "c");
+        assert_eq!(successor(&list, "d"), "d");
+        assert_eq!(successor(&list, "loop"), "loop");
+        assert_eq!(successor(&list, "unknown"), "unknown");
     }
 }

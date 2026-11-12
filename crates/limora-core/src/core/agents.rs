@@ -204,7 +204,10 @@ pub fn from_argv(program: &str, cmdline: &[u8]) -> Option<Conversation> {
     let at = args.windows(agent.resume.len() + 1).find_map(|window| {
         (window[..agent.resume.len()] == *agent.resume).then(|| window[agent.resume.len()])
     })?;
-    valid_id(at).then(|| Conversation {
+    // `latest` and a list index (`gemini --resume 3`) pick a conversation
+    // by its place, which is another one by the time it is typed again.
+    let by_place = at == "latest" || at.bytes().all(|byte| byte.is_ascii_digit());
+    (valid_id(at) && !by_place).then(|| Conversation {
         agent: agent.name.to_owned(),
         id: at.to_owned(),
         cwd: None,
@@ -446,6 +449,12 @@ mod tests {
             from_argv("claude", &argv(&["claude", "--resume", "a;b"])),
             None
         );
+        for place in ["latest", "3"] {
+            assert_eq!(
+                from_argv("gemini", &argv(&["gemini", "--resume", place])),
+                None
+            );
+        }
         // `--resume` alone opens a picker; the next flag is not an id.
         assert_eq!(
             from_argv("claude", &argv(&["claude", "--resume", "--model", "x"])),
