@@ -53,6 +53,19 @@ Control latency did not change: both runs sit at about 10 ms. The bench does not
 
 One run each of the `echo_latency` bench in `tests/bench.rs`, same machine and build profile as above: a raw-mode `cat` session with one controlling viewer on the coordinator's socket. The time is taken at the viewer's socket, so it excludes the window's own parsing and drawing. The coordinator used to notice a commit only at its next 25 ms journal poll; the worker now sends a datagram after each commit and the tailer reads at once. The same run's burst throughput (47.2 MiB/s), control latency under burst (0.5 ms median, 7.6 ms max) and memory rows did not move beyond earlier run-to-run variation.
 
+## Window frame cost
+
+A terminal frame in the window keeps each row's backgrounds, symbols and shaped text from earlier frames and rebuilds only rows whose cells changed (the core hands over the same `Arc` for an unchanged row), plus rows under the selection or a solid cursor.
+
+| Workload (one 1440x880 window, one pane, about 80-115 frames/s) | Before | After |
+| --- | --- | --- |
+| Still screen, one line updating: preparing a frame | 0.75 ms | 0.13 ms |
+| Still screen, one line updating: window main thread | 213 ms of CPU per second | 182 ms per second |
+| Every row rewritten each frame: preparing a frame | 1.19 ms | 0.96 ms |
+| Every row rewritten each frame: window main thread | 375 ms per second | 363 ms per second |
+
+Release builds on Xwayland, the same isolated root and shell workloads for both, one 8 s sample each, timed with temporary timers around the terminal's prepare and paint and from `/proc` for the main thread. Drawing a frame's text took a further 0.3-0.4 ms either way. With a still screen, about 2 ms of each frame's main-thread time is in GPUI and the GPU driver (copying cached views' primitives, the hit-test bounds tree, glyph sprites), which Limora's code does not control. Hiding the sidebar and Files panel moved the main thread by under 4%, and a second idle pane is not redrawn.
+
 ## Worker memory after a burst
 
 The worker applies output with `Engine::apply` into a ghostty-vt 0.8.0 terminal with unbounded scrollback. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each):

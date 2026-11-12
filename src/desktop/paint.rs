@@ -1,9 +1,11 @@
 use super::{fonts, glyphs, *};
+use crate::terminal::surface::Cell;
 use ghostty_vt::{
     render::CursorVisualStyle,
     style::{RgbColor, Underline},
 };
 use gpui::Font;
+use std::sync::Arc;
 
 pub(super) struct Prepared {
     background: Hsla,
@@ -99,12 +101,31 @@ fn lift(foreground: RgbColor, background: RgbColor, min: f32) -> RgbColor {
     lifted
 }
 
+/// The last colour pair lifted: neighbouring cells nearly always share one,
+/// and lifting costs several `powf` calls.
+#[derive(Default)]
+struct Lifts(Option<(RgbColor, RgbColor, RgbColor)>);
+
+impl Lifts {
+    fn get(&mut self, foreground: RgbColor, background: RgbColor, min: f32) -> RgbColor {
+        if let Some((f, b, lifted)) = self.0
+            && f == foreground
+            && b == background
+        {
+            return lifted;
+        }
+        let lifted = lift(foreground, background, min);
+        self.0 = Some((foreground, background, lifted));
+        lifted
+    }
+}
+
 impl CellStyle {
-    fn new(cell: &crate::terminal::surface::Cell, selected: bool, min_contrast: f32) -> Self {
+    fn new(cell: &Cell, selected: bool, min_contrast: f32, lifts: &mut Lifts) -> Self {
         let mut foreground: Hsla = if selected {
             rgb(0xf0f5fa).into()
         } else {
-            color(lift(cell.foreground, cell.background, min_contrast))
+            color(lifts.get(cell.foreground, cell.background, min_contrast))
         };
         if cell.style.faint {
             foreground.a *= 0.6;
@@ -188,7 +209,63 @@ impl Text {
     }
 }
 
-pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
+/// One row's paint at y = 0.
+#[derive(Default)]
+struct RowPaint {
+    quads: Vec<PaintQuad>,
+    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    glyphs: Vec<(char, Bounds<Pixels>, Hsla)>,
+}
+
+/// What every row's paint depends on besides its own cells.
+#[derive(Clone, PartialEq)]
+struct Look {
+    cell_width: f32,
+    line_height: f32,
+    font_size: f32,
+    font: Font,
+    bold: FontWeight,
+    per_cell: bool,
+    contrast: f32,
+    background: Hsla,
+    width: f32,
+}
+
+/// Rows painted in earlier frames, by screen row. The core hands over the
+/// same `Arc` for a row that did not change, so a row is reused while its
+/// `Arc` and the [`Look`] stay the same. Rows under the selection or a solid
+/// cursor are always painted afresh.
+#[derive(Default)]
+pub(super) struct RowCache {
+    look: Option<Look>,
+    rows: Vec<Option<(Arc<Vec<Cell>>, RowPaint)>>,
+}
+
+impl Prepared {
+    /// Add a row's paint `y` down.
+    fn add_row(&mut self, paint: &RowPaint, y: f32) {
+        let down = point(px(0.), px(y));
+        self.quads.extend(paint.quads.iter().map(|quad| {
+            let mut quad = quad.clone();
+            quad.bounds.origin += down;
+            quad
+        }));
+        self.lines.extend(
+            paint
+                .lines
+                .iter()
+                .map(|(origin, line)| (*origin + down, line.clone())),
+        );
+        self.glyphs.extend(
+            paint
+                .glyphs
+                .iter()
+                .map(|&(ch, cell, color)| (ch, Bounds::new(cell.origin + down, cell.size), color)),
+        );
+    }
+}
+
+pub(super) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Window) -> Prepared {
     let mut result = Prepared {
         background: super::theme::color(super::theme::PANE),
         quads: Vec::new(),
@@ -207,81 +284,140 @@ pub(super) fn prepare(view: &TerminalView, window: &mut Window) -> Prepared {
         return result;
     };
     result.background = color(frame.background);
-    let width = f32::from(view.bounds.size.width);
+    let look = Look {
+        cell_width: view.cell_width,
+        line_height,
+        font_size: view.font_size,
+        font: result.font.clone(),
+        bold: result.bold,
+        per_cell: result.per_cell,
+        contrast: view.text.contrast,
+        background: result.background,
+        width: f32::from(view.bounds.size.width),
+    };
+    if cache.look.as_ref() != Some(&look) {
+        cache.rows.clear();
+        cache.look = Some(look);
+    }
+    cache.rows.resize_with(frame.cells.len(), || None);
     // A solid block cursor draws its character in the background colour.
     let solid = cursor_shape(view, frame)
         .filter(|&(_, _, style)| style == CursorVisualStyle::Block && solid_block(view, window))
         .map(|(col, row, _)| (usize::from(row), usize::from(col)));
+    let selected = view.selection.map(|selection| {
+        let (a, b) = (selection.anchor.row, selection.head.row);
+        a.min(b)..=a.max(b)
+    });
     for (row, cells) in frame.cells.iter().enumerate() {
         let y = row as f32 * line_height;
         if y >= f32::from(view.bounds.size.height) {
             break;
         }
-        let at = |col: usize| point(px(col as f32 * view.cell_width), px(y));
-        // Backgrounds merge across equal neighbours; the frame colour is already painted.
-        let mut fill_run: Option<(usize, usize, Hsla)> = None;
-        // Single-width ASCII shapes as one line per run so the grid stays aligned;
-        // anything else is shaped per cell at its own origin.
-        let mut text = Text::default();
-        for (col, cell) in cells.iter().enumerate() {
-            if cell.width == 0 {
-                continue;
-            }
-            if col as f32 * view.cell_width >= width {
-                break;
-            }
-            let selected = view
-                .selection
-                .is_some_and(|selection| selection.contains(row, col));
-            let background = if selected {
-                super::theme::color(super::theme::SELECTION)
-            } else {
-                color(cell.background)
-            };
-            let span = usize::from(cell.width);
-            match &mut fill_run {
-                Some((_, end, current)) if *end == col && *current == background => *end += span,
-                _ => {
-                    flush_fill(&mut result, fill_run.take(), view.cell_width, y);
-                    fill_run = Some((col, col + span, background));
-                }
-            }
-            if cell.text.is_empty() || cell.style.invisible {
-                text.flush(&mut result, window, at);
-                continue;
-            }
-            let mut style = CellStyle::new(cell, selected, view.text.contrast);
-            if solid == Some((row, col)) {
-                style.foreground = result.background;
-            }
-            if cell.style.overline {
-                result.quads.push(fill(
-                    Bounds::new(at(col), size(px(view.cell_width * span as f32), px(1.))),
-                    style.foreground,
-                ));
-            }
-            if let Some(ch) = single_char(&cell.text).filter(|&ch| is_symbol(ch, style)) {
-                text.flush(&mut result, window, at);
-                let extent = size(px(view.cell_width * span as f32), px(line_height));
-                place_symbol(&mut result, ch, style, Bounds::new(at(col), extent), window);
-                continue;
-            }
-            if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() && !result.per_cell {
-                text.push(col, &cell.text, style);
-            } else {
-                text.flush(&mut result, window, at);
-                text.push(col, &cell.text, style);
-                text.flush(&mut result, window, at);
+        let fresh = solid.is_some_and(|(at, _)| at == row)
+            || selected.as_ref().is_some_and(|rows| rows.contains(&row));
+        match &cache.rows[row] {
+            Some((kept, paint)) if !fresh && Arc::ptr_eq(kept, cells) => result.add_row(paint, y),
+            _ => {
+                let paint = prepare_row(view, &result, cells, row, solid, window);
+                result.add_row(&paint, y);
+                cache.rows[row] = (!fresh).then(|| (cells.clone(), paint));
             }
         }
-        text.flush(&mut result, window, at);
-        flush_fill(&mut result, fill_run, view.cell_width, y);
     }
     link_underline(view, &mut result);
     cursor(view, frame, &mut result, window);
     result
 }
 
+/// One row's backgrounds, text and symbols, at y = 0.
+fn prepare_row(
+    view: &TerminalView,
+    base: &Prepared,
+    cells: &[Cell],
+    row: usize,
+    solid: Option<(usize, usize)>,
+    window: &mut Window,
+) -> RowPaint {
+    let mut result = Prepared {
+        background: base.background,
+        quads: Vec::new(),
+        lines: Vec::new(),
+        glyphs: Vec::new(),
+        stroke: base.stroke,
+        font_size: base.font_size,
+        line_height: base.line_height,
+        font: base.font.clone(),
+        bold: base.bold,
+        per_cell: base.per_cell,
+        images: Vec::new(),
+    };
+    let width = f32::from(view.bounds.size.width);
+    let at = |col: usize| point(px(col as f32 * view.cell_width), px(0.));
+    let mut lifts = Lifts::default();
+    // Backgrounds merge across equal neighbours; the frame colour is already painted.
+    let mut fill_run: Option<(usize, usize, Hsla)> = None;
+    // Single-width ASCII shapes as one line per run so the grid stays aligned;
+    // anything else is shaped per cell at its own origin.
+    let mut text = Text::default();
+    for (col, cell) in cells.iter().enumerate() {
+        if cell.width == 0 {
+            continue;
+        }
+        if col as f32 * view.cell_width >= width {
+            break;
+        }
+        let selected = view
+            .selection
+            .is_some_and(|selection| selection.contains(row, col));
+        let background = if selected {
+            super::theme::color(super::theme::SELECTION)
+        } else {
+            color(cell.background)
+        };
+        let span = usize::from(cell.width);
+        match &mut fill_run {
+            Some((_, end, current)) if *end == col && *current == background => *end += span,
+            _ => {
+                flush_fill(&mut result, fill_run.take(), view.cell_width, 0.);
+                fill_run = Some((col, col + span, background));
+            }
+        }
+        if cell.text.is_empty() || cell.style.invisible {
+            text.flush(&mut result, window, at);
+            continue;
+        }
+        let mut style = CellStyle::new(cell, selected, view.text.contrast, &mut lifts);
+        if solid == Some((row, col)) {
+            style.foreground = result.background;
+        }
+        if cell.style.overline {
+            result.quads.push(fill(
+                Bounds::new(at(col), size(px(view.cell_width * span as f32), px(1.))),
+                style.foreground,
+            ));
+        }
+        if let Some(ch) = single_char(&cell.text).filter(|&ch| is_symbol(ch, style)) {
+            text.flush(&mut result, window, at);
+            let extent = size(px(view.cell_width * span as f32), px(base.line_height));
+            place_symbol(&mut result, ch, style, Bounds::new(at(col), extent), window);
+            continue;
+        }
+        if span == 1 && cell.text.len() == 1 && cell.text.is_ascii() && !result.per_cell {
+            text.push(col, &cell.text, style);
+        } else {
+            text.flush(&mut result, window, at);
+            text.push(col, &cell.text, style);
+            text.flush(&mut result, window, at);
+        }
+    }
+    text.flush(&mut result, window, at);
+    flush_fill(&mut result, fill_run, view.cell_width, 0.);
+    RowPaint {
+        quads: result.quads,
+        lines: result.lines,
+        glyphs: result.glyphs,
+    }
+}
 /// A line under the hovered link's cells.
 fn link_underline(view: &TerminalView, result: &mut Prepared) {
     let Some((link, _)) = &view.hover else {

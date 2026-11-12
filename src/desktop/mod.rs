@@ -94,6 +94,8 @@ struct TerminalView {
     fault: Option<String>,
     anchors: Option<(Anchor, Anchor)>,
     selection: Option<Selection>,
+    /// Row paint kept across frames; see [`paint::RowCache`].
+    rows: paint::RowCache,
     selecting: bool,
     /// Where the left button went down; a selection starts only once the
     /// pointer leaves that cell, so a plain click selects nothing.
@@ -276,6 +278,7 @@ impl TerminalView {
             fault: None,
             anchors: None,
             selection: None,
+            rows: paint::RowCache::default(),
             selecting: false,
             press: None,
             pressed: None,
@@ -1065,8 +1068,11 @@ impl Render for TerminalView {
                         prepaint.update(cx, |view, cx| {
                             view.fit(bounds, cx);
                             view.images.release(window);
-                        });
-                        paint::prepare(prepaint.read(cx), window)
+                            let mut rows = std::mem::take(&mut view.rows);
+                            let prepared = paint::prepare(view, &mut rows, window);
+                            view.rows = rows;
+                            prepared
+                        })
                     },
                     move |bounds, prepared, window, cx| {
                         let view = painter.read(cx);
