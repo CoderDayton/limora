@@ -9,6 +9,8 @@ How Limora keeps terminal state durable, and the limits that follow from those c
 - [Snapshots pin the engine](#snapshots-pin-the-engine)
 - [Lossless compaction](#lossless-compaction)
 - [Input is never retried](#input-is-never-retried)
+- [The window never touches the engine](#the-window-never-touches-the-engine)
+- [Coming back after a reboot](#coming-back-after-a-reboot)
 - [Invariants](#invariants)
 - [Limits](#limits)
 - [Out of scope](#out-of-scope)
@@ -49,6 +51,18 @@ The UI thread does two things with it: it swaps in the newest published `View` (
 
 The cost is that every pane with output captures frames, shown or hidden, and that input encodes against the engine as it is when the mirror reaches it rather than as last painted.
 
+## Coming back after a reboot
+
+A reboot kills every worker and program, and nothing can bring the processes themselves back: freezing and thawing them (CRIU) needs root, cannot restore an agent's open connections and does not survive a kernel change. So a lost session is revived as a new one that continues it.
+
+The new recording's first snapshot is the old one's terminal state, so history carries over without replaying it. It runs a shell in the folder the old shell was last in, and keeps the old session's starting folder, which is what places it in a space. The old recording is marked `replaced` with the new one's name. The new id is derived from the old (UUIDv5), so asking twice gives the same session, and taking the old recording's writer lease proves its worker is gone. Revives of different sessions run side by side; only a repeat of the same one waits.
+
+An agent is resumed by its exact conversation id, never by "the latest in this folder", which reopens the wrong conversation as soon as two agents share a folder. A running agent exposes no id in its environment or open files, so the id is reported: every program sees `LIMORA_SESSION`, and a session hook or plugin in the agent's own settings writes the id there. The worker accepts a report only from the program in front or its direct child, which leaves out subagents and nested agents, and it records which program is in front, which is what tells an agent that was running from one that had been quit. The resume command is typed into the shell rather than run in its place, so quitting the agent leaves a prompt, and it is typed only once the shell reads a command line.
+
+Workers stay one per session. One process for all of them would save about 1 to 3 MiB a session (a worker's own memory is 0.2 to 2.6 MiB) and make every shell die with it.
+
+The cost is that Limora edits other programs' settings files. It adds only its own entries, to session-detection events only, and takes them out again when the setting is turned off ([Desktop](desktop.md#coming-back-after-a-restart)).
+
 ## Invariants
 
 - A receipt is flushed only after its transaction commits and the emulator applies the event.
@@ -65,14 +79,14 @@ The cost is that every pane with output captures frames, shown or hidden, and th
 - Terminal dimensions reserve at least 132 columns within the 1,000,000-cell limit, including for narrow grids. That caps height at 7,575 rows so output can switch between the legacy 80- and 132-column modes.
 - Memory use grows with scrollback; disk-backed paging and retention are pending. The worker compresses cold scrollback pages with ghostty's `Terminal::compress` every 4 MiB of applied output and after 2 s idle; this changes storage only ([Performance](performance.md#worker-memory-after-a-burst)). The window's replica engine does the same from `Client::poll`, within a 1 ms budget per tick ([Performance](performance.md#window-replica-memory)). Scrollback is not pre-allocated: the pinned ghostty-vt 0.8.0 exposes only `set_scrollback_max_bytes` and `set_scrollback_max_lines` and no capacity reservation, so the worker reserves only its read buffer and reply queue.
 - Snapshots require the pinned engine. A migration or legacy-decoder path is pending.
-- Worker survival is tested across launcher exit, not worker death or reboot; those failures preserve committed history, not the running program.
+- Worker survival is tested across launcher exit. A worker's death or a reboot preserves committed history, not the running program; a revive then starts a shell and resumes a known agent's conversation, and re-runs nothing else. Revival is tested with a stand-in agent and checked by hand against Claude Code, Codex, OpenCode and omp.
 - Forced-termination tests establish process-crash behavior, not power-loss safety.
 - Recovery is tested for the listed fixtures. Full graphics, glyph and terminal feature compatibility remains to be established before a release claim.
 - Linux is the tested platform.
 
 ## Out of scope
 
-- Restarting a program after the worker or machine dies.
+- Re-running a program after the worker or machine dies, other than a shell and a known coding agent's conversation.
 - Automatic compaction or history deletion.
 - Replaying raw program output or terminal effects onto the host terminal.
 - Clipboard and notification effects from recorded or replayed sessions.

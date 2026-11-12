@@ -1,0 +1,49 @@
+# Features
+
+Everything Limora does, one line each, with the number or limit that goes with it. Each links to where the behavior is described in full.
+
+- [Sessions](#sessions)
+- [Coming back](#coming-back)
+- [Agents](#agents)
+- [The window](#the-window)
+- [The CLI and the core](#the-cli-and-the-core)
+
+## Sessions
+
+- **Terminals outlive the window.** Each session is a detached PTY worker that records with no viewer attached. Closing the window, killing the coordinator or losing a client leaves the shell running. [Design](design.md#workers-own-the-shells)
+- **Reattach where you left off.** An attachment restores a binary snapshot, then the committed journal after its last applied event. [Design](design.md#snapshots-pin-the-engine)
+- **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused. [Design](design.md#one-controller-per-session)
+- **Input is never retried.** A paste of up to 1 MiB is queued in the worker until the program has read nothing of it for 2 seconds (at most 30 seconds in all), each byte is written once, and delivery is reported as written, partial or uncertain. [Design](design.md#input-is-never-retried)
+- **Durable recordings.** One SQLite database per session, WAL mode with FULL synchronization; an event is acknowledged only after its transaction commits. Tests cover process crashes, not power loss. [Design](design.md#sqlite-recordings)
+- **Lossless compaction.** Archive blocks hold at most 16 events, gzip-compressed and checksummed; original bytes survive. Nothing compacts automatically. [CLI](cli.md)
+
+## Coming back
+
+- **After a reboot.** Each pane of the saved layout returns to its tab and split with its history and a `restored after restart` line, in a shell in the folder it was last in. Panes are revived side by side, not one after another. [Desktop](desktop.md#coming-back-after-a-restart)
+- **Agents resume their own conversation.** The agent that was in front is restarted with its exact conversation id, never the folder's latest. 13 agents are known; Claude Code, Codex, OpenCode and omp are checked against the real CLI. [Desktop](desktop.md#coming-back-after-a-restart)
+- **Not everything.** Other programs (`npm run dev`, `vim`) are not re-run, one-shot agent runs (`claude -p`) are not kept, and an agent with no reported id gets a shell and a note.
+- **Removable.** The session hooks and plugins Limora adds to each agent's settings come out again when the setting is turned off, leaving each file as it was.
+
+## Agents
+
+- **Status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab. [Desktop](desktop.md#agent-status)
+- **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes. [Desktop](desktop.md#plan-usage)
+- **Program icons.** A session shows the icon of the program in front, so `claude` inside a shell counts as `claude`. [Desktop](desktop.md#spaces)
+
+## The window
+
+- **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. [Desktop](desktop.md#spaces)
+- **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
+- **Files.** The focused session's folder with git badges and file-type icons. [Desktop](desktop.md#files-and-the-status-bar)
+- **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and DDS open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation. [Desktop](desktop.md#images)
+- **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%. [Desktop](desktop.md#zoom-and-default-size)
+- **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)
+- **Limits.** Run only under X11 (XWayland); the Kitty keyboard protocol and alternate-scroll mode are not supported. [Desktop](desktop.md#platform-notes)
+
+## The CLI and the core
+
+- **Same sessions from a terminal.** `lc` lists, starts, attaches to, reads and types into the sessions the window shows; any unique start of an id names one. [CLI](cli.md)
+- **A restartable coordinator.** `lc stop` and `lc restart` leave sessions running; a restart costs a reconnect. [Design](design.md#a-restartable-coordinator)
+- **No GUI dependencies.** The core ships on its own as the `limora-core` crate and the `lc` binary.
+- **Bounded by default.** 256 concurrent requests, 2048 attached panes and 4096 recordings per root, all configurable in `ROOT/core.json`. These are bounds, not isolation guarantees. [CLI](cli.md#limits)
+- **Measured.** Output throughput, latency and memory are in [Performance](performance.md).

@@ -18,16 +18,12 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 
 ## Features
 
-- **Survives restarts.** Killing the coordinator or closing a client leaves workers and shells running. Attachments resume after their last fully applied event, from a binary snapshot plus the committed journal. See [design](docs/design.md).
-- **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused.
-- **Input is never retried.** A paste of up to 1 MiB is queued in the worker until the program has read nothing of it for 2 seconds (at most 30 seconds in all), each byte is written once, and delivery is reported as written, partial or uncertain.
-- **Lossless compaction.** Archive blocks hold at most 16 events, gzip-compressed and checksummed; original bytes survive. Nothing compacts automatically.
+- **Terminals outlive the window.** Closing the window, killing the coordinator or losing a client leaves the shells running. Reattaching picks up after the last applied event, from a binary snapshot plus the committed journal. See [design](docs/design.md).
+- **Comes back after a reboot.** Each pane returns to its tab and split with its history, a shell in the folder it was in, and the coding agent that was in front resumed in its own conversation by exact id (`claude --resume ID`, `codex resume ID`). 13 agents are known; 4 are checked against the real CLI. Other programs are not re-run. See [Coming back after a restart](docs/desktop.md#coming-back-after-a-restart).
 - **Agent status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab.
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes.
-- **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and DDS open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation.
-- **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%.
 
-The full behavior of the window is in the [desktop guide](docs/desktop.md).
+Everything else, with its limits, is in [Features](docs/features.md); the full behavior of the window is in the [desktop guide](docs/desktop.md).
 
 ## Build
 
@@ -80,7 +76,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 
 | Situation | Use instead | Why |
 | --- | --- | --- |
-| You need the program to survive a reboot or a worker crash | A process supervisor such as systemd | Those failures keep committed history, not the running program |
+| You need a server or a build to keep running across a reboot or a worker crash | A process supervisor such as systemd | A reboot brings back history, a shell and a known agent's conversation; other programs (`npm run dev`, `vim`) are not re-run |
 | You need power-loss guarantees | A system with a journaled workflow of its own | Tests cover process crashes, not power loss |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You need native Wayland or the Kitty keyboard protocol | Another terminal for now | Native Wayland startup is untested; the Kitty keyboard protocol and alternate-scroll mode are not supported |
@@ -101,8 +97,9 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 
 ## Docs
 
+- [Features](docs/features.md): everything Limora does, with the number or limit that goes with it
 - [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
-- [Desktop window](docs/desktop.md): spaces, tabs, panes, images, zoom, settings, agent status and plan usage
+- [Desktop window](docs/desktop.md): spaces, tabs, panes, images, zoom, settings, coming back after a restart, agent status and plan usage
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
 - [Performance](docs/performance.md): measured output throughput, latency and memory, and what limits them
 
