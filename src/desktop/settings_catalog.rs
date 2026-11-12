@@ -622,7 +622,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                             ("underline", "Underline"),
                         ],
                     ),
-                    toggle("terminal.cursor_blink", "Blink", "", true),
+                    toggle("terminal.cursor_blink", "Blink", "", false),
                     toggle(
                         "terminal.cursor_hollow",
                         "Hollow when unfocused",
@@ -693,7 +693,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "terminal.scroll_speed",
                         "Wheel speed",
                         "Rows per notch.",
-                        3.,
+                        1.,
                         1.,
                         10.,
                         1.,

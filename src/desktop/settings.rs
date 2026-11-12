@@ -341,7 +341,7 @@ impl Settings {
             cursor: self.text("terminal.cursor"),
             hollow: self.flag("terminal.cursor_hollow"),
             blink: self.flag("terminal.cursor_blink"),
-            scroll_speed: self.number("terminal.scroll_speed", 3.),
+            scroll_speed: self.number("terminal.scroll_speed", 1.),
             scroll_fast: self.number("terminal.scroll_fast", 5.),
             copy_on_select: self.flag("terminal.copy_on_select"),
             right_click_paste: self.flag("terminal.right_click_paste"),
@@ -562,9 +562,9 @@ mod tests {
         assert_eq!(editor.size, terminal.size);
         assert_eq!(editor.line_height, terminal.line_height);
         assert_eq!(editor.tab_size, 4);
-        assert!(editor.blink);
-        set(&mut settings, "terminal.cursor_blink", false.into());
-        assert!(!settings.editor_font().blink, "blink follows the terminal");
+        assert!(!editor.blink);
+        set(&mut settings, "terminal.cursor_blink", true.into());
+        assert!(settings.editor_font().blink, "blink follows the terminal");
 
         set(&mut settings, "editor.font", "Fira Code".into());
         set(&mut settings, "editor.font_size", "14".into());
