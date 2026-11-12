@@ -12,7 +12,7 @@ use crate::desktop::{
 };
 use gpui::{
     AnimationExt, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Window, deferred, div,
+    SpringAnimation, StatefulInteractiveElement, Styled, Window, deferred, div,
     prelude::FluentBuilder,
 };
 
@@ -46,7 +46,8 @@ impl Shell {
         let Some(folder) = self.files_scrolled_for.clone() else {
             return;
         };
-        let y = -(self.files_scroll.offset().y / self.files_rem.get()) * theme::zoom::BASE;
+        let offset = self.files_scroll.0.borrow().base_handle.offset();
+        let y = -(offset.y / self.files_rem.get()) * theme::zoom::BASE;
         if y >= 1. {
             self.files_offsets.insert(folder, y);
         } else {
@@ -77,6 +78,7 @@ impl Shell {
     }
 
     pub(super) fn files_card(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Files);
         let changes = self.files_view == FilesView::Changes;
         let searching = !changes && self.find.active();
         let tree = !changes && !searching;
@@ -87,7 +89,11 @@ impl Shell {
             // empty list.
             if let Some(y) = self.files_pending.take() {
                 let y = rem * (y / theme::zoom::BASE);
-                self.files_scroll.set_offset(gpui::point(gpui::px(0.), -y));
+                self.files_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .set_offset(gpui::point(gpui::px(0.), -y));
             }
         }
         let rows: Vec<AnyElement> = if changes {
@@ -95,23 +101,26 @@ impl Shell {
         } else if searching {
             self.find_results(cx)
         } else {
-            let hidden = self.settings.flag("files.hidden");
-            // A hidden folder takes its open contents with it.
-            let mut skip_below: Option<usize> = None;
-            let mut rows = Vec::new();
-            for (index, entry) in self.snapshot.files.iter().enumerate() {
-                if skip_below.is_some_and(|depth| entry.depth > depth) {
-                    continue;
-                }
-                skip_below = None;
-                if !hidden && entry.name.starts_with('.') {
-                    skip_below = Some(entry.depth);
-                    continue;
-                }
-                rows.push(self.file_row(index, entry, cx));
-            }
-            rows
+            Vec::new()
         };
+        let shown = if tree { self.shown_files() } else { Vec::new() };
+        let count = shown.len();
+        let tree_list = gpui::uniform_list(
+            "file-tree-rows",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|at| shown.get(at).copied())
+                    .filter_map(|index| {
+                        let entry = this.snapshot.files.get(index)?.clone();
+                        Some(this.file_row(index, &entry, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.files_scroll)
+        .size_full()
+        .pb(zpx(10.));
         let body = panel()
             .child(self.files_header(window, cx))
             .child(self.files_tabs(cx))
@@ -137,18 +146,18 @@ impl Shell {
                     .id("file-tree")
                     .flex_1()
                     .min_h_0()
-                    .pb(zpx(10.))
-                    .overflow_y_scroll()
-                    .when(tree, |list| {
-                        list.track_scroll(&self.files_scroll).on_scroll(
+                    .when(!tree, |list| {
+                        list.pb(zpx(10.)).overflow_y_scroll().children(rows)
+                    })
+                    .when(tree && count > 0, |list| {
+                        list.on_scroll(
                             cx.listener(|this, _: &gpui::ScrollEvent, _, cx| this.persist_soon(cx)),
                         )
+                        .child(tree_list)
                     })
-                    .children(rows)
-                    .when(
-                        !changes && !searching && self.snapshot.files.is_empty(),
-                        |tree| tree.child(div().px(zpx(16.)).child(meta("no folder to show"))),
-                    ),
+                    .when(tree && self.snapshot.files.is_empty(), |tree| {
+                        tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
+                    }),
             )
             .when(changes, |body| body.child(self.commits_panel(cx)));
         body.w(zpx(self.files_width)).flex_none()
@@ -333,7 +342,7 @@ impl Shell {
                             .rounded(zpx(1.))
                             .bg(color(theme::TEXT))
                             .with_spring(
-                                SharedString::from(format!("{id}-underline")),
+                                crate::desktop::components::keyed(id, "underline"),
                                 SpringAnimation::new(SNAPPY).to(on),
                                 |line, phase| {
                                     let inset = 12. + 28. * (1. - phase.0.clamp(0., 1.));
@@ -353,7 +362,7 @@ impl Shell {
             }))
             // The label warms up as its tab opens.
             .with_spring(
-                SharedString::from(format!("{id}-label")),
+                crate::desktop::components::keyed(id, "label"),
                 SpringAnimation::new(SNAPPY).to(on),
                 |tab, phase| tab.text_color(mix(color(theme::MUTED), color(theme::TEXT), phase.0)),
             )
@@ -455,6 +464,24 @@ impl Shell {
             .collect()
     }
 
+    fn shown_files(&self) -> Vec<usize> {
+        let hidden = self.settings.flag("files.hidden");
+        let mut skip_below: Option<usize> = None;
+        let mut shown = Vec::new();
+        for (index, entry) in self.snapshot.files.iter().enumerate() {
+            if skip_below.is_some_and(|depth| entry.depth > depth) {
+                continue;
+            }
+            skip_below = None;
+            if !hidden && entry.name.starts_with('.') {
+                skip_below = Some(entry.depth);
+                continue;
+            }
+            shown.push(index);
+        }
+        shown
+    }
+
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let dim = entry.ignored && self.settings.flag("files.dim_ignored");
         let tint = color(if dim { theme::FAINT } else { theme::SUBTLE });
@@ -464,7 +491,7 @@ impl Shell {
                 .text_color(color(badge_tint(badge)))
         });
         let row = div()
-            .id(SharedString::from(format!("file-{index}")))
+            .id(("file", index))
             .h(zpx(size::ROW))
             .mx(zpx(6.))
             .pl(zpx(10. + entry.depth as f32 * size::INDENT))
@@ -483,7 +510,7 @@ impl Shell {
                     .when(entry.directory, |slot| {
                         slot.child(chevron(
                             // By path, so a row that shifts keeps its own turn.
-                            SharedString::from(format!("dir-{}", entry.path.display())),
+                            crate::desktop::components::keyed("dir", &entry.path),
                             entry.expanded,
                             color(theme::FAINT),
                         ))

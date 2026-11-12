@@ -7,8 +7,8 @@ mod viewport;
 use super::{
     PaneCommand,
     components::{
-        Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item, menu_separator, meta,
-        modal_button, spinner, zpx,
+        Spinner, Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item, menu_separator,
+        meta, modal_button, zpx,
     },
     diff_view::pill,
     input::{close_pane, cycle_pane, pane_command, zoom_command},
@@ -81,6 +81,7 @@ pub(super) struct ImageView {
     menu: bool,
     notice: Option<SharedString>,
     focus: FocusHandle,
+    loading: Option<gpui::Entity<Spinner>>,
     _watch: Task<()>,
     _notice: Option<Task<()>>,
 }
@@ -109,6 +110,7 @@ impl ImageView {
             menu: false,
             notice: None,
             focus: cx.focus_handle(),
+            loading: None,
             _watch: watch,
             _notice: None,
         };
@@ -683,6 +685,13 @@ fn paint_backdrop(
 impl Render for ImageView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.path.clone();
+        match self.load {
+            Load::Loading => {
+                self.loading
+                    .get_or_insert_with(|| cx.new(|cx| Spinner::new(20., color(theme::MUTED), cx)));
+            }
+            _ => self.loading = None,
+        }
         let body = match &self.load {
             Load::Ready(loaded) => div()
                 .flex_1()
@@ -697,7 +706,7 @@ impl Render for ImageView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(spinner("image-loading", 20., color(theme::MUTED))),
+                .children(self.loading.clone()),
             Load::Failed(reason) => div().flex_1().child(
                 empty(icon::FILE, "Cannot open this image", reason.clone()).child(
                     div().mt(zpx(16.)).child(

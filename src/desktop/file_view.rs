@@ -713,6 +713,7 @@ impl Focusable for FileView {
 
 impl Render for FileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = super::bench::render(super::bench::View::File);
         let body = match &self.content {
             Content::Ready(editor) => div().flex_1().min_h_0().child(editor.clone()),
             Content::Loading => div().flex_1().track_focus(&self.focus),

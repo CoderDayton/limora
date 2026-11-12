@@ -48,6 +48,7 @@ impl Shell {
     }
 
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = crate::desktop::bench::render(crate::desktop::bench::View::StatusBar);
         let notice = self.error.clone().or_else(|| self.status.notice.clone());
         let show = |key| self.settings.flag(key);
         let compact = self.settings.text("status.size") == "compact";

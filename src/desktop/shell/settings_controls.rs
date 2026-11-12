@@ -1,7 +1,7 @@
 //! The settings window's rows and the control each kind of setting uses.
 use super::Shell;
 use crate::desktop::{
-    components::{SNAPPY, glyph, line, mix, zpx},
+    components::{SNAPPY, glyph, line, mix, outlined, outlined_button, segment, zpx},
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
     theme::{self, color, icon, size},
 };
@@ -108,10 +108,7 @@ impl Shell {
                         .child(category),
                 )
             });
-        div()
-            .border_t(line())
-            .border_color(color(theme::BORDER))
-            .px(zpx(20.))
+        band()
             .py(zpx(12.))
             .flex()
             .flex_col()
@@ -265,21 +262,14 @@ impl Shell {
 
     fn shortcut(&self, item: &'static Item, value: &str, cx: &mut Context<Self>) -> AnyElement {
         let recording = self.settings_ui.recording == Some(item.key);
-        div()
+        outlined(6., theme::RAISED)
             .id(id(item.key, "keys"))
             .h(zpx(30.))
             .px(zpx(10.))
             .flex()
             .items_center()
-            .rounded(zpx(6.))
-            .border(line())
             .border_b(px(2.))
-            .border_color(color(if recording {
-                theme::ACCENT
-            } else {
-                theme::BORDER
-            }))
-            .bg(color(theme::RAISED))
+            .when(recording, |keys| keys.border_color(color(theme::ACCENT)))
             .cursor_pointer()
             .font_family(theme::MONO)
             .text_size(zpx(size::META))
@@ -309,18 +299,9 @@ impl Shell {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id(item.key, "action"))
+        outlined_button(id(item.key, "action"))
             .h(zpx(32.))
             .px(zpx(14.))
-            .flex()
-            .items_center()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .border(line())
-            .border_color(color(theme::BORDER))
-            .bg(color(theme::RAISED))
-            .cursor_pointer()
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.run_settings_action(item.key, window, cx)
@@ -367,11 +348,8 @@ impl Shell {
             _ => div().w(px(font_size * 0.6)).h(px(font_size * 1.1)),
         }
         .bg(color(theme::TEXT));
-        div()
-            .border_t(line())
-            .border_color(color(theme::BORDER))
+        band()
             .bg(color(theme::CHROME))
-            .px(zpx(20.))
             .py(zpx(14.))
             .font_family(SharedString::from(text.family))
             .text_size(px(font_size))
@@ -405,10 +383,7 @@ impl Shell {
     /// Cards for each terminal colour scheme.
     pub(super) fn scheme_picker(&self, _group: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.settings.pref(&catalog::SCHEME);
-        div()
-            .border_t(line())
-            .border_color(color(theme::BORDER))
-            .px(zpx(20.))
+        band()
             .py(zpx(16.))
             .flex()
             .flex_wrap()
@@ -463,29 +438,27 @@ impl Shell {
 
 /// A bordered field that lights up while it is in use.
 fn field(id: SharedString, active: bool) -> Stateful<Div> {
-    div()
+    outlined(size::CONTROL_RADIUS, theme::RAISED)
         .id(id)
         .h(zpx(34.))
         .px(zpx(10.))
         .flex()
         .items_center()
         .gap(zpx(8.))
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::RAISED))
-        .border(line())
-        .border_color(color(if active { theme::ACCENT } else { theme::BORDER }))
+        .when(active, |field| field.border_color(color(theme::ACCENT)))
+}
+
+fn band() -> Div {
+    div()
+        .border_t(line())
+        .border_color(color(theme::BORDER))
+        .px(zpx(20.))
 }
 
 /// One choice of a segmented control or a dropdown.
 fn pill(id: SharedString, label: &'static str, chosen: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(zpx(28.))
+    segment(id)
         .px(zpx(12.))
-        .flex()
-        .items_center()
-        .rounded(zpx(size::CONTROL_RADIUS - 2.))
-        .cursor_pointer()
         .text_color(color(if chosen { theme::TEXT } else { theme::MUTED }))
         .when(chosen, |pill| pill.bg(color(theme::RAISED)))
         .when(!chosen, |pill| {
@@ -534,14 +507,10 @@ pub(super) fn choice(
     options: &'static [(&'static str, &'static str)],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    div()
+    outlined(size::CONTROL_RADIUS, theme::CHROME)
         .p(zpx(2.))
         .flex()
         .gap(zpx(2.))
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::CHROME))
-        .border(line())
-        .border_color(color(theme::BORDER))
         .children(options.iter().map(|&(saved, label)| {
             pill(id(item.key, saved), label, value == saved).on_click(cx.listener(
                 move |this, _, window, cx| this.change_pref(item, Some(saved.into()), window, cx),
@@ -625,18 +594,9 @@ fn slider(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell>
 
 fn stepper(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell>) -> AnyElement {
     let button = |part: &'static str, label: &'static str, by: f32, cx: &mut Context<Shell>| {
-        div()
-            .id(id(item.key, part))
+        outlined_button(id(item.key, part))
             .size(zpx(30.))
-            .flex()
-            .items_center()
             .justify_center()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .border(line())
-            .border_color(color(theme::BORDER))
-            .bg(color(theme::RAISED))
-            .cursor_pointer()
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 let next = snap(value + by * range.step, &range);
@@ -685,17 +645,13 @@ fn swatches(
 }
 
 fn value_chip(text: String) -> impl IntoElement {
-    div()
+    outlined(6., theme::RAISED)
         .w(zpx(76.))
         .h(zpx(26.))
         .px(zpx(8.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(zpx(6.))
-        .bg(color(theme::RAISED))
-        .border(line())
-        .border_color(color(theme::BORDER))
         .font_family(theme::MONO)
         .text_size(zpx(size::META))
         .child(text)

@@ -155,11 +155,13 @@ pub(super) struct Shell {
     /// The Files tree's scroll and the folder it shows; saved offsets per
     /// folder in design pixels; an offset waiting for the tree's next
     /// render, and the rem size it last drew at.
-    files_scroll: ScrollHandle,
+    files_scroll: gpui::UniformListScrollHandle,
     files_scrolled_for: Option<PathBuf>,
     files_offsets: std::collections::BTreeMap<PathBuf, f32>,
     files_pending: std::cell::Cell<Option<f32>>,
     files_rem: std::cell::Cell<gpui::Pixels>,
+    spinners: crate::desktop::components::Spinners,
+    glows: crate::desktop::components::Glows,
     /// Spaces shown as open cards besides the focused one, and the focused
     /// space when folded; any number can be open at once.
     unfolded: HashSet<PathBuf>,
@@ -372,11 +374,13 @@ impl Shell {
             pane_size: None,
             snapshot: Snapshot::default(),
             expanded: saved.expanded.into_iter().collect(),
-            files_scroll: ScrollHandle::new(),
+            files_scroll: gpui::UniformListScrollHandle::new(),
             files_scrolled_for: None,
             files_offsets: saved.files_scroll,
             files_pending: Default::default(),
             files_rem: std::cell::Cell::new(gpui::px(theme::zoom::BASE)),
+            spinners: Default::default(),
+            glows: Default::default(),
             sidebar: saved.sidebar,
             // "Open on launch" off starts with the panel closed.
             files: saved.files && settings.flag("files.open"),
@@ -551,6 +555,7 @@ impl Shell {
 
     /// Refresh the workspace periodically, and follow the window's monitor.
     fn watch(window: &mut Window, cx: &mut Context<Self>) {
+        crate::desktop::bench::watch(window, cx);
         cx.spawn(async move |this, cx| {
             loop {
                 if this

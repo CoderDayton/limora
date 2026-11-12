@@ -1,6 +1,7 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod agent_hooks;
 mod assets;
+mod bench;
 mod components;
 mod diff_view;
 pub mod editor;
@@ -1019,6 +1020,7 @@ fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = bench::render(bench::View::Terminal);
         let prepaint = cx.entity();
         let painter = cx.entity();
         div()

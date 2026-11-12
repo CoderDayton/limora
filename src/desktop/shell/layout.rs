@@ -128,6 +128,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Shell);
         // A tab closed under its open menu takes the menu with it.
         if self
             .tab_menu
@@ -146,7 +147,9 @@ impl Render for Shell {
         if self.tab_drop.is_some() && !cx.has_active_drag() {
             self.tab_drop = None;
         }
-        div()
+        self.spinners.begin();
+        self.glows.begin();
+        let shell = div()
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
             .relative()
@@ -277,6 +280,9 @@ impl Render for Shell {
             .children(
                 self.dialog(cx)
                     .map(|dialog| deferred(dialog).with_priority(3)),
-            )
+            );
+        self.spinners.end();
+        self.glows.end();
+        shell
     }
 }

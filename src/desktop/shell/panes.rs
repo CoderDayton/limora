@@ -7,7 +7,7 @@ use super::{
 };
 use crate::desktop::{
     PaneCommand,
-    components::{SNAPPY, dot, glyph, line, spinner, zpx},
+    components::{SNAPPY, dot, glyph, line, zpx},
     diff_view,
     git_diff::Source,
     paths,
@@ -405,7 +405,7 @@ impl Shell {
         at: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = SharedString::from(format!("divider-{tab}-{path:?}-{index}"));
+        let id = crate::desktop::components::keyed("divider", (tab, &path, index));
         let dragged = DraggedDivider {
             tab,
             path: path.clone(),
@@ -515,7 +515,7 @@ impl Shell {
         let file_split = self.file_split_over(selector, cx);
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(focused)
-                .id(SharedString::from(format!("pane-{selector}")))
+                .id(crate::desktop::components::keyed("pane", selector))
                 .relative()
                 .when(self.settings.text("panes.header") != "hidden", |cell| {
                     cell.child(self.pane_header(selector, focused, cx))
@@ -648,15 +648,15 @@ impl Shell {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(spinner(
-                                        SharedString::from(format!("working-{selector}")),
-                                        crate::desktop::components::WORKING,
-                                        color(theme::WARM),
+                                    .child(self.spinners.get(
+                                        crate::desktop::components::key("pane-working", selector),
+                                        (crate::desktop::components::WORKING, color(theme::WARM)),
+                                        cx,
                                     )),
                             )
                         })
                         .with_spring(
-                            SharedString::from(format!("working-slide-{selector}")),
+                            crate::desktop::components::keyed("working-slide", selector),
                             SpringAnimation::new(SNAPPY).to(over),
                             |status, phase| status.right(zpx(HEAD_BUTTONS * phase.0)),
                         ),
@@ -744,7 +744,10 @@ impl Shell {
     ) -> impl IntoElement {
         let pane = selector.to_owned();
         div()
-            .id(SharedString::from(format!("pane-{name}-{selector}")))
+            .id(crate::desktop::components::keyed(
+                "pane-button",
+                (name, selector),
+            ))
             .size(zpx(HEAD_BUTTON))
             .flex_none()
             .rounded(zpx(7.))

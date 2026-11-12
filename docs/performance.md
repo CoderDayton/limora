@@ -66,6 +66,20 @@ A terminal frame in the window keeps each row's backgrounds, symbols and shaped 
 
 Release builds on Xwayland, the same isolated root and shell workloads for both, one 8 s sample each, timed with temporary timers around the terminal's prepare and paint and from `/proc` for the main thread. Drawing a frame's text took a further 0.3-0.4 ms either way. With a still screen, about 2 ms of each frame's main-thread time is in GPUI and the GPU driver (copying cached views' primitives, the hit-test bounds tree, glyph sprites), which Limora's code does not control. Hiding the sidebar and Files panel moved the main thread by under 4%, and a second idle pane is not redrawn.
 
+## Window redraws
+
+The window's chrome (sidebar, tabs, Files panel, status bar) is one view, rebuilt only when something it shows changes. Spinners, row hover glows and icon buttons are small views of their own, so animating one redraws only it. Spinners share one clock, which slows to a probe when none is on screen. The Files tree is a virtual list: only rows in view are built.
+
+| Workload (about 6-8 s each) | Chrome rebuilds before | After |
+| --- | --- | --- |
+| Pointer sweeping a space header and its session rows, 10 s | 408 | 231 |
+| Pointer moving over the sidebar's bottom buttons | 181 | 24 |
+| Pointer moving over the tab strip | 144 | 21 |
+| Agent working (two spinners), 8 s | 2 | 2 (spinners: 470 small redraws) |
+| Shell streaming output, 8 s | 4 | 4 |
+
+Release builds on Xvfb in an isolated root. Hover that changes layout, such as a space header sliding its ⋯ button in, still rebuilds the chrome: a child view whose size changes keeps its old layout in gpui-fast, so it cannot be split out. Set `LIMORA_BENCH=<file>` to have the window append one JSON line every 2 s with each view's redraw count and milliseconds, for example `{"shell":[3,0.96],"terminal":[18,0.32],...}`.
+
 ## Worker memory after a burst
 
 The worker applies output with `Engine::apply` into a ghostty-vt 0.8.0 terminal with unbounded scrollback. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each):

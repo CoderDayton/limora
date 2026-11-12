@@ -4,14 +4,14 @@ use super::{
 };
 use crate::desktop::theme::{self, color, icon, size};
 use gpui::{
-    AnimationExt, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, SpringAnimation, Stateful, StatefulInteractiveElement, Styled,
-    Transformation, Window, div, radians, svg,
+    AnimationExt, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Render, RenderOnce, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, Transformation, Window, div, radians, svg,
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// How an icon moves in response to the pointer.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Motion {
     /// Grows a little when hovered and sinks when pressed.
     Pop,
@@ -21,7 +21,7 @@ enum Motion {
     Turn,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Pointer {
     hover: bool,
     pressed: bool,
@@ -94,31 +94,133 @@ impl IconButton {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    icon: &'static str,
+    motion: Motion,
+    danger: bool,
+    toggled: bool,
+    compact: bool,
+}
+
+struct Face {
+    look: Look,
+    pointer: Pointer,
+}
+
+impl Face {
+    fn pointer<C: Fn(&mut Pointer) + 'static>(
+        face: &Entity<Face>,
+        change: C,
+    ) -> impl Fn(&mut App) + use<C> {
+        let face = face.downgrade();
+        move |cx| {
+            let _ = face.update(cx, |face, cx| {
+                let was = face.pointer;
+                change(&mut face.pointer);
+                if face.pointer != was {
+                    cx.notify();
+                }
+            });
+        }
+    }
+}
+
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let pointer =
-            window.use_keyed_state(ElementId::from((id.clone(), "pointer")), cx, |_, _| {
-                Pointer::default()
+        let look = Look {
+            icon: self.icon,
+            motion: self.motion,
+            danger: self.danger,
+            toggled: self.toggled,
+            compact: self.compact,
+        };
+        let face =
+            window.with_global_id(ElementId::from((id.clone(), "face")), |global, window| {
+                window.with_element_state(global, |kept: Option<(Entity<Face>, Look)>, _| {
+                    let face = match kept {
+                        Some((face, was)) => {
+                            if was != look {
+                                face.update(cx, |face, cx| {
+                                    face.look = look;
+                                    cx.notify();
+                                });
+                            }
+                            face
+                        }
+                        None => cx.new(|_| Face {
+                            look,
+                            pointer: Pointer::default(),
+                        }),
+                    };
+                    (face.clone(), (face, look))
+                })
             });
-        let now = *pointer.read(cx);
+        let side = if self.compact {
+            size::ROW - 8.
+        } else {
+            size::ROW
+        };
+        let (down, up, click) = (
+            Face::pointer(&face, |pointer| pointer.pressed = true),
+            Face::pointer(&face, |pointer| pointer.pressed = false),
+            Face::pointer(&face, |pointer| pointer.clicks += 1),
+        );
+        let weak = face.downgrade();
+        let handler = self.on_click;
+        let button: Stateful<Div> = div()
+            .id(id)
+            .size(zpx(side))
+            .flex_none()
+            .cursor_pointer()
+            .on_hover(move |over, _, cx| {
+                let over = *over;
+                let _ = weak.update(cx, |face, cx| {
+                    let was = face.pointer;
+                    face.pointer.hover = over;
+                    face.pointer.pressed &= over;
+                    if face.pointer != was {
+                        cx.notify();
+                    }
+                });
+            })
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+            .on_click(move |event, window, cx| {
+                click(cx);
+                if let Some(handler) = &handler {
+                    handler(event, window, cx);
+                }
+            })
+            .child(face);
+        match self.tooltip {
+            Some(text) => tip(button, text),
+            None => button,
+        }
+    }
+}
+
+impl Render for Face {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (look, now) = (self.look, self.pointer);
         let (rest, lit_tint) = (
             color(theme::MUTED),
-            color(if self.danger {
+            color(if look.danger {
                 theme::DANGER
             } else {
                 theme::TEXT
             }),
         );
-        let glow = if self.danger {
+        let glow = if look.danger {
             color(theme::DANGER).opacity(0.2)
         } else {
             lit()
         };
-        let (side, glyph_size) = if self.compact {
-            (size::ROW - 8., size::ICON_SMALL)
+        let glyph_size = if look.compact {
+            size::ICON_SMALL
         } else {
-            (size::ROW, size::ICON)
+            size::ICON
         };
         // Pressed sinks below rest, hovered rises above it.
         let pose = match (now.pressed, now.hover) {
@@ -126,19 +228,19 @@ impl RenderOnce for IconButton {
             (_, true) => 1.0,
             _ => 0.0,
         };
-        let (motion, clicks) = (self.motion, now.clicks);
+        let (motion, clicks) = (look.motion, now.clicks);
         // An svg only takes its own colour, not its parent's.
-        let tint = if now.hover || self.toggled {
+        let tint = if now.hover || look.toggled {
             lit_tint
         } else {
             rest
         };
         let icon = svg()
-            .path(self.icon)
+            .path(look.icon)
             .size(zpx(glyph_size))
             .text_color(tint)
             .with_spring(
-                ElementId::from((id.clone(), "icon")),
+                "icon",
                 SpringAnimation::new(match motion {
                     Motion::Pop => SNAPPY,
                     _ => SWING,
@@ -163,60 +265,23 @@ impl RenderOnce for IconButton {
                     })
                 },
             );
-        let (down, up, hover) = (pointer.clone(), pointer.clone(), pointer.clone());
-        let handler = self.on_click;
-        let button: Stateful<Div> = div()
-            .id(id.clone())
-            .size(zpx(side))
-            .flex_none()
+        // The fill and the icon's colour follow the pointer smoothly.
+        let on = now.hover || look.toggled;
+        div()
+            .size_full()
             .rounded(zpx(size::CONTROL_RADIUS))
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
-            .on_hover(move |over, _, cx| {
-                hover.update(cx, |pointer, cx| {
-                    pointer.hover = *over;
-                    pointer.pressed &= *over;
-                    cx.notify();
-                })
-            })
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                down.update(cx, |pointer, cx| {
-                    pointer.pressed = true;
-                    cx.notify();
-                })
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                up.update(cx, |pointer, cx| {
-                    pointer.pressed = false;
-                    cx.notify();
-                })
-            })
-            .on_click(move |event, window, cx| {
-                pointer.update(cx, |pointer, cx| {
-                    pointer.clicks += 1;
-                    cx.notify();
-                });
-                if let Some(handler) = &handler {
-                    handler(event, window, cx);
-                }
-            })
-            .child(icon);
-        let button = match self.tooltip {
-            Some(text) => tip(button, text),
-            None => button,
-        };
-        // The fill and the icon's colour follow the pointer smoothly.
-        let on = now.hover || self.toggled;
-        button.with_spring(
-            ElementId::from((id, "glow")),
-            SpringAnimation::new(SNAPPY).to(on),
-            move |button, phase| {
-                button
-                    .bg(glow.opacity(phase.0.clamp(0., 1.)))
-                    .text_color(mix(rest, lit_tint, phase.0))
-            },
-        )
+            .child(icon)
+            .with_spring(
+                "glow",
+                SpringAnimation::new(SNAPPY).to(on),
+                move |button, phase| {
+                    button
+                        .bg(glow.opacity(phase.0.clamp(0., 1.)))
+                        .text_color(mix(rest, lit_tint, phase.0))
+                },
+            )
     }
 }

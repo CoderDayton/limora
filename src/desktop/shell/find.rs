@@ -6,8 +6,8 @@ use super::Shell;
 use crate::desktop::{
     OpenFile,
     components::{
-        Changed, Input, InputState, SNAPPY, chevron, glyph, icon_button, lit, meta, mix,
-        search_option_key, search_toggles, tip, zpx,
+        Changed, Input, InputState, SNAPPY, chevron, glyph, icon_button, list_row, lit, meta, mix,
+        search_option_key, search_toggles, segment, tip, zpx,
     },
     editor::core::search::{Matcher, SearchOptions},
     file_search::{self, Hit, MAX_HITS, Mode, Query},
@@ -227,16 +227,10 @@ impl Shell {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         tip(
-            div()
-                .id(id)
-                .h(zpx(28.))
+            segment(id)
                 .px(zpx(10.))
                 .flex_none()
                 .whitespace_nowrap()
-                .flex()
-                .items_center()
-                .rounded(zpx(size::CONTROL_RADIUS - 2.))
-                .cursor_pointer()
                 .text_size(zpx(size::META))
                 .hover(|chip| chip.bg(color(theme::RAISED)))
                 .child(text),
@@ -323,19 +317,12 @@ impl Shell {
         let hits = &self.find.hits;
         if let Some(error) = &self.find.error {
             return vec![
-                div()
-                    .px(zpx(16.))
-                    .child(meta(format!("invalid regex: {error}")).text_color(color(theme::DANGER)))
+                note(meta(format!("invalid regex: {error}")).text_color(color(theme::DANGER)))
                     .into_any_element(),
             ];
         }
         if hits.is_empty() {
-            return vec![
-                div()
-                    .px(zpx(16.))
-                    .child(meta("no matches"))
-                    .into_any_element(),
-            ];
+            return vec![note(meta("no matches")).into_any_element()];
         }
         let matcher = self.find.matcher();
         let text = matcher.as_ref();
@@ -352,13 +339,7 @@ impl Shell {
             Mode::Names => format!("{}{more} files", hits.len()),
             Mode::Contents => format!("{}{more} results in {} files", hits.len(), files.len()),
         };
-        let mut rows = vec![
-            div()
-                .px(zpx(16.))
-                .pb(zpx(4.))
-                .child(meta(summary))
-                .into_any_element(),
-        ];
+        let mut rows = vec![note(meta(summary)).pb(zpx(4.)).into_any_element()];
         for (index, group) in files.into_iter().enumerate() {
             match self.find.query.mode {
                 Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
@@ -376,17 +357,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let link = hit_link(hit);
-        div()
-            .id(("name-hit", index))
-            .mx(zpx(6.))
+        list_row(("name-hit", index))
             .px(zpx(10.))
             .h(zpx(size::ROW))
-            .flex()
-            .items_center()
             .gap(zpx(6.))
-            .rounded(zpx(size::CONTROL_RADIUS))
             .text_size(zpx(size::SMALL))
-            .hover(|row| row.bg(color(theme::RAISED)))
             .child(crate::desktop::components::file_glyph(
                 &hit.path,
                 size::ICON,
@@ -394,7 +369,6 @@ impl Shell {
             ))
             .child(marked(&hit.name, text, theme::TEXT))
             .child(folder_label(&hit.folder))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_file(link.clone(), window, cx);
             }))
@@ -412,18 +386,11 @@ impl Shell {
         let first = &group[0];
         let folded = self.find.folded.contains(&first.path);
         let path = first.path.clone();
-        let header = div()
-            .id(("file-hit", index))
-            .mx(zpx(6.))
+        let header = list_row(("file-hit", index))
             .px(zpx(8.))
             .h(zpx(size::ROW))
-            .flex()
-            .items_center()
             .gap(zpx(6.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .cursor_pointer()
             .text_size(zpx(size::SMALL))
-            .hover(|row| row.bg(color(theme::RAISED)))
             .child(chevron(("fold", index), !folded, color(theme::FAINT)))
             .child(crate::desktop::components::file_glyph(
                 &first.path,
@@ -467,19 +434,13 @@ impl Shell {
             let (number, line) = hit.line.as_ref()?;
             let link = hit_link(hit);
             Some(
-                div()
-                    .id(SharedString::from(format!("line-hit-{index}-{at}")))
-                    .mx(zpx(6.))
+                list_row(SharedString::from(format!("line-hit-{index}-{at}")))
                     .pl(zpx(14.))
                     .pr(zpx(8.))
                     .h(zpx(24.))
-                    .flex()
-                    .items_center()
                     .gap(zpx(8.))
-                    .rounded(zpx(size::CONTROL_RADIUS))
                     .font_family(theme::MONO)
                     .text_size(zpx(size::META))
-                    .hover(|row| row.bg(color(theme::RAISED)))
                     .child(
                         div()
                             .w(zpx(34.))
@@ -490,7 +451,6 @@ impl Shell {
                             .child(number.to_string()),
                     )
                     .child(marked(line, text, theme::SUBTLE))
-                    .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_file(link.clone(), window, cx);
                     }))
@@ -499,6 +459,10 @@ impl Shell {
         }));
         rows
     }
+}
+
+fn note(text: Div) -> Div {
+    div().px(zpx(16.)).child(text)
 }
 
 /// A folder path after a file name, shown faint and cut short.

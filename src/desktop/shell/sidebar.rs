@@ -11,16 +11,16 @@ use super::{
 };
 use crate::desktop::{
     components::{
-        SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta, mix, panel,
-        spinner, tip, zpx,
+        Glow, SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta, mix,
+        panel, tip, zpx,
     },
     paths, programs,
     theme::{self, color, icon, size},
     workspace::{self, Session, Space, State},
 };
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, SpringAnimation, Stateful,
+    AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation, Stateful,
     StatefulInteractiveElement, Styled, deferred, div, img, prelude::FluentBuilder,
 };
 use std::path::Path;
@@ -158,17 +158,12 @@ fn session_badge(session: &Session, open: bool) -> Div {
 
 impl Shell {
     /// The fill under a row, easing in while the pointer is over it.
-    fn hover_layer(&self, key: &SharedString, tint: Hsla) -> impl IntoElement {
-        let on = self.row_hover.as_ref() == Some(key);
-        div()
-            .absolute()
-            .inset_0()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .with_spring(
-                SharedString::from(format!("{key}-fill")),
-                SpringAnimation::new(SNAPPY).to(on),
-                move |fill, phase| fill.bg(tint.opacity(phase.0.clamp(0., 1.))),
-            )
+    fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
+        self.glows.get(
+            crate::desktop::components::key("row-glow", key),
+            (tint, size::CONTROL_RADIUS),
+            cx,
+        )
     }
 
     /// How many sessions run a reporting agent, lit by the most urgent.
@@ -203,9 +198,10 @@ impl Shell {
             .text_color(color(theme::SUBTLE))
             // The fill goes in first, so the contents paint over it.
             .when(target.is_some(), |row| {
-                row.relative()
-                    .child(self.hover_layer(&SharedString::from("agents"), row_tint()))
-                    .on_hover(row_hover_listener("agents".into(), cx))
+                row.relative().map(|row| {
+                    let glow = self.hover_glow("agents", row_tint(), cx);
+                    row.on_hover(Glow::hover(&glow)).child(glow)
+                })
             })
             .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
             .child(div().flex_1().child("Agents"))
@@ -228,6 +224,7 @@ impl Shell {
     }
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Sidebar);
         let focused = self.current_space().map(|space| space.path.clone());
         let dragging = self.space_drag(cx).map(|drag| drag.source.clone());
         let rows: Vec<AnyElement> = self
@@ -393,8 +390,7 @@ impl Shell {
     ) -> AnyElement {
         let group = SharedString::from(format!("space-{index}"));
         // Springs follow the space, not its place in the list.
-        let spring =
-            |part: &str| SharedString::from(format!("space-{part}-{}", space.path.display()));
+        let spring = |part: &'static str| crate::desktop::components::keyed(part, &space.path);
         let ease = || SpringAnimation::new(SNAPPY).to(open);
         let name = div()
             .truncate()
@@ -536,7 +532,7 @@ impl Shell {
                 body.h(zpx(full * shown)).opacity(shown)
             });
         let card = div()
-            .id(SharedString::from(format!("space-card-{index}")))
+            .id(("space-card", index))
             .relative()
             .my(zpx(4.))
             .p(zpx(4.))
@@ -610,7 +606,7 @@ impl Shell {
     ) -> impl IntoElement {
         let path = space.path.clone();
         div()
-            .id(SharedString::from(format!("space-fold-{index}")))
+            .id(("space-fold", index))
             .size(zpx(size::ICON_SMALL + 4.))
             .flex_none()
             .flex()
@@ -621,7 +617,7 @@ impl Shell {
             .opacity(0.55)
             .group_hover(group, |button| button.opacity(1.))
             .child(chevron(
-                SharedString::from(format!("space-turn-{}", space.path.display())),
+                crate::desktop::components::keyed("space-turn", &space.path),
                 open,
                 color(theme::MUTED),
             ))
@@ -642,16 +638,12 @@ impl Shell {
     ) -> impl IntoElement {
         let menu_open = self.space_menu.as_ref() == Some(&space.path);
         let path = space.path.clone();
-        hover_button(
-            SharedString::from(format!("space-more-{index}")),
-            group,
-            icon::MORE,
-            menu_open,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.toggle_space_menu(path.clone(), cx);
-        }))
+        hover_button(("space-more", index), group, icon::MORE, menu_open).on_click(cx.listener(
+            move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_space_menu(path.clone(), cx);
+            },
+        ))
     }
 
     /// A space header's clicks: fold or unfold, menu on right click, and
@@ -895,8 +887,10 @@ impl Shell {
                 row.bg(color(theme::TEXT).opacity(0.09))
             })
             // A plain grey a step above the open space's card, not a white wash.
-            .child(self.hover_layer(&group, color(0x2c2d32)))
-            .on_hover(row_hover_listener(group.clone(), cx))
+            .map(|row| {
+                let glow = self.hover_glow(&group, color(0x2c2d32), cx);
+                row.on_hover(Glow::hover(&glow)).child(glow)
+            })
             .on_mouse_down(MouseButton::Right, {
                 let menu_for = selector.clone();
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -935,12 +929,13 @@ impl Shell {
             )
             .children(light.map(|tint| {
                 if working {
-                    spinner(
-                        SharedString::from(format!("working-{selector}")),
-                        crate::desktop::components::WORKING,
-                        tint,
-                    )
-                    .into_any_element()
+                    self.spinners
+                        .get(
+                            crate::desktop::components::key("row-working", &selector),
+                            (crate::desktop::components::WORKING, tint),
+                            cx,
+                        )
+                        .into_any_element()
                 } else {
                     dot(tint).size(zpx(8.)).into_any_element()
                 }
@@ -974,7 +969,7 @@ impl Shell {
                     .when(session.state != State::Ended, |slot| {
                         slot.child(
                             hover_button(
-                                SharedString::from(format!("end-{selector}")),
+                                crate::desktop::components::keyed("end", &selector),
                                 group.clone(),
                                 icon::CLOSE,
                                 false,
