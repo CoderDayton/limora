@@ -494,7 +494,7 @@ fn pill(id: SharedString, label: &'static str, chosen: bool) -> Stateful<Div> {
         .child(label)
 }
 
-fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement {
+pub(super) fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement {
     let (off_fill, on_fill) = (color(theme::RAISED), color(theme::ACCENT));
     let (off_knob, on_knob) = (color(theme::MUTED), color(theme::APP));
     div()
@@ -528,7 +528,7 @@ fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement 
         .into_any_element()
 }
 
-fn choice(
+pub(super) fn choice(
     item: &'static Item,
     value: &str,
     options: &'static [(&'static str, &'static str)],

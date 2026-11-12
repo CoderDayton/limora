@@ -57,17 +57,18 @@ The window is three cards (the sidebar, the terminal and Files) above a status b
 Spaces are folders saved in `ROOT/spaces.json`, listed in the order they were added with a count of live sessions.
 
 - A session belongs to the deepest space it started in. A running session started outside every space saves its git project (or folder) as a new space.
-- Clicking a space opens its newest running session, or its empty pane when nothing runs there; Files then shows the space's folder.
-- The focused space opens as a card: its branch and the lines changed since the last commit, new unignored files included (`+443 −124`, or its folder outside git), and its sessions. `Ctrl+Shift+T` starts a new one there. Other spaces are one-line rows with their running count.
+- Clicking a space's header folds or unfolds its card; the chevron beside it does the same. Its sessions are what open a terminal.
+- The focused space opens as a card: its branch and the lines changed since the last commit, new unignored files included (`+443 −124`, or its folder outside git), and its sessions. `Ctrl+Shift+T` starts a new one there. A folded space is the same card at one line, with its running count.
 - Each session shows its program's icon (coding agents such as `claude` or `codex` and shells such as `zsh` or `fish`, a terminal for anything else, read from the program in front, so `claude` inside a shell counts), a state light, where it is, its age and the number of the tab that holds it. A session in no tab is dimmed and has no number; clicking it opens it in a new tab.
 - Hovering a session shows `×`, which ends it. Right-click a session for Open, Detach (closes its pane and leaves the shell running), Rename and End session.
 - The `+` beside SPACES opens the "Add a space" dialog. Browse folder (Enter) opens the system folder picker and focuses the new space. Cloning and new projects are not built yet.
 - Any number of spaces can be open as cards at once. Which are open and which are folded is saved with the window, and opening a session in another space leaves the one you came from open.
-- Drag a space to reorder it: an expanded space collapses while dragged, a line marks where it lands, and the order is saved.
+- Drag a space to reorder it: an expanded space collapses while dragged, a bar with a ringed end marks where it lands, and the order is saved.
 - Hovering a space shows `⋯` (right-click works too) for Rename, Copy path, Open in file manager, Move up, Move down and Remove space. Double-clicking a space also renames it (a second click that lands on another row after the list moves does nothing); an empty name restores the folder's.
 - Removing asks first, ends the space's running sessions and leaves the folder on disk. Sessions that started before the removal never bring the space back.
 - Fields in `spaces.json` this build does not know are kept, so newer per-space settings survive an older build.
-- The Agents row counts sessions whose agent reports status (see [Agent status](#agent-status)).
+- The Agents row counts sessions whose agent reports status (see [Agent status](#agent-status)). Clicking it opens the agent that most needs you.
+- The options button beside the space count holds the sidebar's settings: the session subtitle (folder and age, state, or none, which makes rows one line), sorting sessions by tab order or by agent activity, and filters that hide idle sessions and spaces with nothing running. The focused session and space always show. The button stays lit while a filter is on, and the same settings are in the settings window.
 
 ## Tabs
 

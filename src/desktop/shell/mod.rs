@@ -25,6 +25,7 @@ mod sessions;
 mod settings_controls;
 mod settings_view;
 mod sidebar;
+mod sidebar_menu;
 mod space_drag;
 mod space_edit;
 mod space_menu;
@@ -240,6 +241,7 @@ pub(super) struct Shell {
     help_menu: bool,
     /// The Files panel's ⋯ menu is open.
     files_menu: bool,
+    sidebar_menu: bool,
     /// The sidebar row under the pointer, by element id, for its fill.
     row_hover: Option<SharedString>,
     /// The provider whose limits the usage popover lists in full.
@@ -422,6 +424,7 @@ impl Shell {
             usage_open: false,
             help_menu: false,
             files_menu: false,
+            sidebar_menu: false,
             row_hover: None,
             space_edit: None,
             settings_ui: settings_view::SettingsUi::default(),

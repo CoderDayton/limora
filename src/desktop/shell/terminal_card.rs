@@ -170,7 +170,6 @@ impl Shell {
             .id(id.clone())
             .group(id.clone())
             .flex_shrink_1()
-            .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let now = hovered
                     .then_some(key)
