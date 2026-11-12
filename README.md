@@ -101,7 +101,7 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 - [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
 - [Desktop window](docs/desktop.md): spaces, tabs, panes, images, zoom, settings, coming back after a restart, agent status and plan usage
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
-- [Performance](docs/performance.md): measured output throughput, latency and memory, and what limits them
+- [Performance](docs/performance.md): measured output throughput, latency, memory and window frame cost, and what limits them
 
 ## License
 

@@ -53,6 +53,8 @@ The UI thread does two things with it: it swaps in the newest published `View` (
 
 The cost is that every pane with output captures frames, shown or hidden, and that input encodes against the engine as it is when the mirror reaches it rather than as last painted.
 
+A new frame redraws only its own pane. The window keeps its own copies of what it shows about each terminal (focus, agent status), so a terminal frame does not rebuild the sidebar, Files panel or tabs. Within the pane, each row's backgrounds and shaped text are kept between frames and rebuilt only when the row's cells change. An unchanged row comes from the core as the same `Arc`, so checking for a change is a pointer comparison. Rows under the selection or a solid cursor are always rebuilt. Figures are in [Performance](performance.md#window-frame-cost).
+
 ## Coming back after a reboot
 
 A reboot kills every worker and program, and nothing can bring the processes themselves back: freezing and thawing them (CRIU) needs root, cannot restore an agent's open connections and does not survive a kernel change. So a lost session is revived as a new one that continues it.

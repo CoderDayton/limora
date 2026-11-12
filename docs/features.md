@@ -46,4 +46,4 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **A restartable coordinator.** `lc stop` and `lc restart` leave sessions running; a restart costs a reconnect. [Design](design.md#a-restartable-coordinator)
 - **No GUI dependencies.** The core ships on its own as the `limora-core` crate and the `lc` binary.
 - **Bounded by default.** 256 concurrent requests, 2048 attached panes and 4096 recordings per root, all configurable in `ROOT/core.json`. These are bounds, not isolation guarantees. [CLI](cli.md#limits)
-- **Measured.** Output throughput, latency and memory are in [Performance](performance.md).
+- **Measured.** Output throughput, latency, memory and window frame cost are in [Performance](performance.md).
