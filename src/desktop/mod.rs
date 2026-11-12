@@ -533,7 +533,12 @@ impl TerminalView {
                 // An agent's own notices come from its status, not here.
                 Effect::Notify { title, body } => {
                     if self.agent_status().iter().next().is_none() {
-                        sound::notify(if title.is_empty() { "Limora" } else { &title }, &body);
+                        let title = if title.is_empty() {
+                            "Limora".into()
+                        } else {
+                            title
+                        };
+                        cx.emit(ProgramNotice { title, body });
                     }
                 }
             }
@@ -941,6 +946,14 @@ pub(super) struct OpenFile {
 }
 
 impl gpui::EventEmitter<OpenFile> for TerminalView {}
+
+#[derive(Clone, Debug)]
+pub(super) struct ProgramNotice {
+    pub title: String,
+    pub body: String,
+}
+
+impl gpui::EventEmitter<ProgramNotice> for TerminalView {}
 
 /// What the chrome shows about the pane; compared to avoid needless re-renders.
 #[derive(Clone, Debug, PartialEq)]

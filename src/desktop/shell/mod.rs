@@ -102,11 +102,11 @@ struct Pane {
     /// every frame the terminal draws.
     focus: FocusHandle,
     revealed: bool,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Pane {
-    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 3], cx: &gpui::App) -> Self {
+    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 4], cx: &gpui::App) -> Self {
         let (focus, revealed) = {
             let terminal = view.read(cx);
             (terminal.focus.clone(), terminal.revealed())
@@ -252,6 +252,8 @@ pub(super) struct Shell {
     seen: HashMap<String, u64>,
     /// Panes whose bell rang while the user was looking elsewhere.
     rang: std::collections::HashSet<String>,
+    chimed: HashMap<String, std::time::Instant>,
+    notices: agents::Notices,
     /// Results count as seen only while the window is in front.
     _activation: Subscription,
     /// Plan usage per signed-in provider, as last read.
@@ -449,6 +451,8 @@ impl Shell {
             _persist: persist,
             seen: saved.seen.into_iter().collect(),
             rang: Default::default(),
+            chimed: Default::default(),
+            notices: Default::default(),
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
             usage: Vec::new(),
@@ -637,7 +641,7 @@ impl Shell {
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Entity<TerminalView>, [Subscription; 3]) {
+    ) -> (Entity<TerminalView>, [Subscription; 4]) {
         let terminal = cx.new(|cx| TerminalView::new(root, selector, settings, window, cx));
         // Output re-renders only the pane; the chrome follows the focused
         // pane's status, and hidden panes follow its size.
@@ -710,7 +714,15 @@ impl Shell {
             window,
             |this, _, link: &super::OpenFile, window, cx| this.edit_file(link.clone(), window, cx),
         );
-        (terminal, [observe, commands, links])
+        let key = selector.to_owned();
+        let notices = cx.subscribe_in(
+            &terminal,
+            window,
+            move |this, _, notice: &super::ProgramNotice, window, _| {
+                this.program_notice(&key, notice, window)
+            },
+        );
+        (terminal, [observe, commands, links, notices])
     }
 
     fn share_size(&mut self, size: Option<Size>, cx: &mut Context<Self>) {

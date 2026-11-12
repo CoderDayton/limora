@@ -8,6 +8,7 @@ use crate::desktop::{
 };
 use crate::terminal::status::{Kind, Records, State};
 use gpui::{App, Context, Hsla, Window};
+use std::time::Instant;
 
 /// A session's agent as the chrome shows it: its most urgent record.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,34 @@ impl Agent {
 /// The alert a change from `old` to `new` records deserves: a record newly
 /// blocked asks for a look, a turn newly finished is done. Asking wins.
 /// Records from before `since` (Unix ms) are old news.
+const CHIME_GAP: std::time::Duration = std::time::Duration::from_millis(1500);
+const NOTICE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum From {
+    Agent,
+    Program,
+}
+
+#[derive(Default)]
+pub(super) struct Notices(std::collections::HashMap<String, (Instant, From)>);
+
+impl Notices {
+    pub(super) fn admit(&mut self, selector: &str, from: From, now: Instant) -> bool {
+        self.0
+            .retain(|_, (at, _)| now.duration_since(*at) < NOTICE_GAP);
+        if self
+            .0
+            .get(selector)
+            .is_some_and(|&(_, before)| before != from)
+        {
+            return false;
+        }
+        self.0.insert(selector.to_owned(), (now, from));
+        true
+    }
+}
+
 pub(super) fn alert(old: &Records, new: &Records, since: u64) -> Option<Sound> {
     let blocked = new.iter().any(|(id, record)| {
         record.state == State::Blocked
@@ -122,19 +151,21 @@ impl Shell {
     /// Chime and notify for `alert` in `selector`'s pane, as the Agents
     /// settings say. Nothing while the user is already looking at that
     /// pane, unless they asked for it.
-    pub(super) fn announce(&self, alert: Sound, selector: &str, window: &Window, cx: &App) {
+    pub(super) fn announce(&mut self, alert: Sound, selector: &str, window: &Window, cx: &App) {
         let wanted = match self.settings.text("agents.notify").as_str() {
             "never" => false,
             "blocked" => alert == Sound::Attention,
             "done" => alert == Sound::Done,
             _ => true,
         };
-        let looking = window.is_window_active() && self.focus == selector;
-        if !wanted || looking && !self.settings.flag("agents.notify_focused") {
+        if !wanted || self.hushed(selector, window) {
             return;
         }
         if self.settings.flag("agents.sound") {
-            alert.play();
+            self.chime(alert, selector);
+        }
+        if !self.notices.admit(selector, From::Agent, Instant::now()) {
+            return;
         }
         let name = self.pane_title(selector);
         let line = self
@@ -156,9 +187,37 @@ impl Shell {
             return;
         }
         if self.rang.insert(selector.to_owned()) && mode == "chime" {
-            Sound::Attention.play();
+            self.chime(Sound::Attention, selector);
         }
         cx.notify();
+    }
+
+    fn hushed(&self, selector: &str, window: &Window) -> bool {
+        window.is_window_active()
+            && self.focus == selector
+            && !self.settings.flag("agents.notify_focused")
+    }
+
+    fn chime(&mut self, sound: Sound, selector: &str) {
+        let now = std::time::Instant::now();
+        self.chimed
+            .retain(|_, at| now.duration_since(*at) < CHIME_GAP);
+        if self.chimed.insert(selector.to_owned(), now).is_none() {
+            sound.play(self.settings.number("agents.volume", 100.));
+        }
+    }
+
+    pub(super) fn program_notice(
+        &mut self,
+        selector: &str,
+        notice: &crate::desktop::ProgramNotice,
+        window: &Window,
+    ) {
+        if !self.hushed(selector, window)
+            && self.notices.admit(selector, From::Program, Instant::now())
+        {
+            sound::notify(&notice.title, &notice.body);
+        }
     }
 
     /// The freshest records for `session`: its pane's heartbeat while one is
@@ -233,6 +292,19 @@ impl Shell {
 mod tests {
     use super::*;
     use crate::terminal::status::{Record, Report};
+
+    #[test]
+    fn one_moment_notifies_once_whichever_source_comes_first() {
+        let now = Instant::now();
+        let later = |ms| now + std::time::Duration::from_millis(ms);
+        let mut notices = Notices::default();
+        assert!(notices.admit("a", From::Program, now));
+        assert!(!notices.admit("a", From::Agent, later(500)));
+        assert!(notices.admit("b", From::Agent, later(500)));
+        assert!(!notices.admit("b", From::Program, later(900)));
+        assert!(notices.admit("a", From::Program, later(1000)));
+        assert!(notices.admit("a", From::Agent, later(4100)));
+    }
 
     fn records(state: State, at: u64) -> Records {
         serde_json::from_value(serde_json::json!({ "": Record {

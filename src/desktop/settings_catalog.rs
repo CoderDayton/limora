@@ -1235,7 +1235,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                     toggle(
                         "agents.notify_focused",
                         "Notify while Limora is focused",
-                        "",
+                        "Also for notifications other programs send.",
                         false,
                     ),
                     toggle(
@@ -1243,6 +1243,16 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "Play a sound",
                         "One chime when an agent finishes, another when it needs you.",
                         true,
+                    ),
+                    slider(
+                        "agents.volume",
+                        "Sound volume",
+                        "Also the terminal bell's chime.",
+                        100.,
+                        0.,
+                        100.,
+                        5.,
+                        "%",
                     ),
                     toggle(
                         "agents.read_on_focus",
