@@ -584,8 +584,12 @@ fn attachment_restores_partial_parser_state_and_resumes_through_archives() -> Re
     );
     drop(stream);
     replica.disconnected();
-    wait(|| Ok(Session::open(&database).is_ok()))?;
-    let mut recording = Session::open(&database)?;
+    let mut opened = None;
+    wait(|| {
+        opened = Session::open(&database).ok();
+        Ok(opened.is_some())
+    })?;
+    let mut recording = opened.context("writer lock")?;
     for index in 0..40 {
         recording.append(Event::Output(format!("archived {index}\r\n").into_bytes()))?;
         if index == 30 {
