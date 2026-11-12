@@ -5,6 +5,7 @@
 //! [`crate::limits`]; attached panes share one tailer per recording (see
 //! `hub`).
 
+mod heads;
 mod hub;
 mod registry;
 mod viewer;
@@ -30,6 +31,7 @@ use super::worker::{self, protocol};
 use crate::api::Recording;
 use crate::limits::{self, limits};
 use crate::storage::Store;
+use heads::Heads;
 use hub::Hubs;
 use registry::Registry;
 use wire::{Cursor, Envelope, Packet, Request, VERSION};
@@ -78,6 +80,7 @@ fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<Unix
 
 struct ContextState {
     registry: Registry,
+    heads: Heads,
     controllers: Mutex<HashMap<String, String>>,
     /// One lock per session being started, so a repeated request waits for
     /// the first while starts of different sessions run side by side.
@@ -164,6 +167,7 @@ pub fn serve(root: &Path) -> Result<()> {
         .filter(|socket| socket.set_nonblocking(true).is_ok());
     let state = Arc::new(ContextState {
         registry: Registry::new(root),
+        heads: Heads::default(),
         controllers: Mutex::new(HashMap::new()),
         starts: Mutex::new(HashMap::new()),
         reserved: Mutex::new(HashSet::new()),
@@ -264,16 +268,19 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// One listing entry: the recording's head and whether its worker answers.
-fn inspect(path: &Path, probe_deadline: Instant) -> Recording {
+fn inspect(heads: &Heads, path: &Path, probe_deadline: Instant) -> Recording {
     let read = || -> Result<Recording> {
-        let mut store = Store::open(&path.join("session.db"), false)?;
-        let (sequence, process) = store.head()?;
+        let (id, sequence, process) = heads.get(&path.join("session.db"), |database| {
+            let mut store = Store::open(database, false)?;
+            let (sequence, process) = store.head()?;
+            Ok((store.id, sequence, process))
+        })?;
         let status = protocol::sample_status(
             path,
             probe_deadline.min(Instant::now() + STATUS_PROBE_BUDGET),
         );
         Ok(Recording {
-            session_id: Some(store.id),
+            session_id: Some(id),
             committed_sequence: Some(sequence),
             last_process: process.unwrap_or(Value::Null),
             connected: status.is_ok(),
@@ -297,6 +304,8 @@ fn inspect(path: &Path, probe_deadline: Instant) -> Recording {
 /// and exhaust the client's deadline.
 fn list(state: &ContextState) -> Result<Value> {
     let dirs = state.registry.list(true)?;
+    let databases: Vec<_> = dirs.iter().map(|dir| dir.join("session.db")).collect();
+    state.heads.keep(&databases);
     let deadline = Instant::now() + LIST_PROBE_BUDGET;
     let next = AtomicUsize::new(0);
     let entries = Mutex::new(vec![Recording::default(); dirs.len()]);
@@ -306,7 +315,7 @@ fn list(state: &ContextState) -> Result<Value> {
                 loop {
                     let index = next.fetch_add(1, Ordering::SeqCst);
                     let Some(path) = dirs.get(index) else { break };
-                    let entry = inspect(path, deadline);
+                    let entry = inspect(&state.heads, path, deadline);
                     entries.lock().unwrap()[index] = entry;
                 }
             });

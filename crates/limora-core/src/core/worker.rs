@@ -318,6 +318,8 @@ pub fn run(
     command: Vec<String>,
     seed: Option<Seed>,
 ) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let _ = nix::sys::prctl::set_name(c"lc-worker");
     nix::unistd::setsid().context("detach worker from launcher session")?;
     ensure!(!command.is_empty(), "worker requires a command");
     let path = directory.join(DATABASE);
