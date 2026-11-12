@@ -470,6 +470,7 @@ impl Element for EditorElement {
         let focused = focus.is_focused(window);
         let caret_on = editor.caret_on;
         let show_whitespace = editor.options.show_whitespace;
+        let font_size = editor.options.font_size;
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
         window.handle_input(
@@ -574,7 +575,7 @@ impl Element for EditorElement {
                         }
                         paint_line(row, height, text_bounds, window, cx);
                         if show_whitespace {
-                            paint_whitespace(row, height, theme.muted.opacity(0.5), window);
+                            paint_whitespace(row, height, font_size, theme.muted, window);
                         }
                         if focused && caret_on {
                             for selection in &selections {
@@ -635,8 +636,16 @@ fn paint_line(
 }
 
 /// A dot in each space and an arrow across each tab.
-fn paint_whitespace(row: &RowLayout, height: f32, colour: Hsla, window: &mut Window) {
+fn paint_whitespace(
+    row: &RowLayout,
+    height: f32,
+    font_size: f32,
+    colour: Hsla,
+    window: &mut Window,
+) {
     let middle = height / 2.;
+    let dot = (font_size * 0.2).max(2.);
+    let stroke = (font_size * 0.07).max(1.);
     for (range, tab) in row.display.whitespace() {
         let at = row.position(range.start, height);
         let width = f32::from(row.line.x_for_index(range.end) - row.line.x_for_index(range.start));
@@ -645,31 +654,35 @@ fn paint_whitespace(row: &RowLayout, height: f32, colour: Hsla, window: &mut Win
         let mark = if tab {
             let (start, end) = (left + 2., (right - 2.).max(left + 3.));
             Bounds::new(
-                point(px(start), px(middle - 0.5)),
-                size(px(end - start), px(1.)),
+                point(px(start), px(middle - stroke / 2.)),
+                size(px(end - start), px(stroke)),
             )
         } else {
             let centre = (left + right) / 2.;
             Bounds::new(
-                point(px(centre - 1.), px(middle - 1.)),
-                size(px(2.), px(2.)),
+                point(px(centre - dot / 2.), px(middle - dot / 2.)),
+                size(px(dot), px(dot)),
             )
         };
-        window.paint_quad(fill(
-            Bounds::new(row.origin + mark.origin, mark.size),
-            colour,
-        ));
+        let round = if tab { 0. } else { dot / 2. };
+        window.paint_quad(
+            fill(Bounds::new(row.origin + mark.origin, mark.size), colour).corner_radii(px(round)),
+        );
         if tab {
             // The arrow's head, at its right end.
             let tip = right - 2.;
-            for (dx, dy) in [(-2., -2.), (-2., 1.), (-1., -1.), (-1., 0.)] {
-                window.paint_quad(fill(
-                    Bounds::new(
-                        row.origin + point(px(tip + dx), px(middle + dy)),
-                        size(px(1.), px(1.)),
-                    ),
-                    colour,
-                ));
+            let head = stroke * 2.5;
+            for step in 1..=3 {
+                let back = head * step as f32 / 3.;
+                for dy in [-back, back - stroke] {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            row.origin + point(px(tip - back), px(middle - stroke / 2. + dy)),
+                            size(px(stroke), px(stroke)),
+                        ),
+                        colour,
+                    ));
+                }
             }
         }
     }
