@@ -1,30 +1,17 @@
 //! The settings window's rows and the control each kind of setting uses.
 use super::Shell;
 use crate::desktop::{
-    components::{SNAPPY, glyph, line, mix, outlined, outlined_button, segment, zpx},
+    components::{
+        SNAPPY, Steps, glyph, line, mix, outlined, outlined_button, segment, slider as track, zpx,
+    },
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
     theme::{self, color, icon, size},
 };
 use gpui::{
-    AnimationExt, AnyElement, AppContext, Bounds, Context, Div, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, SpringAnimation,
-    Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
-    relative,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
-use std::{cell::Cell, rc::Rc};
-
-const SLIDER: f32 = 180.;
-const KNOB: f32 = 14.;
-
-/// What a slider's track is being dragged by.
-#[derive(Clone, Copy)]
-pub(super) struct DraggedSlider(&'static str);
-
-impl gpui::Render for DraggedSlider {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
 
 fn id(key: &str, part: &str) -> SharedString {
     SharedString::from(format!("{key}-{part}"))
@@ -47,17 +34,12 @@ fn shown(value: f32, range: &Range) -> String {
     }
 }
 
-/// `value` snapped to the range's step and kept inside it.
-fn snap(value: f32, range: &Range) -> f32 {
-    let steps = ((value - range.min) / range.step).round();
-    (range.min + steps * range.step).clamp(range.min, range.max)
-}
-
-/// The number on a slider track under `x`.
-fn at(x: Pixels, bounds: Bounds<Pixels>, range: &Range) -> f32 {
-    let width = f32::from(bounds.size.width).max(1.);
-    let ratio = (f32::from(x - bounds.left()) / width).clamp(0., 1.);
-    snap(range.min + ratio * (range.max - range.min), range)
+fn steps(range: &Range) -> Steps {
+    Steps {
+        min: range.min,
+        max: range.max,
+        step: range.step,
+    }
 }
 
 impl Shell {
@@ -520,74 +502,18 @@ pub(super) fn choice(
 }
 
 fn slider(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell>) -> AnyElement {
-    let ratio = ((value - range.min) / (range.max - range.min)).clamp(0., 1.);
-    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let measured = bounds.clone();
     div()
         .flex()
         .items_center()
         .gap(zpx(12.))
-        .child(
-            div()
-                .id(id(item.key, "slider"))
-                .relative()
-                .w(zpx(SLIDER))
-                .h(zpx(22.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .child(
-                    canvas(move |area, _, _| measured.set(area), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(zpx(4.))
-                        .rounded_full()
-                        .bg(color(theme::RAISED))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(ratio))
-                                .rounded_full()
-                                .bg(color(theme::ACCENT)),
-                        ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(zpx((22. - KNOB) / 2.))
-                        .left(relative(ratio))
-                        .ml(zpx(-KNOB / 2.))
-                        .size(zpx(KNOB))
-                        .rounded_full()
-                        .bg(color(theme::TEXT))
-                        .border_2()
-                        .border_color(color(theme::ACCENT)),
-                )
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        let value = at(event.position.x, bounds.get(), &range);
-                        this.change_pref(item, Some(value.into()), window, cx);
-                    }),
-                )
-                .on_drag(
-                    DraggedSlider(item.key),
-                    |dragged, _: Point<Pixels>, _, cx| cx.new(|_| *dragged),
-                )
-                .on_drag_move(cx.listener(
-                    move |this, event: &gpui::DragMoveEvent<DraggedSlider>, window, cx| {
-                        if event.drag(cx).0 != item.key {
-                            return;
-                        }
-                        let value = at(event.event.position.x, event.bounds, &range);
-                        this.change_pref(item, Some(value.into()), window, cx);
-                    },
-                )),
-        )
+        .child(track(
+            id(item.key, "slider"),
+            value,
+            steps(&range),
+            cx.listener(move |this, value: &f32, window, cx| {
+                this.change_pref(item, Some((*value).into()), window, cx);
+            }),
+        ))
         .child(value_chip(shown(value, &range)))
         .into_any_element()
 }
@@ -599,7 +525,7 @@ fn stepper(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell
             .justify_center()
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
-                let next = snap(value + by * range.step, &range);
+                let next = steps(&range).snap(value + by * range.step);
                 this.change_pref(item, Some(next.into()), window, cx);
             }))
     };
@@ -667,13 +593,6 @@ mod tests {
         step: 0.05,
         unit: "×",
     };
-
-    #[test]
-    fn values_snap_to_the_step_and_stay_in_range() {
-        assert!((snap(1.333, &RANGE) - 1.35).abs() < 1e-5);
-        assert_eq!(snap(9., &RANGE), 2.);
-        assert_eq!(snap(-3., &RANGE), 1.);
-    }
 
     #[test]
     fn numbers_show_the_decimals_their_step_needs() {
