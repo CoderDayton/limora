@@ -19,6 +19,8 @@ How Limora keeps terminal state durable, and the limits that follow from those c
 
 Each session is a detached Unix PTY worker started in its own OS session. The worker owns the PTY and the recording and saves output with no viewer attached, so closing a client, the coordinator or the launcher never stops the shell. The worker answers on `worker.sock` and logs to `worker.log` in the session directory.
 
+A release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and the workers it launches inherit it. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. Without a systemd user bus the core stays where it started. Debug builds stay put, so a test run keeps its own limits.
+
 ## A restartable coordinator
 
 The coordinator discovers recordings and brokers attachments; it holds no terminal state that a recording cannot rebuild. It can be killed and restarted on the same root while shells keep running. Attachments pin the recording identity and resume after their last fully applied event, so a restart costs a reconnect, not a restart of the program. A single-instance lock prevents two coordinators on one root.

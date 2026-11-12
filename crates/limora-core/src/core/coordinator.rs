@@ -141,6 +141,8 @@ pub fn serve(root: &Path) -> Result<()> {
         .mode(0o600)
         .open(root.join("core.lock"))?;
     lock.try_lock().context("coordinator is already running")?;
+    // Only the core that won the lock leaves its launcher's unit.
+    super::unit::detach();
     if let Ok(metadata) = fs::symlink_metadata(&socket) {
         ensure!(
             metadata.file_type().is_socket(),

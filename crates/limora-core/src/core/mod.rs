@@ -8,6 +8,8 @@ pub mod client;
 #[cfg(unix)]
 pub mod coordinator;
 #[cfg(unix)]
+mod unit;
+#[cfg(unix)]
 pub mod worker;
 
 use std::path::Path;
