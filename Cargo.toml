@@ -59,6 +59,12 @@ tempfile = "3"
 # Headless GPUI windows for the code editor's tests.
 gpui = { package = "gpui-fast", version = "=0.1.14", features = ["test-support"] }
 
+# With --target (CI builds Intel Macs on Apple Silicon), stripping a macOS
+# proc-macro loses what rustc loads from it: "can't find crate". Build-time
+# code only; the app itself is still stripped.
+[profile.release.build-override]
+strip = "none"
+
 # Dev builds optimize dependencies (GPUI, text shaping, the terminal engine) so
 # the window stays responsive; this crate keeps fast, debuggable builds.
 [profile.dev.package."*"]
