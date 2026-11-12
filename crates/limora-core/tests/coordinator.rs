@@ -1438,15 +1438,16 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
     let hook = limora_core::core::agents::agent("claude")
         .context("claude")?
         .hook();
-    // Prints its arguments, reports a conversation through the real hook,
-    // then waits as a process still named `claude`.
+    // Prints its arguments, then, once its screen is quiet, reports a
+    // conversation through the real hook and waits as a process still named
+    // `claude`.
     let wait_dir = root.join("wait");
     std::fs::create_dir(&wait_dir)?;
     std::os::unix::fs::symlink("/bin/sleep", wait_dir.join("claude"))?;
     let fake = format!(
-        "#!/bin/sh\necho \"fake-claude args:$*\"\n\
+        "#!/bin/sh\necho \"fake-claude args:$*\"\necho ready\nsleep 2\n\
          printf '{{\"session_id\":\"conv-1\",\"cwd\":\"%s\"}}' \"$PWD\" | /bin/sh -c '{}'\n\
-         echo ready\nexec {} 60\n",
+         exec {} 60\n",
         hook.replace('\'', "'\\''"),
         wait_dir.join("claude").display()
     );

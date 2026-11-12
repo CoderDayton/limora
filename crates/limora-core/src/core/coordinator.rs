@@ -10,7 +10,7 @@ mod registry;
 mod viewer;
 pub mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
@@ -25,7 +25,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::Session;
 use super::agents;
 use super::worker::{self, protocol};
 use crate::api::Recording;
@@ -83,9 +82,9 @@ struct ContextState {
     /// One lock per session being started, so a repeated request waits for
     /// the first while starts of different sessions run side by side.
     starts: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Sessions being started, counted against the recording limit before
-    /// their folders exist.
-    reserved: Mutex<usize>,
+    /// Folders of sessions being started, counted once against the
+    /// recording limit whether or not they exist yet.
+    reserved: Mutex<HashSet<String>>,
     requests: Arc<AtomicUsize>,
     attached: Arc<AtomicUsize>,
     hubs: Arc<Hubs>,
@@ -165,7 +164,7 @@ pub fn serve(root: &Path) -> Result<()> {
         registry: Registry::new(root),
         controllers: Mutex::new(HashMap::new()),
         starts: Mutex::new(HashMap::new()),
-        reserved: Mutex::new(0),
+        reserved: Mutex::new(HashSet::new()),
         requests: Arc::new(AtomicUsize::new(0)),
         attached: Arc::new(AtomicUsize::new(0)),
         hubs: Arc::new(Hubs::default()),
@@ -327,7 +326,7 @@ fn start(
         if path.exists() {
             return reused(&path);
         }
-        let _place = Reservation::take(state)?;
+        let _place = Reservation::take(state, &request_id)?;
         worker::launch(&path, Path::new(&cwd), size, command, None)
     })
 }
@@ -356,24 +355,36 @@ fn alone<T>(state: &ContextState, id: &str, start: impl FnOnce() -> Result<T>) -
     result
 }
 
-/// A start's place under the recording limit, held until its folder exists.
-struct Reservation<'a>(&'a ContextState);
+/// A start's place under the recording limit, held until it is done.
+struct Reservation<'a>(&'a ContextState, String);
 
 impl<'a> Reservation<'a> {
-    fn take(state: &'a ContextState) -> Result<Self> {
+    fn take(state: &'a ContextState, id: &str) -> Result<Self> {
         let mut reserved = state.reserved.lock().unwrap();
+        // A reserved start's folder may already exist; count it once.
+        let others = state
+            .registry
+            .list(true)?
+            .iter()
+            .filter(|path| {
+                !path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| reserved.contains(name))
+            })
+            .count();
         ensure!(
-            state.registry.list(true)?.len() + *reserved < limits().max_recordings,
+            others + reserved.len() < limits().max_recordings,
             "coordinator recording limit reached"
         );
-        *reserved += 1;
-        Ok(Self(state))
+        reserved.insert(id.to_owned());
+        Ok(Self(state, id.to_owned()))
     }
 }
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        *self.0.reserved.lock().unwrap() -= 1;
+        self.0.reserved.lock().unwrap().remove(&self.1);
     }
 }
 
@@ -412,18 +423,26 @@ fn revive_alone(
 ) -> Result<Value> {
     let path = state.registry.root().join(id);
     if path.exists() {
+        // An earlier revive may have started it but failed to mark the old
+        // one; finish that now, best effort.
+        if let Ok(mut previous) = Store::open(&old.join("session.db"), true)
+            && let Ok((_, Some(process))) = previous.head()
+            && crate::api::running(&process)
+        {
+            let _ = mark_replaced(&mut previous, process, id);
+        }
         return reused(&path);
     }
     // A live worker holds this lock, so taking it proves the worker is gone.
-    let mut previous = Session::open(&old.join("session.db")).context(
+    let mut previous = Store::open(&old.join("session.db"), true).context(
         "the session's worker still holds it; only a session whose worker is gone can be revived",
     )?;
-    let mut process = previous.view()?.last_process.unwrap_or(Value::Null);
+    let mut process = previous.head()?.1.unwrap_or(Value::Null);
     ensure!(
         crate::api::running(&process),
         "the session ended; only one whose worker died with it can be revived"
     );
-    let _place = Reservation::take(state)?;
+    let _place = Reservation::take(state, id)?;
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let home = std::env::var_os("HOME").map_or_else(|| "/".into(), std::path::PathBuf::from);
     // A conversation closed before its first message has no transcript, and
@@ -440,13 +459,17 @@ fn revive_alone(
         typed: plan.typed,
     };
     let mut receipt = worker::launch(&path, &plan.cwd, size, plan.command, Some(&seed))?;
-    process["phase"] = json!("replaced");
-    process["replaced_by"] = json!(id);
-    previous
-        .set_runtime(&process)
-        .context("mark the old session replaced")?;
+    mark_replaced(&mut previous, process, id)?;
     receipt["revived_from"] = json!(name);
     Ok(receipt)
+}
+
+fn mark_replaced(store: &mut Store, mut process: Value, by: &str) -> Result<()> {
+    process["phase"] = json!("replaced");
+    process["replaced_by"] = json!(by);
+    store
+        .set_runtime(&process)
+        .context("mark the old session replaced")
 }
 
 fn control(

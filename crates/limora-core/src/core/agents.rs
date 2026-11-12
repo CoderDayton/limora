@@ -127,10 +127,12 @@ impl Agent {
     }
 }
 
-/// Conversation ids are UUIDs or similar: 1–128 of `[A-Za-z0-9_-]`, so a
-/// typed resume command can hold nothing else.
+/// Conversation ids are UUIDs or similar: 1–128 of `[A-Za-z0-9_-]`, not
+/// starting with `-` (that is the next flag), so a typed resume command can
+/// hold nothing else.
 pub fn valid_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
+        && !id.starts_with('-')
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
@@ -256,6 +258,22 @@ pub fn program_name(cmdline: &[u8]) -> Option<String> {
     let first = base(&args.next()?);
     // Versioned names too: `python3.12`, `node22`, `ruby3.3`.
     let stem = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if matches!(stem, "sh" | "bash" | "dash") {
+        // A launcher script for an agent that does not `exec` it; every
+        // other script or `-c` string keeps the shell's name.
+        let mut flags = true;
+        let script = args.find(|arg| {
+            let flag = arg.starts_with('-');
+            flags &= !(flag && !arg.starts_with("--") && arg.contains('c'));
+            !flag
+        });
+        return Some(
+            script
+                .map(|script| base(&script))
+                .filter(|script| flags && by_program(script).is_some())
+                .unwrap_or(first),
+        );
+    }
     if !matches!(stem, "node" | "nodejs" | "bun" | "deno" | "python" | "ruby") {
         return Some(first);
     }
@@ -396,6 +414,20 @@ mod tests {
         );
         assert_eq!(name(&["nodejs", "claude.js"]).as_deref(), Some("claude"));
         assert_eq!(name(&[]), None);
+        // A `#!/bin/sh` launcher for an agent is named by the agent; any
+        // other shell, script or `-c` string stays the shell.
+        assert_eq!(
+            name(&["/bin/sh", "/usr/bin/droid", "x"]).as_deref(),
+            Some("droid")
+        );
+        assert_eq!(
+            name(&["bash", "-e", "/opt/claude"]).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(name(&["sh", "-c", "claude"]).as_deref(), Some("sh"));
+        assert_eq!(name(&["bash", "-ec", "claude"]).as_deref(), Some("bash"));
+        assert_eq!(name(&["bash", "./build.sh"]).as_deref(), Some("bash"));
+        assert_eq!(name(&["zsh", "-l"]).as_deref(), Some("zsh"));
     }
 
     #[test]
@@ -412,6 +444,11 @@ mod tests {
         assert_eq!(from_argv("claude", &argv(&["claude"])), None);
         assert_eq!(
             from_argv("claude", &argv(&["claude", "--resume", "a;b"])),
+            None
+        );
+        // `--resume` alone opens a picker; the next flag is not an id.
+        assert_eq!(
+            from_argv("claude", &argv(&["claude", "--resume", "--model", "x"])),
             None
         );
     }

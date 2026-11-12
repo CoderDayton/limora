@@ -37,7 +37,7 @@ pub(super) const HINT_SOCKET: &str = "notify.sock";
 /// Per-session markers Claude Code sets in its children. A shell must not
 /// inherit them: `claude` run in it would think it is a child session and
 /// turn transcript saving off. User settings such as token limits stay.
-const INHERITED_SESSION_VARS: [&str; 10] = [
+const INHERITED_SESSION_VARS: [&str; 11] = [
     "CLAUDECODE",
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_SESSION_ID",
@@ -48,6 +48,8 @@ const INHERITED_SESSION_VARS: [&str; 10] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_PID",
+    // The agent hook reports it; an inherited one hides every report.
+    "CODEX_THREAD_ID",
 ];
 const IO_INTERVAL: Duration = Duration::from_millis(10);
 /// Wait between attempts to write queued input while the PTY is full.
@@ -874,11 +876,23 @@ impl Owner<'_> {
     }
 
     /// Note the program in front, the shell's folder and a new agent
-    /// report, at most once a [`SAMPLE_EVERY`] while output flows. They say
-    /// what to bring back if the worker dies with the machine.
+    /// report, at most once a [`SAMPLE_EVERY`]: after output, or when a
+    /// report lands while the screen is quiet. They say what to bring back
+    /// if the worker dies with the machine.
     fn sample(&mut self) {
-        if !self.sample_due || self.sampled.elapsed() < SAMPLE_EVERY || self.exited {
+        if self.sampled.elapsed() < SAMPLE_EVERY || self.exited {
             return;
+        }
+        if !self.sample_due {
+            // Quiet: one stat a second, for a hook that wrote after the
+            // agent's last output.
+            self.sampled = Instant::now();
+            let modified = fs::metadata(&self.report)
+                .and_then(|meta| meta.modified())
+                .ok();
+            if modified.is_none() || modified == self.report_seen.map(|(seen, _)| seen) {
+                return;
+            }
         }
         self.sample_due = false;
         self.sampled = Instant::now();

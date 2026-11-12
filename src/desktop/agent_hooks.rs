@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -296,9 +296,17 @@ fn enable_hermes(home: &Path, enabled: bool) -> Result<()> {
 /// back as it was. `None` when the list is not in block style.
 fn hermes_plugin_listed(text: &str, enabled: bool) -> Option<String> {
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let plugins = lines.iter().position(|line| line.trim_end() == "plugins:");
+    // Top level only: a nested `plugins:` key belongs to something else.
+    let plugins = lines
+        .iter()
+        .position(|line| line.trim_end() == "plugins:" && indent(line) == 0);
+    let listed = plugins.is_some_and(|plugins| {
+        lines[plugins + 1..block_end(&lines, plugins)]
+            .iter()
+            .any(|line| line.trim() == hermes_item())
+    });
     match (enabled, plugins) {
-        (true, _) if lines.iter().any(|line| line.trim() == hermes_item()) => Some(text.to_owned()),
+        (true, _) if listed => Some(text.to_owned()),
         (true, _) => hermes_add(lines, plugins),
         (false, None) => Some(text.to_owned()),
         (false, Some(plugins)) => Some(hermes_remove(text, &lines, plugins)),
@@ -586,7 +594,14 @@ fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let mut temporary = name.to_owned();
     temporary.push(".limora-tmp");
     let temporary = path.with_file_name(temporary);
-    let mut file = fs::File::create(&temporary).context("write")?;
+    // Created with `mode`, so a private file's copy is never briefly readable.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(&temporary)
+        .context("write")?;
     file.set_permissions(fs::Permissions::from_mode(mode))?;
     file.write_all(bytes)?;
     file.sync_all()?;

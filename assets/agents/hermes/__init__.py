@@ -10,14 +10,17 @@ import os
 
 # Gateway and cron sessions are not the conversation in the pane.
 _INTERACTIVE = {"cli", "tui"}
+# The id last written, so `pre_llm_call` writes only on a change.
+_reported = None
 
 
 def _report(**kwargs) -> None:
+    global _reported
     folder = os.environ.get("LIMORA_SESSION")
     session_id = kwargs.get("session_id")
     if not folder or kwargs.get("platform") not in _INTERACTIVE:
         return
-    if not isinstance(session_id, str) or not session_id:
+    if not isinstance(session_id, str) or not session_id or session_id == _reported:
         return
     body = {
         "agent": "hermes",
@@ -31,6 +34,7 @@ def _report(**kwargs) -> None:
             json.dump(body, file)
             file.write("\n")
         os.replace(temporary, os.path.join(folder, "agent.json"))
+        _reported = session_id
     except OSError:
         pass
 
