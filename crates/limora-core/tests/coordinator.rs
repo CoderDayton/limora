@@ -89,16 +89,24 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        if let Ok(entries) = std::fs::read_dir(self.root.path()) {
-            for entry in entries.flatten() {
-                if entry.path().is_dir() {
-                    let _ = protocol::request(&entry.path(), WorkerRequest::Terminate);
-                    let _ = wait(|| Ok(!entry.path().join("worker.sock").exists()));
-                }
-            }
-        }
+        terminate_workers(self.root.path());
         let _ = self.core.kill();
         let _ = self.core.wait();
+    }
+}
+
+/// End every session's worker in `root`. Workers outlive their core by
+/// design, so a test that only stops the core leaves them running.
+fn terminate_workers(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.join("worker.sock").exists() {
+            let _ = protocol::request(&path, WorkerRequest::Terminate);
+            let _ = wait(|| Ok(!path.join("worker.sock").exists()));
+        }
     }
 }
 
@@ -1253,12 +1261,35 @@ fn lc_json(root: &Path, args: &[&str]) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// A private root for tests that drive `lc`. Dropping it, after a failed
+/// assertion too, ends its sessions' workers and stops its core.
+struct LcRoot(tempfile::TempDir);
+
+impl LcRoot {
+    fn new() -> Result<Self> {
+        Self::from(tempfile::tempdir()?)
+    }
+    fn from(dir: tempfile::TempDir) -> Result<Self> {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        Ok(Self(dir))
+    }
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for LcRoot {
+    fn drop(&mut self) {
+        terminate_workers(self.path());
+        let _ = lc(self.path(), &["stop"]);
+    }
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn core_lock_is_found_on_the_project_filesystem() -> Result<()> {
     // /tmp is often tmpfs and misses Btrfs subvolume device remapping.
-    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = LcRoot::from(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?)?;
     let file = std::fs::File::create(root.path().join("core.lock"))?;
     file.lock()?;
     assert_eq!(
@@ -1277,8 +1308,7 @@ fn core_lock_is_found_on_the_project_filesystem() -> Result<()> {
 
 #[test]
 fn stop_and_restart_keep_sessions_running() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = LcRoot::new()?;
     let root = root.path();
     assert_eq!(lc_json(root, &["status"])?["running"], false);
     assert!(!lc(root, &["stop"])?.status.success());
@@ -1371,8 +1401,7 @@ fn screen_text(root: &Path, session: &str) -> Result<String> {
 #[test]
 fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
     const PANES: usize = 6;
-    let root = tempfile::tempdir()?;
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = LcRoot::new()?;
     let root = root.path();
     let bin = root.join("bin");
     std::fs::create_dir(&bin)?;
@@ -1430,8 +1459,7 @@ fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
 
 #[test]
 fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+    let root = LcRoot::new()?;
     let root = root.path();
     let bin = root.join("bin");
     std::fs::create_dir(&bin)?;
