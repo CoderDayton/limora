@@ -7,11 +7,14 @@ use super::{
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div};
 use std::path::{Path, PathBuf};
 
-/// A file or folder picked up from the Files panel.
+/// A file or folder picked up from the Files panel. A changed file in the
+/// Changes list carries the pane key of its diff, which a drop beside a
+/// pane opens instead of the file.
 #[derive(Clone)]
 pub(crate) struct DraggedFile {
     pub(crate) path: PathBuf,
     pub(crate) directory: bool,
+    pub(crate) diff: Option<String>,
 }
 
 impl Render for DraggedFile {

@@ -105,18 +105,30 @@ impl Shell {
             .map(|spot| spot.after);
         row.when(source, |row| row.opacity(0.4))
             .when_some(mark, |row, after| {
+                // A bar with a ringed end, thick enough to find at a glance.
                 let mark = div()
                     .absolute()
-                    .left(zpx(4.))
-                    .right(zpx(4.))
-                    .h(zpx(2.))
-                    .rounded(zpx(1.))
-                    .bg(color(theme::ACCENT));
-                // Centred in the 2px gap between rows.
+                    .left(zpx(8.))
+                    .right(zpx(2.))
+                    .h(zpx(3.))
+                    .rounded(zpx(1.5))
+                    .bg(color(theme::ACCENT))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(zpx(-8.))
+                            .top(zpx(-3.))
+                            .size(zpx(9.))
+                            .rounded_full()
+                            .bg(color(theme::CHROME))
+                            .border(zpx(2.))
+                            .border_color(color(theme::ACCENT)),
+                    );
+                // Centred in the 12px between two cards.
                 row.child(if after {
-                    mark.bottom(zpx(-2.))
+                    mark.bottom(zpx(-7.5))
                 } else {
-                    mark.top(zpx(-2.))
+                    mark.top(zpx(-7.5))
                 })
             })
             .on_drag_move(

@@ -60,7 +60,15 @@ pub struct Buffer {
     limits: HistoryLimits,
     composition: Option<Snapshot>,
     composition_cost: usize,
+    /// Off while an outside edit is applied, so undo never takes it back.
+    recording: bool,
 }
+/// The same outside change, as one edit to a past text: `Some(None)` when it
+/// needs none, `None` when that text cannot take it.
+pub type Rebase<'a> = dyn Fn(&str) -> Option<Option<(Range<usize>, String)>> + 'a;
+/// Past texts read while rebasing history onto one outside change, at most;
+/// older history is dropped beyond it.
+const REBASE_BYTES: usize = 64 * 1024 * 1024;
 impl Buffer {
     pub fn new(text: impl AsRef<str>) -> Self {
         Self {
@@ -73,6 +81,7 @@ impl Buffer {
             limits: Default::default(),
             composition: None,
             composition_cost: 0,
+            recording: true,
         }
     }
     pub fn text(&self) -> &Rope {
@@ -213,7 +222,7 @@ impl Buffer {
         if self.composition.is_some() {
             self.composition_cost = self.composition_cost.saturating_add(cost);
         }
-        if self.composition.is_none() && !applied.is_empty() {
+        if self.composition.is_none() && self.recording && !applied.is_empty() {
             self.push_history(History {
                 before: before.clone(),
                 after,
@@ -244,6 +253,27 @@ impl Buffer {
         {
             last.after.selections = self.selections.clone();
         }
+        Ok(change)
+    }
+    /// Apply a change made outside the editor, such as another program
+    /// writing the file. It is not an undo step: every undo and redo state
+    /// takes it in through `rebase`, and a state that cannot (with all older
+    /// than it) is dropped.
+    pub fn apply_outside(
+        &mut self,
+        range: Range<usize>,
+        text: String,
+        rebase: &Rebase,
+    ) -> Result<Change> {
+        self.commit_composition();
+        self.recording = false;
+        let change = self.apply(vec![(range, text)]);
+        self.recording = true;
+        let change = change?;
+        let mut budget = REBASE_BYTES;
+        rebase_all(&mut self.undo, rebase, &mut budget);
+        rebase_all(&mut self.redo, rebase, &mut budget);
+        self.history_bytes = self.undo.iter().map(|entry| entry.cost).sum();
         Ok(change)
     }
     fn push_history(&mut self, history: History) {
@@ -321,6 +351,70 @@ impl Buffer {
     pub fn next_grapheme(&self, byte: usize) -> usize {
         boundary(&self.text, byte, true)
     }
+}
+/// Rebase a list of states, newest (back) first, stopping at the first that
+/// cannot take the change or past the byte budget; it and older go.
+fn rebase_all(list: &mut VecDeque<History>, rebase: &Rebase, budget: &mut usize) {
+    type Edit = Option<(Range<usize>, String)>;
+    // Neighbouring states share a text; each text is rebased once.
+    let mut last: Option<(Rope, Edit)> = None;
+    let mut kept = 0;
+    for entry in list.iter_mut().rev() {
+        let mut one = |snapshot: &Snapshot| -> Option<Snapshot> {
+            let edit = match &last {
+                Some((text, edit)) if super::rope_identity(text, &snapshot.text) => edit.clone(),
+                _ => {
+                    *budget = budget.checked_sub(snapshot.text.len())?;
+                    let edit = rebase(&snapshot.text.to_string())?;
+                    last = Some((snapshot.text.clone(), edit.clone()));
+                    edit
+                }
+            };
+            edit_snapshot(snapshot, edit)
+        };
+        let (Some(before), Some(after)) = (one(&entry.before), one(&entry.after)) else {
+            break;
+        };
+        entry.before = before;
+        entry.after = after;
+        kept += 1;
+    }
+    let dropped = list.len() - kept;
+    list.drain(..dropped);
+}
+/// A past state with one edit made to it, its carets moved along.
+fn edit_snapshot(snapshot: &Snapshot, edit: Option<(Range<usize>, String)>) -> Option<Snapshot> {
+    let Some((range, with)) = edit else {
+        return Some(snapshot.clone());
+    };
+    if range.start > range.end
+        || range.end > snapshot.text.len()
+        || !snapshot.text.is_char_boundary(range.start)
+        || !snapshot.text.is_char_boundary(range.end)
+    {
+        return None;
+    }
+    let mut text = snapshot.text.clone();
+    text.remove(range.clone());
+    text.insert(range.start, &with);
+    let shift = |byte: usize| {
+        if byte <= range.start {
+            byte
+        } else if byte >= range.end {
+            byte - range.len() + with.len()
+        } else {
+            range.start + with.len()
+        }
+    };
+    let selections = snapshot
+        .selections
+        .iter()
+        .map(|selection| Selection {
+            anchor: shift(selection.anchor),
+            head: shift(selection.head),
+        })
+        .collect();
+    Some(Snapshot { text, selections })
 }
 fn boundary(text: &Rope, byte: usize, next: bool) -> usize {
     if (!next && byte == 0) || (next && byte >= text.len()) {

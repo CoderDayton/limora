@@ -26,7 +26,7 @@ impl Shell {
             Some(stale) if stale == title => "",
             _ => title,
         };
-        let title = names::without_folder(title, &session.cwd);
+        let title = names::without_folder(names::without_spinner(title), &session.cwd);
         names::label(
             self.names.get(&session.selector).map(String::as_str),
             Some(title),

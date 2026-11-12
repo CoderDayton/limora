@@ -8,6 +8,7 @@ mod add_space;
 mod agents;
 mod display;
 mod empty_pane;
+mod file_drop;
 mod file_tabs;
 mod files;
 mod find;
@@ -25,6 +26,7 @@ mod sessions;
 mod settings_controls;
 mod settings_view;
 mod sidebar;
+mod sidebar_menu;
 mod space_drag;
 mod space_edit;
 mod space_menu;
@@ -193,8 +195,6 @@ pub(super) struct Shell {
     /// The session whose right-click menu is open.
     session_menu: Option<session_menu::SessionMenu>,
     tab_drop: Option<tab_drag::TabDrop>,
-    /// The tab under the pointer, which shows its close button.
-    hovered_tab: Option<u64>,
     space_drag: Option<space_drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
     /// shows its branch at once when reopened. A space missing here is not
@@ -251,6 +251,7 @@ pub(super) struct Shell {
     help_menu: bool,
     /// The Files panel's ⋯ menu is open.
     files_menu: bool,
+    sidebar_menu: bool,
     /// The sidebar row under the pointer, by element id, for its fill.
     row_hover: Option<SharedString>,
     /// The provider whose limits the usage popover lists in full.
@@ -393,7 +394,6 @@ impl Shell {
             tab_menu: None,
             session_menu: None,
             tab_drop: None,
-            hovered_tab: None,
             space_drag: None,
             space_git: HashMap::new(),
             renaming: None,
@@ -436,6 +436,7 @@ impl Shell {
             usage_open: false,
             help_menu: false,
             files_menu: false,
+            sidebar_menu: false,
             row_hover: None,
             space_edit: None,
             settings_ui: settings_view::SettingsUi::default(),
@@ -533,7 +534,13 @@ impl Shell {
     fn watch(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.refresh(cx);
+                        this.recheck_find(cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
                 cx.background_executor().timer(REFRESH).await;
@@ -637,7 +644,11 @@ impl Shell {
             }
             this.see_focus(window, cx);
             this.share_size(terminal.read(cx).size(), cx);
-            let status = terminal.read(cx).status();
+            let mut status = terminal.read(cx).status();
+            // Codex turns a spinner in its title; the chrome must not follow.
+            if let Some(title) = &mut status.title {
+                *title = names::without_spinner(title).to_owned();
+            }
             if status != this.status {
                 if let Some(title) = &status.title {
                     this.titles.insert(this.focus.clone(), title.clone());
@@ -711,6 +722,7 @@ impl Shell {
         let Some(title) = view.read(cx).title() else {
             return;
         };
+        let title = names::without_spinner(&title).to_owned();
         let selector = match self.panes.get(key) {
             Some(pane) if &pane.view == view => Some(key.to_owned()),
             _ => self.selector_of(view),

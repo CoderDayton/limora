@@ -253,6 +253,32 @@ impl CodeEditor {
         self.changed(change, window, cx);
         Ok(())
     }
+    /// Replace a byte range, carets and selections moving with the text.
+    pub fn replace(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let change = self.buffer.apply(vec![(range, text.into())])?;
+        self.changed(change, window, cx);
+        Ok(())
+    }
+    /// Take in a change another program made to the file, outside undo: see
+    /// [`Buffer::apply_outside`].
+    pub fn apply_outside(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: &str,
+        rebase: &super::core::buffer::Rebase,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let change = self.buffer.apply_outside(range, text.into(), rebase)?;
+        self.changed(change, window, cx);
+        Ok(())
+    }
     /// Atomic LSP edits, UTF-16 ranges interpreted against one immutable pre-edit snapshot.
     pub fn apply_lsp_edits(
         &mut self,

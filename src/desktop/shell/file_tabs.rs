@@ -1,7 +1,10 @@
 //! Files and diffs open in tabs beside the terminals. A file's pane key is
 //! `file:` and its absolute path, a diff's comes from [`diff_view::key`];
 //! the tab belongs to the space being shown.
-use super::{Dialog, Shell};
+use super::{
+    Dialog, Shell,
+    tabs::{Axis, Mode},
+};
 use crate::desktop::{
     OpenFile, PaneCommand,
     components::{glyph, line, meta, modal_button, modal_panel, zpx},
@@ -224,7 +227,7 @@ impl Shell {
         };
         let key = diff_view::key(&cwd, &source);
         let existed = self.editors.contains_key(&key);
-        self.open(key.clone(), window, cx);
+        self.open_document(key.clone(), window, cx);
         if let Some(Doc::Diff(view)) = self.editors.get(&key).map(|tab| &tab.view) {
             view.update(cx, |view, cx| {
                 if existed {
@@ -287,7 +290,7 @@ impl Shell {
     ) {
         let path: PathBuf = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let key = file_key(&path);
-        self.open(key.clone(), window, cx);
+        self.open_document(key.clone(), window, cx);
         if let (Some(line), Some(view)) =
             (line, self.editors.get(&key).and_then(|tab| tab.view.file()))
         {
@@ -296,6 +299,25 @@ impl Shell {
             });
         }
         self.focus_pane(window, cx);
+    }
+
+    /// Open a file or diff not open yet as Sidebar & files says: in a new
+    /// tab, or split off the focused pane when there is room for it. One
+    /// already open is focused where it is.
+    fn open_document(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        let split = self.settings.text("files.open_as") == "split"
+            && !self.tabs.iter().any(|tab| tab.contains(&key));
+        if split && let Some(index) = self.active_tab() {
+            let tab = &self.tabs[index];
+            let fits = tab.mode != Mode::Tiled
+                || tab
+                    .split_rect(Axis::Row)
+                    .is_none_or(|rect| self.pane_fits(tab, rect, window, cx));
+            if fits {
+                self.tabs[index].split(key.clone(), Axis::Row);
+            }
+        }
+        self.open(key, window, cx);
     }
 
     /// Whether a file pane has unsaved edits.

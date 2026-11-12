@@ -43,6 +43,10 @@ pub(super) struct Find {
     folded: HashSet<PathBuf>,
     /// Counts searches, so a slow one cannot replace a newer one's matches.
     seq: u64,
+    /// The searched files as the last search saw them; see [`file_search::stamp`].
+    stamp: Option<u64>,
+    /// A check for changed files is under way.
+    checking: bool,
 }
 
 impl Find {
@@ -113,6 +117,8 @@ impl Shell {
     fn run_find(&mut self, cx: &mut Context<Self>) {
         self.find.error = file_search::matcher(&self.find.query).err();
         self.find.seq += 1;
+        // The old stamp is another query's; no recheck until this one lands.
+        self.find.stamp = None;
         let seq = self.find.seq;
         let query = self.find.query.clone();
         let Some(root) = self.cwd().filter(|_| self.find.active()) else {
@@ -121,19 +127,53 @@ impl Shell {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let hits = cx
+            let (hits, stamp) = cx
                 .background_executor()
-                .spawn(async move { file_search::search(&root, &query) })
+                .spawn(async move {
+                    // Stamped first: a file written during the search shows
+                    // as changed at the next check.
+                    let stamp = file_search::stamp(&root, &query);
+                    (file_search::search(&root, &query), stamp)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.find.seq == seq {
                     this.find.hits = hits;
+                    this.find.stamp = Some(stamp);
                     cx.notify();
                 }
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Search again when a file the search covers was added, removed or
+    /// written since it ran. Called with each workspace refresh.
+    pub(super) fn recheck_find(&mut self, cx: &mut Context<Self>) {
+        // Only while the search is on screen; a stale one rechecks when shown.
+        let shown = self.sidebar && self.files_view == super::files::FilesView::Files;
+        let Some(root) = self.cwd().filter(|_| shown && self.find.active()) else {
+            return;
+        };
+        let Some(seen) = self.find.stamp.filter(|_| !self.find.checking) else {
+            return;
+        };
+        self.find.checking = true;
+        let (seq, query) = (self.find.seq, self.find.query.clone());
+        cx.spawn(async move |this, cx| {
+            let now = cx
+                .background_executor()
+                .spawn(async move { file_search::stamp(&root, &query) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.find.checking = false;
+                if this.find.seq == seq && now != seen {
+                    this.run_find(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn leave_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

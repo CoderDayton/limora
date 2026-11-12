@@ -11,8 +11,8 @@ use super::{
 };
 use crate::desktop::{
     components::{
-        SNAPPY, card_header, dot, glyph, hover_button, keep_focus, line, meta, mix, panel, spinner,
-        zpx,
+        SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta, mix, panel,
+        spinner, tip, zpx,
     },
     paths, programs,
     theme::{self, color, icon, size},
@@ -28,6 +28,17 @@ use std::path::Path;
 /// A closed space's tile; the open card's is larger.
 pub(super) const TILE: f32 = 24.;
 const CARD_TILE: f32 = 28.;
+/// A closed space's header; with the card's padding it is `SPACE_ROW` tall.
+const CLOSED_HEAD: f32 = size::SPACE_ROW - 8.;
+/// The line under an open space's name.
+const WHERE: f32 = 17.;
+/// A session's row: its name's line, the line under it, and padding.
+const SESSION_ROW: f32 = 47.;
+/// A session's row with no line under its name.
+const SOLO_ROW: f32 = 30.;
+const EMPTY_ROW: f32 = 28.;
+/// Between a card's rows.
+const ROW_GAP: f32 = 2.;
 
 /// A space's tile: its colour faintly behind its first letter in full.
 pub(super) fn space_badge(name: &str, icon: Option<&str>, tile: f32) -> impl IntoElement {
@@ -63,7 +74,7 @@ fn row_tint() -> Hsla {
 }
 
 /// Marks the row `key` as under the pointer, so its fill can ease in.
-fn row_hover_listener(
+pub(super) fn row_hover_listener(
     key: SharedString,
     cx: &mut Context<Shell>,
 ) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
@@ -75,6 +86,15 @@ fn row_hover_listener(
         }
         cx.notify();
     })
+}
+
+/// How tall a session's row is with `under` beneath its name.
+fn row_height(under: &str) -> f32 {
+    if under.is_empty() {
+        SOLO_ROW
+    } else {
+        SESSION_ROW
+    }
 }
 
 /// Fine mono text under a session's name.
@@ -153,7 +173,7 @@ impl Shell {
 
     /// How many sessions run a reporting agent, lit by the most urgent.
     /// Clicking opens the one that most wants the user.
-    fn agents_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn agents_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let agents = self.agents(cx);
         let first = agents.first();
         let tint = first
@@ -170,7 +190,7 @@ impl Shell {
             (blocked, _) => Some(format!("{blocked} waiting")),
         };
         let target = first.map(|(session, _)| session.selector.clone());
-        div()
+        let row = div()
             .id("agents")
             .mx(zpx(12.))
             .mb(zpx(10.))
@@ -193,12 +213,18 @@ impl Shell {
                 row.child(fine(waiting).text_color(tint))
             })
             .child(dot(tint))
-            .child(meta(agents.len().to_string()).flex_none())
-            .when_some(target, |row, target| {
+            .child(meta(agents.len().to_string()).flex_none());
+        match target {
+            // The tooltip says where a click goes, which the row does not.
+            Some(target) => tip(
                 row.cursor_pointer().on_click(
                     cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
-                )
-            })
+                ),
+                "Open the agent that most needs you",
+            )
+            .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -209,6 +235,15 @@ impl Shell {
             .spaces
             .iter()
             .enumerate()
+            // Filtered after numbering: a drop is placed by a space's index.
+            .filter(|(_, space)| {
+                Some(&space.path) == focused.as_ref()
+                    || !self.settings.flag("sidebar.hide_empty")
+                    || space
+                        .sessions
+                        .iter()
+                        .any(|session| session.state != State::Ended)
+            })
             .map(|(index, space)| {
                 let selected = Some(&space.path) == focused.as_ref();
                 let open = if selected {
@@ -217,11 +252,8 @@ impl Shell {
                     self.unfolded.contains(&space.path)
                 };
                 // A dragged space collapses, so it moves as one row.
-                if open && dragging.as_ref() != Some(&space.path) {
-                    self.space_card(index, space, cx)
-                } else {
-                    self.space_row(index, space, selected, cx)
-                }
+                let open = open && dragging.as_ref() != Some(&space.path);
+                self.space_card(index, space, open, selected, cx)
             })
             .collect();
         let body = panel()
@@ -266,13 +298,20 @@ impl Shell {
                                     .child(self.snapshot.spaces.len().to_string()),
                             ),
                     )
-                    .child(self.action_button(
-                        "add-space",
-                        icon::PLUS,
-                        "Add a space",
-                        cx,
-                        |this, window, cx| this.show_add_space(window, cx),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(zpx(2.))
+                            .child(self.sidebar_options(cx))
+                            .child(self.action_button(
+                                "add-space",
+                                icon::PLUS,
+                                "Add a space",
+                                cx,
+                                |this, window, cx| this.show_add_space(window, cx),
+                            )),
+                    ),
             )
             .child(
                 keep_focus(div())
@@ -341,91 +380,49 @@ impl Shell {
             ))
     }
 
-    /// A closed space: tile, name, running count, and the ⋯ button.
-    fn space_row(
+    /// A space: a card whose header names it and folds it, over its
+    /// sessions in tab order. Folding eases the card between its two
+    /// heights; the header and the card stay the same elements throughout.
+    fn space_card(
         &self,
         index: usize,
         space: &Space,
+        open: bool,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let group = SharedString::from(format!("space-{index}"));
-        let name = div()
-            .truncate()
-            .text_color(color(if selected { theme::TEXT } else { theme::SUBTLE }))
-            .child(space.name.clone());
-        let row = div()
-            .id(group.clone())
-            .group(group.clone())
-            .relative()
-            .h(zpx(size::SPACE_ROW))
-            .pl(zpx(10.))
-            .pr(zpx(6.))
-            .flex()
-            .items_center()
-            .gap(zpx(12.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .cursor_pointer()
-            .when(selected, |row| row.bg(color(theme::RAISED)))
-            .child(self.hover_layer(
-                &group,
-                // The open row is already lit, so it only steps up a little.
-                if selected {
-                    color(0x2c2d32)
-                } else {
-                    row_tint()
-                },
-            ))
-            .on_hover(row_hover_listener(group.clone(), cx))
-            .child(space_badge(&space.name, space.icon.as_deref(), TILE))
-            .child(div().flex_1().min_w_0().child(name))
-            // The running count and the ⋯ button share one slot: the count
-            // rests in it and gives way to the button under the pointer.
-            .child({
-                let hide = self.space_menu.as_ref() == Some(&space.path);
-                div()
-                    .relative()
-                    .flex_none()
-                    .w(zpx(48.))
-                    .h(zpx(size::ICON_SMALL + 4.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .children(self.space_pips(space, cx).map(|status| {
-                        status
-                            .absolute()
-                            .right(zpx(2.))
-                            .when(hide, |status| status.opacity(0.))
-                            .group_hover(group.clone(), |status| status.opacity(0.))
-                    }))
-                    .child(self.space_more(index, space, group, cx))
-            });
-        let row = self.space_actions(row, space, true, cx);
-        let row = self.drag_source(row, space, cx);
-        self.drop_target(row, index, space, cx).into_any_element()
-    }
-
-    /// The open space: a card holding its header, its sessions in tab
-    /// order, and a row that starts a new one.
-    fn space_card(&self, index: usize, space: &Space, cx: &mut Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("space-{index}"));
+        // Springs follow the space, not its place in the list.
+        let spring =
+            |part: &str| SharedString::from(format!("space-{part}-{}", space.path.display()));
+        let ease = || SpringAnimation::new(SNAPPY).to(open);
         let name = div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color(theme::TEXT))
+            .text_color(color(if open || selected {
+                theme::TEXT
+            } else {
+                theme::SUBTLE
+            }))
             .child(space.name.clone());
-        let under = self.space_where(space).into_any_element();
+        let under = div()
+            .overflow_hidden()
+            .child(self.space_where(space))
+            .with_spring(spring("where"), ease(), |under, phase| {
+                let shown = phase.0.clamp(0., 1.);
+                under.h(zpx(WHERE * shown)).opacity(shown)
+            });
         let header = div()
             .id(group.clone())
             .group(group.clone())
             .relative()
-            .h(zpx(size::SPACE_HEADER))
             .pl(zpx(8.))
             .pr(zpx(6.))
             .flex()
             .items_center()
             .gap(zpx(12.))
             .rounded(zpx(size::CONTROL_RADIUS))
+            .on_hover(row_hover_listener(group.clone(), cx))
             .child(space_badge(&space.name, space.icon.as_deref(), CARD_TILE))
             .child(
                 div()
@@ -437,14 +434,107 @@ impl Shell {
                     .child(name)
                     .child(under),
             )
-            .child(self.space_fold(index, space, group.clone(), cx))
-            .child(self.space_more(index, space, group, cx));
-        // The open card's header only drags and opens menus; its sessions
-        // are what opens a terminal.
-        let header = self.space_actions(header, space, false, cx);
-        let header = self.drag_source(header, space, cx);
-        let sessions = self.space_sessions(space);
+            // The chevron holds the last slot and never moves; under the
+            // pointer the ⋯ button opens a slot before it, sliding the count
+            // left.
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .children(
+                        self.space_pips(space, cx)
+                            .filter(|_| !open)
+                            .map(|pips| pips.mr(zpx(4.))),
+                    )
+                    .child(
+                        // The slot holds the button and the gap after it, so
+                        // at zero width it takes no room at all.
+                        div()
+                            .flex_none()
+                            .flex()
+                            .overflow_hidden()
+                            .child(div().flex_none().pr(zpx(4.)).child(self.space_more(
+                                index,
+                                space,
+                                group.clone(),
+                                cx,
+                            )))
+                            .with_spring(
+                                spring("more"),
+                                SpringAnimation::new(SNAPPY)
+                                    .to(self.row_hover.as_ref() == Some(&group)
+                                        || self.space_menu.as_ref() == Some(&space.path)),
+                                |slot, phase| {
+                                    let shown = phase.0.clamp(0., 1.);
+                                    slot.w(zpx((size::ICON_SMALL + 8.) * shown))
+                                },
+                            ),
+                    )
+                    .child(self.space_fold(index, space, open, group.clone(), cx)),
+            );
+        // The whole card lights under the pointer on its header, as one
+        // surface rather than a box inside a box.
+        let lit = self.row_hover.as_ref() == Some(&group);
+        let glow = div()
+            .absolute()
+            .inset_0()
+            .rounded(zpx(size::RADIUS))
+            .with_spring(
+                spring("glow"),
+                SpringAnimation::new(SNAPPY).to(lit),
+                |glow, phase| glow.bg(color(theme::TEXT).opacity(0.035 * phase.0.clamp(0., 1.))),
+            );
+        let header = self.space_actions(header, space, open, cx);
+        let header = self.drag_source(header, space, cx).with_spring(
+            spring("head"),
+            ease(),
+            |header, phase| {
+                let shown = phase.0.clamp(0., 1.);
+                header.h(zpx(CLOSED_HEAD + (size::SPACE_HEADER - CLOSED_HEAD) * shown))
+            },
+        );
+        let sessions = self.space_sessions(space, cx);
         let shown = self.shown_panes();
+        let full = match sessions.len() {
+            0 => EMPTY_ROW + ROW_GAP,
+            _ => sessions
+                .iter()
+                .map(|(session, tab)| {
+                    let (under, ..) = self.session_line(space, session, *tab, cx);
+                    row_height(&under) + ROW_GAP
+                })
+                .sum(),
+        };
+        let body = div()
+            .overflow_hidden()
+            .child(
+                div()
+                    .pt(zpx(ROW_GAP))
+                    .flex()
+                    .flex_col()
+                    .gap(zpx(ROW_GAP))
+                    .children(sessions.iter().map(|(session, tab)| {
+                        let on_screen = tab.is_some() && shown.contains(&session.selector);
+                        self.session_row(space, session, *tab, on_screen, cx)
+                    }))
+                    .when(sessions.is_empty(), |rows| {
+                        rows.child(
+                            div()
+                                .h(zpx(EMPTY_ROW))
+                                .pl(zpx(14.))
+                                .flex()
+                                .items_center()
+                                .text_size(zpx(size::SMALL))
+                                .text_color(color(theme::MUTED))
+                                .child("Nothing running here."),
+                        )
+                    }),
+            )
+            .with_spring(spring("body"), ease(), move |body, phase| {
+                let shown = phase.0.clamp(0., 1.);
+                body.h(zpx(full * shown)).opacity(shown)
+            });
         let card = div()
             .id(SharedString::from(format!("space-card-{index}")))
             .relative()
@@ -452,26 +542,13 @@ impl Shell {
             .p(zpx(4.))
             .flex()
             .flex_col()
-            .gap(zpx(2.))
             .rounded(zpx(size::RADIUS))
             .bg(color(theme::RAISED))
             .border(line())
             .border_color(color(theme::BORDER).opacity(0.6))
+            .child(glow)
             .child(header)
-            .children(sessions.iter().map(|(session, tab)| {
-                let on_screen = tab.is_some() && shown.contains(&session.selector);
-                self.session_row(space, session, *tab, on_screen, cx)
-            }))
-            .when(sessions.is_empty(), |card| {
-                card.child(
-                    div()
-                        .pl(zpx(14.))
-                        .py(zpx(2.))
-                        .text_size(zpx(size::SMALL))
-                        .text_color(color(theme::MUTED))
-                        .child("Nothing running here."),
-                )
-            });
+            .child(body);
         self.drop_target(card, index, space, cx).into_any_element()
     }
 
@@ -522,26 +599,37 @@ impl Shell {
             })
     }
 
-    /// The chevron that folds an open space's card; it shows on hover.
+    /// The chevron that folds and unfolds a space, turning as it does.
     fn space_fold(
         &self,
         index: usize,
         space: &Space,
+        open: bool,
         group: SharedString,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let path = space.path.clone();
-        hover_button(
-            SharedString::from(format!("space-fold-{index}")),
-            group,
-            icon::CHEVRON_DOWN,
-            false,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.toggle_space(&path);
-            cx.notify();
-        }))
+        div()
+            .id(SharedString::from(format!("space-fold-{index}")))
+            .size(zpx(size::ICON_SMALL + 4.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            // Faint at rest, so a card says it folds before it is pointed at.
+            .opacity(0.55)
+            .group_hover(group, |button| button.opacity(1.))
+            .child(chevron(
+                SharedString::from(format!("space-turn-{}", space.path.display())),
+                open,
+                color(theme::MUTED),
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_space(&path);
+                cx.notify();
+            }))
     }
 
     /// The ⋯ button that opens a space's menu; it shows on hover.
@@ -566,19 +654,19 @@ impl Shell {
         }))
     }
 
-    /// A space row's clicks: unfold while `clickable`, menu on right click,
-    /// and the menu itself under the row.
+    /// A space header's clicks: fold or unfold, menu on right click, and
+    /// the menu itself under the header.
     fn space_actions(
         &self,
         row: Stateful<Div>,
         space: &Space,
-        clickable: bool,
+        open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let height = if clickable {
-            size::SPACE_ROW
-        } else {
+        let height = if open {
             size::SPACE_HEADER
+        } else {
+            CLOSED_HEAD
         };
         let menu_open = self.space_menu.as_ref() == Some(&space.path);
         let (right, toggled) = (space.path.clone(), space.path.clone());
@@ -601,14 +689,12 @@ impl Shell {
                 cx.notify();
             }),
         )
-        .when(clickable, |row| {
-            // A folded space only unfolds; its sessions are what open.
-            row.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_space(&toggled);
-                    cx.notify();
-                }))
-        })
+        // The header folds its card; the sessions are what open. No hand:
+        // that is for sessions and buttons.
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.toggle_space(&toggled);
+            cx.notify();
+        }))
     }
 
     /// A closed space's running sessions as pips: an agent that wants the
@@ -648,7 +734,11 @@ impl Shell {
     /// The open space's sessions with their tab's number: those in tabs in
     /// strip and pane order, then running ones in no tab. Ended sessions show
     /// only while a tab holds them.
-    fn space_sessions<'a>(&self, space: &'a Space) -> Vec<(&'a Session, Option<usize>)> {
+    fn space_sessions<'a>(
+        &self,
+        space: &'a Space,
+        cx: &gpui::App,
+    ) -> Vec<(&'a Session, Option<usize>)> {
         let find = |selector: &str| {
             space
                 .sessions
@@ -669,7 +759,49 @@ impl Shell {
                 list.push((session, None));
             }
         }
+        let hides = |key| self.settings.flag(key);
+        let focused =
+            |session: &Session| session.selector == self.focus || session.id == self.focus;
+        // The focused session always shows: hiding what is on screen would
+        // leave the sidebar pointing nowhere.
+        list.retain(|(session, _)| {
+            let busy = self
+                .agent(session, cx)
+                .is_some_and(|agent| agent.working() || agent.wants_you())
+                || busy_with(
+                    session.is_shell(),
+                    &session.program,
+                    session.foreground.as_deref(),
+                )
+                .is_some();
+            focused(session) || !(hides("sidebar.hide_idle") && !busy)
+        });
+        if self.settings.text("sidebar.sort") == "activity" {
+            // Stable, so sessions of one rank keep their tab order.
+            list.sort_by_key(|(session, _)| {
+                std::cmp::Reverse(self.agent(session, cx).map_or(0, |agent| agent.rank()))
+            });
+        }
         list
+    }
+
+    /// The line under a session's name with its light and tint, "detached"
+    /// spelled out when the setting asks.
+    fn session_line(
+        &self,
+        space: &Space,
+        session: &Session,
+        tab: Option<usize>,
+        cx: &gpui::App,
+    ) -> (String, Option<Hsla>, Option<Hsla>) {
+        let (under, light, tint) = self.session_under(space, session, cx);
+        let detached = tab.is_none() && session.state == State::Live;
+        let under = match detached && self.settings.flag("sidebar.status_words") {
+            true if under.is_empty() => "detached".to_owned(),
+            true => format!("detached · {under}"),
+            false => under,
+        };
+        (under, light, tint)
     }
 
     /// The line under a session's name, the light beside it, and the line's
@@ -731,13 +863,9 @@ impl Shell {
         let selector = session.selector.clone();
         let working = self.agent(session, cx).is_some_and(|agent| agent.working());
         let group = SharedString::from(format!("session-{selector}"));
-        let (under, light, under_tint) = self.session_under(space, session, cx);
+        let (under, light, under_tint) = self.session_line(space, session, tab, cx);
         let detached = tab.is_none() && session.state == State::Live;
-        let under = match detached && self.settings.flag("sidebar.status_words") {
-            true if under.is_empty() => "detached".to_owned(),
-            true => format!("detached · {under}"),
-            false => under,
-        };
+        let lines = !under.is_empty();
         // The text and badge fade; the detach icon at the right does not.
         let text_opacity = if detached { DETACHED_TEXT } else { 1. };
         let tint = if active {
@@ -757,6 +885,8 @@ impl Shell {
             .flex()
             .items_center()
             .gap(zpx(10.))
+            .h(zpx(row_height(&under)))
+            .flex_none()
             .rounded(zpx(size::CONTROL_RADIUS))
             .cursor_pointer()
             // Three states: focused, on screen in a split, and not open.
@@ -794,17 +924,23 @@ impl Shell {
                             .opacity(text_opacity)
                             .child(self.tab_label(session)),
                     )
-                    .child(
-                        fine(under)
-                            .truncate()
-                            .opacity(text_opacity)
-                            .when_some(under_tint, |line, tint| line.text_color(tint)),
-                    ),
+                    .when(lines, |text| {
+                        text.child(
+                            fine(under)
+                                .truncate()
+                                .opacity(text_opacity)
+                                .when_some(under_tint, |line, tint| line.text_color(tint)),
+                        )
+                    }),
             )
             .children(light.map(|tint| {
                 if working {
-                    spinner(SharedString::from(format!("working-{selector}")), 14., tint)
-                        .into_any_element()
+                    spinner(
+                        SharedString::from(format!("working-{selector}")),
+                        crate::desktop::components::WORKING,
+                        tint,
+                    )
+                    .into_any_element()
                 } else {
                     dot(tint).size(zpx(8.)).into_any_element()
                 }

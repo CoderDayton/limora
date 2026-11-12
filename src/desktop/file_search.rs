@@ -64,11 +64,47 @@ pub fn search(root: &Path, query: &Query) -> Vec<Hit> {
         return Vec::new();
     };
     let text = &text;
+    let mut hits = Vec::new();
+    let mut full = false;
+    walk(root, query, |_, path, name| {
+        hits.extend(file_hits(root, path, name, query.mode, text));
+        full = hits.len() >= MAX_HITS && query.mode == Mode::Contents;
+        !full
+    });
+    if full {
+        hits.truncate(MAX_HITS);
+        return hits;
+    }
+    finish(hits, query.mode, text)
+}
+
+/// A number that changes when a file `query` would search is added,
+/// removed, resized or written: its path, size and time. Cheaper than the
+/// search, so a search runs again only when this moves.
+pub fn stamp(root: &Path, query: &Query) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    walk(root, query, |entry, path, _| {
+        path.hash(&mut hasher);
+        // A name search does not read the files, so only paths matter.
+        if query.mode == Mode::Contents
+            && let Ok(meta) = entry.metadata()
+        {
+            meta.len().hash(&mut hasher);
+            meta.modified().ok().hash(&mut hasher);
+        }
+        true
+    });
+    hasher.finish()
+}
+
+/// Visit the files under `root` that `query`'s globs allow, in path order,
+/// up to [`MAX_FILES`]; `visit` returns false to stop.
+fn walk(root: &Path, query: &Query, mut visit: impl FnMut(&fs::DirEntry, PathBuf, String) -> bool) {
     let (include, exclude) = (globs(&query.include), globs(&query.exclude));
     let allowed = |relative: &str| {
         (include.is_empty() || any_match(&include, relative)) && !any_match(&exclude, relative)
     };
-    let mut hits = Vec::new();
     let mut scanned = 0;
     let mut stack = vec![root.to_path_buf()];
     while let Some(directory) = stack.pop() {
@@ -97,17 +133,11 @@ pub fn search(root: &Path, query: &Query) -> Vec<Hit> {
                 continue;
             }
             scanned += 1;
-            if scanned > MAX_FILES {
-                return finish(hits, query.mode, text);
-            }
-            hits.extend(file_hits(root, path, name, query.mode, text));
-            if hits.len() >= MAX_HITS && query.mode == Mode::Contents {
-                hits.truncate(MAX_HITS);
-                return hits;
+            if scanned > MAX_FILES || !visit(&entry, path, name) {
+                return;
             }
         }
     }
-    finish(hits, query.mode, text)
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -287,6 +317,22 @@ mod tests {
             text: text.into(),
             ..Query::default()
         }
+    }
+
+    #[test]
+    fn the_stamp_moves_when_a_searched_file_changes_and_not_otherwise() {
+        let root = tree();
+        let all = query(Mode::Contents, "hello");
+        let first = stamp(root.path(), &all);
+        assert_eq!(stamp(root.path(), &all), first);
+        // Build output is never searched, so it never moves the stamp.
+        fs::write(root.path().join("target/debug/hello.rs"), "changed\n").expect("write");
+        assert_eq!(stamp(root.path(), &all), first);
+        fs::write(root.path().join("README.md"), "hello there, world\n").expect("write");
+        let written = stamp(root.path(), &all);
+        assert_ne!(written, first);
+        fs::write(root.path().join("src/new.rs"), "x\n").expect("write");
+        assert_ne!(stamp(root.path(), &all), written);
     }
 
     #[test]

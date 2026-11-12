@@ -191,7 +191,8 @@ impl Render for Shell {
                     || self.session_menu.is_some()
                     || self.usage_open
                     || self.help_menu
-                    || self.files_menu,
+                    || self.files_menu
+                    || self.sidebar_menu,
                 |shell| {
                     shell.child(
                         deferred({
@@ -204,6 +205,7 @@ impl Render for Shell {
                                     this.usage_open = false;
                                     this.help_menu = false;
                                     this.files_menu = false;
+                                    this.sidebar_menu = false;
                                     cx.notify();
                                 });
                             })

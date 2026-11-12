@@ -975,6 +975,25 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "Say \"detached\" on sessions with no pane, and tint ended and recovered subtitles.",
                         false,
                     ),
+                    choice(
+                        "sidebar.sort",
+                        "Sort sessions",
+                        "By activity puts agents that want you first, then working ones.",
+                        "tabs",
+                        &[("tabs", "Tab order"), ("activity", "Activity")],
+                    ),
+                    toggle(
+                        "sidebar.hide_idle",
+                        "Hide idle sessions",
+                        "Keep working agents, ones that want you, running programs and the focused session.",
+                        false,
+                    ),
+                    toggle(
+                        "sidebar.hide_empty",
+                        "Hide empty spaces",
+                        "Leave out spaces with nothing running, except the one in front.",
+                        false,
+                    ),
                 ],
             ),
             group(
@@ -1011,6 +1030,13 @@ pub(super) const CATEGORIES: &[Category] = &[
                             ("builtin", "Built-in editor"),
                             ("command", "Editor command"),
                         ],
+                    ),
+                    choice(
+                        "files.open_as",
+                        "Open files and diffs as",
+                        "A split goes beside the focused pane when there is room, else in a new tab. Drag a file onto a pane's edge to split there.",
+                        "tab",
+                        &[("tab", "New tab"), ("split", "Split")],
                     ),
                     text(
                         "files.editor",
