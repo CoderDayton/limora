@@ -16,6 +16,7 @@ use anyhow::{Context as _, Result, bail};
 mod find;
 use gpui::{prelude::*, *};
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
@@ -392,12 +393,47 @@ impl FileView {
         if now.is_none() || now == disk.modified {
             return;
         }
-        if self.dirty(cx) {
+        if !self.dirty(cx) {
+            self.reload(window, cx);
+        } else if !self.merge_disk(window, cx) {
             self.conflict = true;
             cx.notify();
-        } else {
-            self.reload(window, cx);
         }
+    }
+
+    /// Bring a change made elsewhere into a tab with unsaved edits, when the
+    /// two changed different lines. The tab's own edits stay unsaved, and
+    /// saving no longer undoes the other change. False when they overlap.
+    fn merge_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (Content::Ready(editor), Some(disk)) = (&self.content, &self.disk) else {
+            return false;
+        };
+        let Ok((theirs, modified)) = read_text(&self.path) else {
+            return false;
+        };
+        let base = disk.text.to_string();
+        let ours = editor.read(cx).text().to_string();
+        let Some(edit) = merge_edit(&base, &ours, &theirs) else {
+            return false;
+        };
+        // Undo and redo states take the change in too, so undo never drops it.
+        let rebase = |past: &str| merge_edit(&base, past, &theirs);
+        if let Some((range, with)) = edit
+            && editor
+                .update(cx, |editor, cx| {
+                    editor.apply_outside(range, &with, &rebase, window, cx)
+                })
+                .is_err()
+        {
+            return false;
+        }
+        self.disk = Some(Disk {
+            text: Rope::from(theirs.as_str()),
+            modified,
+        });
+        self.announce_dirty(cx);
+        cx.notify();
+        true
     }
 
     /// Replace the text with the file's, keeping the caret where it was.
@@ -649,6 +685,63 @@ fn write_newest(
     Ok(modified)
 }
 
+/// The lines `a` and `b` share at the start and at the end; the end never
+/// reaches into the start.
+fn common_lines(a: &[&str], b: &[&str]) -> (usize, usize) {
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let end = a[start..]
+        .iter()
+        .rev()
+        .zip(b[start..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    (start, end)
+}
+
+/// The one edit that brings an outside change to the file (`base` became
+/// `theirs`) into a tab whose text `base` became `ours`, by lines: a byte
+/// range of `ours` and its new text. `Some(None)` when the file did not
+/// change; `None` when both changed the same or neighbouring lines, which
+/// is the user's call.
+fn merge_edit(base: &str, ours: &str, theirs: &str) -> Option<Option<(Range<usize>, String)>> {
+    fn lines(text: &str) -> Vec<&str> {
+        text.split_inclusive('\n').collect()
+    }
+    let (base, ours_lines, theirs) = (lines(base), lines(ours), lines(theirs));
+    let (their_start, their_end) = common_lines(&base, &theirs);
+    if their_start == base.len() && their_start == theirs.len() {
+        return Some(None);
+    }
+    let (our_start, our_end) = common_lines(&base, &ours_lines);
+    // The lines each side changed, in `base`.
+    let their_span = their_start..base.len() - their_end;
+    let our_span = our_start..base.len() - our_end;
+    // A line with no newline joins the next one, so the last line counts as
+    // touching an edit right after it.
+    let touches = |a: &Range<usize>, b: &Range<usize>| a.start <= b.end && b.start <= a.end;
+    if ours_lines != base && touches(&their_span, &our_span) {
+        return None;
+    }
+    // Lines before `ours`' change sit where they did; after it, they shift.
+    let shift = ours_lines.len() as isize - base.len() as isize;
+    let at = |line: usize| {
+        if line <= our_span.start {
+            line
+        } else {
+            (line as isize + shift) as usize
+        }
+    };
+    let byte = |line: usize| {
+        ours_lines[..line]
+            .iter()
+            .map(|text| text.len())
+            .sum::<usize>()
+    };
+    let range = byte(at(their_span.start))..byte(at(their_span.end));
+    let with = theirs[their_start..theirs.len() - their_end].concat();
+    Some(Some((range, with)))
+}
+
 /// The byte at a 1-based line and column (in characters), held to the
 /// document and the line.
 fn byte_at(text: &Rope, line: u32, column: Option<u32>) -> usize {
@@ -721,6 +814,145 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn a_change_on_disk_reloads_a_clean_tab_and_leaves_it_clean(cx: &mut gpui::TestAppContext) {
+        use super::{FileView, Settings};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("live.txt");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            FileView::new(path.clone(), &Settings::default(), window, cx)
+        });
+        cx.run_until_parked();
+        // Another program rewrites the file; its time moves on.
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        cx.update(|window, cx| view.update(cx, |view, cx| view.check_disk(window, cx)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(
+                view.editor().unwrap().read(cx).text().to_string(),
+                "one\ntwo\nthree\n"
+            );
+            assert!(!view.dirty(cx), "a reload from disk is not an unsaved edit");
+            assert!(!view.was_dirty);
+        });
+    }
+
+    #[gpui::test]
+    fn an_outside_change_merges_into_unsaved_edits(cx: &mut gpui::TestAppContext) {
+        use super::{FileView, Settings};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("both.txt");
+        std::fs::write(&path, "a\nb\nc\nd\ne\n").unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            FileView::new(path.clone(), &Settings::default(), window, cx)
+        });
+        cx.run_until_parked();
+        // The user changes line 1; another program changes line 5.
+        cx.update(|window, cx| {
+            let editor = view.read(cx).editor().unwrap().clone();
+            editor.update(cx, |editor, cx| {
+                editor.replace(0..1, "A", window, cx).unwrap()
+            });
+        });
+        std::fs::write(&path, "a\nb\nc\nd\nE\n").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(later).unwrap();
+        cx.update(|window, cx| view.update(cx, |view, cx| view.check_disk(window, cx)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let text = view.read(cx).editor().unwrap().read(cx).text().to_string();
+            assert_eq!(text, "A\nb\nc\nd\nE\n");
+            assert!(
+                view.read(cx).dirty(cx),
+                "the user's own edit is still unsaved"
+            );
+            assert!(!view.read(cx).conflict);
+            // Undo takes back only the user's edit, redo brings it back.
+            let editor = view.read(cx).editor().unwrap().clone();
+            editor.update(cx, |editor, _| {
+                editor.buffer.undo().unwrap();
+                assert_eq!(editor.text().to_string(), "a\nb\nc\nd\nE\n");
+                editor.buffer.redo().unwrap();
+                assert_eq!(editor.text().to_string(), "A\nb\nc\nd\nE\n");
+            });
+            // Saving writes both changes.
+            assert!(view.update(cx, |view, cx| view.save_now(cx)));
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "A\nb\nc\nd\nE\n");
+    }
+
+    #[test]
+    fn undo_states_that_clash_with_an_outside_change_are_dropped() {
+        use super::merge_edit;
+        use crate::desktop::editor::core::buffer::Buffer;
+        let (base, theirs) = ("a\nb\nc\n", "a\nY\nc\n");
+        let mut buffer = Buffer::new(base);
+        // The text ends equal to base, so it merges, but the undo state
+        // "a\nX\nc\n" touches the line theirs changed.
+        buffer.apply(vec![(2..3, "X".into())]).expect("edit");
+        buffer.apply(vec![(2..3, "b".into())]).expect("edit");
+        let rebase = |past: &str| merge_edit(base, past, theirs);
+        let Some(Some((range, with))) = merge_edit(base, &buffer.text().to_string(), theirs) else {
+            panic!("the current text takes the change");
+        };
+        buffer
+            .apply_outside(range, with, &rebase)
+            .expect("outside edit");
+        assert_eq!(buffer.text().to_string(), theirs);
+        assert!(
+            buffer.undo().is_none(),
+            "no undo state brings back line 2's old text"
+        );
+    }
+
+    #[test]
+    fn outside_changes_merge_unless_they_touch_the_same_lines() {
+        use super::merge_edit;
+        let merged = |base: &str, ours: &str, theirs: &str| {
+            merge_edit(base, ours, theirs).map(|edit| {
+                let mut text = ours.to_owned();
+                if let Some((range, with)) = edit {
+                    text.replace_range(range, &with);
+                }
+                text
+            })
+        };
+        let base = "a\nb\nc\nd\ne\n";
+        // Theirs below ours, and above it.
+        assert_eq!(
+            merged(base, "a\nB\nc\nd\ne\n", "a\nb\nc\nd\nE\nf\n").as_deref(),
+            Some("a\nB\nc\nd\nE\nf\n")
+        );
+        assert_eq!(
+            merged(base, "a\nb\nc\nd\nE\n", "x\na\nb\nc\nd\ne\n").as_deref(),
+            Some("x\na\nb\nc\nd\nE\n")
+        );
+        // Ours added lines, theirs changed a later one.
+        assert_eq!(
+            merged(base, "a\nnew\nnew\nb\nc\nd\ne\n", "a\nb\nc\nD\ne\n").as_deref(),
+            Some("a\nnew\nnew\nb\nc\nD\ne\n")
+        );
+        // Unchanged outside: nothing to do.
+        assert_eq!(merge_edit(base, "a\nB\nc\nd\ne\n", base), Some(None));
+        // The same line, or lines next to each other: ask.
+        assert_eq!(merge_edit(base, "a\nB\nc\nd\ne\n", "a\nX\nc\nd\ne\n"), None);
+        assert_eq!(merge_edit(base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n"), None);
+        // No final newline on the last line still merges by lines.
+        assert_eq!(
+            merged("a\nb\nc", "A\nb\nc", "a\nb\nC").as_deref(),
+            Some("A\nb\nC")
+        );
+    }
     #[test]
     fn lines_and_columns_land_on_their_byte() {
         let text = Rope::from("fn a() {}\n  é = 1;\nlast");

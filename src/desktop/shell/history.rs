@@ -204,11 +204,15 @@ impl Shell {
             })
             .unwrap_or_default();
         let (open, source) = (path.to_path_buf(), Source::Commit(commit.to_owned()));
+        let drag = self.diff_drag(path, source.clone());
         detail(
             SharedString::from(format!("commit-file-{index}-{at}")),
             line_below,
         )
         .cursor_pointer()
+        .on_drag(drag, |file, _, _, cx| {
+            gpui::AppContext::new(cx, |_| file.clone())
+        })
         .hover(|row| row.bg(color(theme::RAISED)))
         .child(file_glyph(path, size::ICON_SMALL, false))
         .child(

@@ -86,7 +86,7 @@ pub(super) enum DropZone {
 }
 
 impl DropZone {
-    fn at(bounds: Bounds<Pixels>, point: Point<Pixels>) -> Self {
+    pub(super) fn at(bounds: Bounds<Pixels>, point: Point<Pixels>) -> Self {
         let x = f32::from(point.x - bounds.left()) / f32::from(bounds.size.width).max(1.);
         let y = f32::from(point.y - bounds.top()) / f32::from(bounds.size.height).max(1.);
         [
@@ -102,7 +102,7 @@ impl DropZone {
     }
 
     /// The split a drop makes: its axis, and whether the pane goes first.
-    fn split(self) -> Option<(Axis, bool)> {
+    pub(super) fn split(self) -> Option<(Axis, bool)> {
         match self {
             Self::Swap => None,
             Self::Left => Some((Axis::Row, true)),
@@ -117,9 +117,11 @@ impl DropZone {
 /// and for a split the pane's whole new place as shares of the tab's area.
 #[derive(Clone, PartialEq)]
 pub(super) struct PaneDrop {
-    target: String,
-    zone: DropZone,
-    rect: Option<tabs::Rect>,
+    pub(super) target: String,
+    pub(super) zone: DropZone,
+    pub(super) rect: Option<tabs::Rect>,
+    /// A file from the Files panel, not a pane, is being dragged.
+    pub(super) file: bool,
 }
 
 /// What a dragged pane looked like when picked up: its terminal's text, so
@@ -509,6 +511,8 @@ impl Shell {
             .filter(|_| cx.has_active_drag())
             .map(|drop| drop.zone);
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
+        let file_target = selector.to_owned();
+        let file_split = self.file_split_over(selector, cx);
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(focused)
                 .id(SharedString::from(format!("pane-{selector}")))
@@ -519,8 +523,16 @@ impl Shell {
                 .child(div().flex_1().min_h_0().children(view))
                 .when_some(drop, |cell, zone| cell.child(drop_mark(zone)))
                 .when(focused, |cell| cell.child(focus_ring()))
+                // Over an edge, a file splits the pane; the cover keeps the
+                // terminal under it from typing the path as well.
+                .when_some(file_split, |cell, target| {
+                    cell.child(self.file_split_cover(target, cx))
+                })
                 .on_drag_move(cx.listener(move |this, event, window, cx| {
                     this.drag_over_pane(&target, event, window, cx)
+                }))
+                .on_drag_move(cx.listener(move |this, event, window, cx| {
+                    this.drag_file_over_pane(&file_target, event, window, cx)
                 }))
                 .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                     this.drop_pane(dragged, &dropped_on, window, cx)
@@ -797,12 +809,14 @@ impl Shell {
                         target: target.to_owned(),
                         zone,
                         rect: Some(rect),
+                        file: false,
                     })
             }
             (Some(_), None) => (moved != target).then(|| PaneDrop {
                 target: target.to_owned(),
                 zone,
                 rect: None,
+                file: false,
             }),
             (None, _) => None,
         };

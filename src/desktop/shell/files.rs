@@ -369,9 +369,14 @@ impl Shell {
                     .filter(|folder| !folder.is_empty());
                 let tint = badge_tint(badge);
                 let open = path.clone();
+                let drag = self.diff_drag(&path, Source::Uncommitted);
                 div()
                     .id(("change", index))
                     .cursor_pointer()
+                    // Dropped beside a pane, it opens its diff there.
+                    .on_drag(drag, |file, _, _, cx| {
+                        gpui::AppContext::new(cx, |_| file.clone())
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_diff(Source::Uncommitted, Some(open.clone()), window, cx)
                     }))
@@ -466,6 +471,7 @@ impl Shell {
             DraggedFile {
                 path: entry.path.clone(),
                 directory: entry.directory,
+                diff: None,
             },
             |file, _, _, cx| gpui::AppContext::new(cx, |_| file.clone()),
         );

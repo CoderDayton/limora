@@ -8,6 +8,7 @@ mod add_space;
 mod agents;
 mod display;
 mod empty_pane;
+mod file_drop;
 mod file_tabs;
 mod files;
 mod find;
@@ -519,7 +520,13 @@ impl Shell {
     fn watch(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.refresh(cx);
+                        this.recheck_find(cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
                 cx.background_executor().timer(REFRESH).await;

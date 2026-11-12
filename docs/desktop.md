@@ -94,6 +94,9 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 ## Files and the status bar
 
 - **Files** (Ctrl+Shift+E) lists the focused session's current directory with git badges (`M`, `A`, `D`, `U`). Ignored entries are dimmed and folders expand in place. Each file shows its type's icon in the type's colour (the `devicons` set, drawn with the built-in Nerd Font); a type it does not know gets a plain file icon. It follows `cd` within about a quarter second and switches with the focused pane. Ctrl+Shift+B hides the sidebar.
+- Drag a file from Files onto a pane's edge to open it beside that pane; a row from Changes or a commit opens its diff there. Dropped in the middle of a terminal, the path is typed instead. **Settings → Sidebar & files → Open files and diffs as** picks a new tab (the default) or a split beside the focused pane; a split with no room left opens a tab.
+- An open file follows changes made elsewhere. A tab with no unsaved edits reloads and stays clean. A tab with unsaved edits takes the outside change in when it touches other lines, so saving keeps both; when both changed the same or neighbouring lines, a banner asks which to keep.
+- A search in Files runs again when a searched file is added, removed or written, checked with the workspace refresh every 3 seconds.
 - **The status bar** shows the current directory (shortened to 32 characters; hover for the full path, click to copy it), git branch, changed-file count, any error, and zoom. Its right end shows [plan usage](#plan-usage).
 
 ## Images

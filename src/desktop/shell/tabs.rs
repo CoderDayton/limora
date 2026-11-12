@@ -518,6 +518,33 @@ impl Tab {
         true
     }
 
+    /// Where a pane not in the tab would sit if put beside `target` along
+    /// `axis`, as shares of the tab's area.
+    pub fn insert_rect(&self, new: &str, target: &str, axis: Axis, before: bool) -> Option<Rect> {
+        if self.contains(new) {
+            return None;
+        }
+        let mut layout = self.layout.clone();
+        if !layout.split(target, new.to_owned(), axis, before) {
+            return None;
+        }
+        layout
+            .rects()
+            .into_iter()
+            .find(|(pane, _)| *pane == new)
+            .map(|(_, rect)| rect)
+    }
+
+    /// Put a pane not in the tab beside `target` along `axis`, before it when
+    /// `before`, in half its room, and focus it.
+    pub fn insert_beside(&mut self, new: String, target: &str, axis: Axis, before: bool) -> bool {
+        if self.contains(&new) || !self.layout.split(target, new.clone(), axis, before) {
+            return false;
+        }
+        self.focus = new;
+        true
+    }
+
     /// Move the pane `moved` into the place of the pane `target`, shifting
     /// the panes between them along in reading order. The layout keeps its
     /// shape; the moved pane keeps focus.
@@ -663,6 +690,28 @@ mod tests {
             )
         );
         assert_eq!(tab.panes(), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
+    fn a_new_pane_goes_beside_any_pane_and_takes_focus() {
+        let mut tab = Tab::new("a".into(), None);
+        tab.split("b".into(), Axis::Row);
+        let rect = tab.insert_rect("f", "a", Axis::Column, true).unwrap();
+        assert!(tab.insert_beside("f".into(), "a", Axis::Column, true));
+        assert_eq!(tab.focus, "f");
+        assert_eq!(tab.panes(), ["f", "a", "b"]);
+        assert_eq!(
+            tab.layout
+                .rects()
+                .into_iter()
+                .find(|(pane, _)| *pane == "f")
+                .map(|(_, r)| r),
+            Some(rect)
+        );
+        // A pane already there, or a target that is not, is no insert.
+        assert!(tab.insert_rect("b", "a", Axis::Row, false).is_none());
+        assert!(!tab.insert_beside("b".into(), "a", Axis::Row, false));
+        assert!(!tab.insert_beside("g".into(), "zz", Axis::Row, false));
     }
 
     #[test]
