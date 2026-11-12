@@ -56,7 +56,7 @@ impl Shell {
         if item.key == "keys.close_pane" {
             input::set_close_key(self.settings.text(item.key), cx);
         }
-        if item.key == "files.minimap" {
+        if item.key == "files.minimap" || item.key.starts_with("editor.") {
             self.restyle_files(window, cx);
         }
         if item.key.starts_with("appearance.") {

@@ -5,6 +5,7 @@ pub mod display;
 pub mod document;
 pub mod lsp;
 pub mod motion;
+pub mod pairs;
 pub mod positions;
 pub mod search;
 pub mod syntax;

@@ -27,6 +27,10 @@ pub struct EditorOptions {
     pub font_size: f32,
     pub line_height: f32,
     pub tab_size: usize,
+    /// Indent with a tab rather than `tab_size` spaces.
+    pub hard_tabs: bool,
+    /// Dots in spaces and arrows across tabs.
+    pub show_whitespace: bool,
     pub shaped_line_limit: usize,
     pub shaped_byte_limit: usize,
     pub max_rendered_line_bytes: usize,
@@ -35,6 +39,8 @@ pub struct EditorOptions {
     pub blink: bool,
     /// Show the minimap beside the scrollbar when there is room.
     pub minimap: bool,
+    /// Wrap long lines at the editor's width.
+    pub word_wrap: bool,
 }
 impl Default for EditorOptions {
     fn default() -> Self {
@@ -48,12 +54,15 @@ impl Default for EditorOptions {
             font_size: 14.,
             line_height: 22.,
             tab_size: 4,
+            hard_tabs: false,
+            show_whitespace: false,
             shaped_line_limit: 512,
             shaped_byte_limit: 4 * 1024 * 1024,
             max_rendered_line_bytes: 64 * 1024,
             read_only: false,
             blink: false,
             minimap: true,
+            word_wrap: false,
         }
     }
 }
@@ -100,6 +109,10 @@ pub struct CodeEditor {
     pub(crate) scroll_drag: Option<super::overview::Drag>,
     pub(crate) overview_hover: bool,
     pub(crate) minimap_cache: super::overview::MinimapCache,
+    /// Screen rows per line while wrapping.
+    pub(crate) wrap: Option<super::wrap::WrapMap>,
+    /// A wrap map being counted off the UI thread, and for what width.
+    wrap_task: Option<(usize, Task<()>)>,
     pub(crate) marked: Option<Range<usize>>,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) completions: Vec<lsp_types::CompletionItem>,
@@ -108,7 +121,10 @@ pub struct CodeEditor {
     pub(crate) completion_start: usize,
     pub(crate) hover: Option<String>,
     pub(crate) hover_byte: Option<usize>,
+    /// Language server tasks; reconnecting drops them all.
     pub(crate) tasks: Vec<Task<()>>,
+    /// Repaints as highlighting arrives; kept apart from `tasks`.
+    _syntax_task: Option<Task<()>>,
     pub(crate) completion_task: Option<Task<()>>,
     pub(crate) hover_task: Option<Task<()>>,
     pub(crate) lsp: Option<LspState>,
@@ -138,10 +154,10 @@ impl CodeEditor {
         syntax.update(buffer.text().clone(), None);
         // Repaint as highlighting arrives. Unit tests skip it: GPUI's test
         // scheduler rejects wakes from the shared syntax threads.
-        let mut tasks = Vec::new();
+        let mut syntax_task = None;
         if !cfg!(test) {
             let events = syntax.events();
-            tasks.push(cx.spawn(async move |this, cx| {
+            syntax_task = Some(cx.spawn(async move |this, cx| {
                 while events.recv().await.is_ok() {
                     if this
                         .update(cx, |this, cx| {
@@ -172,6 +188,8 @@ impl CodeEditor {
             scroll_drag: None,
             overview_hover: false,
             minimap_cache: Default::default(),
+            wrap: None,
+            wrap_task: None,
             marked: None,
             diagnostics: Arc::default(),
             completions: vec![],
@@ -180,7 +198,8 @@ impl CodeEditor {
             completion_start: 0,
             hover: None,
             hover_byte: None,
-            tasks,
+            tasks: Vec::new(),
+            _syntax_task: syntax_task,
             completion_task: None,
             hover_task: None,
             lsp: None,
@@ -302,6 +321,91 @@ impl CodeEditor {
         self.changed(change, window, cx);
         Ok(())
     }
+    /// Wrap long lines at the editor's width, or scroll sideways.
+    pub fn set_word_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        if self.options.word_wrap != wrap {
+            self.options.word_wrap = wrap;
+            self.wrap = None;
+            self.rows.clear();
+            cx.notify();
+        }
+    }
+    /// Keep the wrap map for `columns`, or drop it when not wrapping, and
+    /// return the columns to draw at. A large file keeps its old width
+    /// while the new one is counted in the background, so a resize never
+    /// waits on it.
+    pub(crate) fn sync_wrap(
+        &mut self,
+        columns: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let Some(columns) = columns else {
+            self.wrap = None;
+            self.wrap_task = None;
+            return None;
+        };
+        let (tab_size, max_line) = (self.options.tab_size, self.options.max_rendered_line_bytes);
+        let old = match &self.wrap {
+            Some(w) if w.columns == columns && w.tab_size == tab_size => {
+                self.wrap_task = None;
+                return Some(columns);
+            }
+            Some(w)
+                if w.tab_size == tab_size
+                    && self.text().len() > super::wrap::WRAP_IN_BACKGROUND =>
+            {
+                w.columns
+            }
+            _ => {
+                self.wrap_task = None;
+                let map = super::wrap::WrapMap::new(self.text(), columns, tab_size, max_line);
+                self.wrap = Some(map);
+                return Some(columns);
+            }
+        };
+        if self.wrap_task.as_ref().is_none_or(|(at, _)| *at != columns) {
+            let (text, revision) = (self.text().clone(), self.revision());
+            let task = cx.spawn(async move |this, cx| {
+                let map =
+                    cx.background_executor()
+                        .spawn(async move {
+                            super::wrap::WrapMap::new(&text, columns, tab_size, max_line)
+                        })
+                        .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.wrap_task = None;
+                    // An edit since, or wrapping turned off, makes it stale;
+                    // the next frame asks again.
+                    if this.revision() == revision && this.wrap.is_some() {
+                        this.wrap = Some(map);
+                    }
+                    cx.notify();
+                });
+            });
+            self.wrap_task = Some((columns, task));
+        }
+        Some(old)
+    }
+    /// Indenting with tabs, and showing spaces and tabs.
+    pub fn set_whitespace(&mut self, hard_tabs: bool, show: bool, cx: &mut Context<Self>) {
+        if (self.options.hard_tabs, self.options.show_whitespace) != (hard_tabs, show) {
+            self.options.hard_tabs = hard_tabs;
+            self.options.show_whitespace = show;
+            cx.notify();
+        }
+    }
+    /// Columns a tab takes and spaces the Tab key inserts, held to 1-16.
+    pub fn set_tab_size(&mut self, tab_size: usize, cx: &mut Context<Self>) {
+        let tab_size = tab_size.clamp(1, 16);
+        if self.options.tab_size == tab_size {
+            return;
+        }
+        self.options.tab_size = tab_size;
+        // Laid-out lines expand tabs to the old width.
+        self.clear_cache();
+        self.rows.clear();
+        cx.notify();
+    }
     pub fn set_theme(&mut self, theme: EditorTheme, cx: &mut Context<Self>) {
         self.options.theme = theme;
         self.clear_cache();
@@ -344,6 +448,7 @@ impl CodeEditor {
         let bounds = self.bounds?;
         let height = self.options.line_height;
         let first = (self.scroll_y / height).floor().max(0.) as usize;
+        let first = self.wrap.as_ref().map_or(first, |w| w.locate(first).0);
         let shown = (f32::from(bounds.size.height) / height).ceil() as usize;
         let lines = self.text().len_lines(LineType::LF);
         let digits = lines.to_string().len();
@@ -458,6 +563,9 @@ impl CodeEditor {
         }
         self.syntax
             .update(self.text().clone(), Some(change.first_row));
+        if let Some(wrap) = &mut self.wrap {
+            wrap.edit(&change);
+        }
         let invalid = self
             .cache
             .iter()
@@ -503,27 +611,22 @@ impl CodeEditor {
             .rows
             .iter()
             .find(|r| caret >= r.start && caret <= r.start + r.source_len)?;
-        let x = row.origin.x
-            + row
-                .line
-                .x_for_index(row.display.to_display(caret - row.start));
-        Some(Bounds::new(
-            point(x, row.origin.y),
-            size(px(1.5), px(self.options.line_height)),
-        ))
+        let height = self.options.line_height;
+        let at = row.position(row.display.to_display(caret - row.start), height);
+        Some(Bounds::new(row.origin + at, size(px(1.5), px(height))))
     }
     pub(crate) fn point_to_byte(&self, p: Point<Pixels>) -> usize {
         let Some(bounds) = self.bounds else {
             return 0;
         };
-        let row = ((f32::from(p.y - bounds.origin.y) + self.scroll_y) / self.options.line_height)
+        let height = self.options.line_height;
+        let visual = ((f32::from(p.y - bounds.origin.y) + self.scroll_y) / height)
             .floor()
             .max(0.) as usize;
+        let row = self.wrap.as_ref().map_or(visual, |w| w.locate(visual).0);
         if let Some(layout) = self.rows.iter().find(|r| r.row == row) {
-            return layout.start
-                + layout
-                    .display
-                    .to_source(layout.line.closest_index_for_x(p.x - layout.origin.x));
+            let local = p - layout.origin;
+            return layout.start + layout.display.to_source(layout.index_at(local, height));
         }
         self.text().line_to_byte_idx(
             row.min(self.text().len_lines(LineType::LF) - 1),
@@ -632,6 +735,7 @@ impl Render for CodeEditor {
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(Self::complete))
             .on_action(cx.listener(Self::definition))
+            .on_action(cx.listener(Self::format_action))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_word_left))

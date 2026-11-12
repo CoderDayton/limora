@@ -4,10 +4,11 @@ use super::{
     PaneCommand,
     components::{empty, line, modal_button, zpx},
     editor::{
-        CodeEditor, EditorEvent, EditorOptions, EditorTheme,
+        CodeEditor, EditorEvent, EditorOptions, EditorTheme, ServerConfig, ServerInfo,
         core::{LineType, Rope, buffer::Selection, rope_identity},
     },
     input::{close_pane, cycle_pane, pane_command, zoom_command},
+    language_servers,
     settings::Settings,
     theme::{self, color, icon, size},
 };
@@ -26,6 +27,16 @@ use std::{
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// How often the file is checked for changes made elsewhere.
 const WATCH: Duration = Duration::from_secs(2);
+/// The longest Ctrl+S waits on Format on save before saving anyway.
+const FORMAT_WAIT: Duration = Duration::from_secs(2);
+
+/// The auto save delay, when auto save is on.
+fn auto_save(settings: &Settings) -> Option<Duration> {
+    settings.flag("editor.auto_save").then(|| {
+        let ms = settings.number("editor.auto_save_delay", 1000.);
+        Duration::from_millis(ms.clamp(200., 10_000.) as u64)
+    })
+}
 
 /// Where a file or diff tab was left, saved so the next launch returns to it.
 /// A file's `line` and `column` are the caret's, 1-based, and `top` the first
@@ -72,8 +83,17 @@ pub(super) struct FileView {
     error: Option<String>,
     focus: FocusHandle,
     font: (String, f32, f32),
+    tab_size: usize,
     blink: bool,
     minimap: bool,
+    hard_tabs: bool,
+    show_whitespace: bool,
+    word_wrap: bool,
+    /// Save this long after the last edit; `None` when auto save is off.
+    auto_save: Option<Duration>,
+    auto_save_task: Option<Task<()>>,
+    format_on_save: bool,
+    language_servers: bool,
     find: find::FindBar,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -93,7 +113,7 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let font = settings.terminal_font();
+        let font = settings.editor_font();
         let watch = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(WATCH).await;
@@ -120,6 +140,14 @@ impl FileView {
             error: None,
             focus: cx.focus_handle(),
             blink: font.blink,
+            tab_size: font.tab_size,
+            hard_tabs: font.hard_tabs,
+            show_whitespace: font.show_whitespace,
+            word_wrap: font.word_wrap,
+            auto_save: auto_save(settings),
+            auto_save_task: None,
+            format_on_save: settings.flag("editor.format_on_save"),
+            language_servers: settings.flag("editor.language_servers"),
             minimap: settings.flag("files.minimap"),
             find: find::FindBar::new(window, cx),
             font: (font.family, font.size, font.line_height),
@@ -220,17 +248,33 @@ impl FileView {
         });
     }
 
-    /// Follow the terminal font and the theme.
+    /// Follow the editor settings and the theme.
     pub(super) fn restyle(&mut self, settings: &Settings, window: &Window, cx: &mut Context<Self>) {
-        let font = settings.terminal_font();
+        let font = settings.editor_font();
         self.font = (font.family, font.size, font.line_height);
         self.blink = font.blink;
+        self.tab_size = font.tab_size;
+        self.hard_tabs = font.hard_tabs;
+        self.show_whitespace = font.show_whitespace;
+        self.word_wrap = font.word_wrap;
+        self.auto_save = auto_save(settings);
+        self.format_on_save = settings.flag("editor.format_on_save");
+        let servers = settings.flag("editor.language_servers");
+        if servers != self.language_servers {
+            self.language_servers = servers;
+            self.follow_language_servers(window, cx);
+        }
         self.minimap = settings.flag("files.minimap");
         if let Content::Ready(editor) = &self.content {
             let (family, size, height) = self.font.clone();
-            let (blink, minimap) = (self.blink, self.minimap);
+            let (blink, minimap, tab_size) = (self.blink, self.minimap, self.tab_size);
+            let (hard_tabs, show_whitespace) = (self.hard_tabs, self.show_whitespace);
+            let word_wrap = self.word_wrap;
             editor.update(cx, |editor, cx| {
                 editor.set_font(&family, size, height, cx);
+                editor.set_tab_size(tab_size, cx);
+                editor.set_whitespace(hard_tabs, show_whitespace, cx);
+                editor.set_word_wrap(word_wrap, cx);
                 editor.set_theme(editor_theme(), cx);
                 editor.set_blink(blink, window, cx);
                 editor.set_minimap(minimap, cx);
@@ -238,14 +282,47 @@ impl FileView {
         }
     }
 
+    /// Start or drop this file's server when the setting changes.
+    fn follow_language_servers(&self, window: &Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        if !self.language_servers {
+            editor.update(cx, |editor, cx| editor.disconnect_server(cx));
+            return;
+        }
+        let (editor, path) = (editor.downgrade(), self.path.clone());
+        cx.spawn_in(window, async move |_, cx| {
+            let server = cx
+                .background_executor()
+                .spawn(async move { language_servers::for_file(&path) })
+                .await;
+            if let Some(server) = server {
+                let _ = editor.update(cx, |editor, cx| {
+                    if editor.server_info().is_none() {
+                        editor.connect(server, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
+        let servers = self.language_servers;
         cx.spawn_in(window, async move |this, cx| {
-            let read = cx
+            let (read, server) = cx
                 .background_executor()
-                .spawn(async move { read_text(&path) })
+                .spawn(async move {
+                    let read = read_text(&path);
+                    let server = (servers && read.is_ok())
+                        .then(|| language_servers::for_file(&path))
+                        .flatten();
+                    (read, server)
+                })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| this.loaded(read, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.loaded(read, server, window, cx));
         })
         .detach();
     }
@@ -253,6 +330,7 @@ impl FileView {
     fn loaded(
         &mut self,
         read: Result<(String, Option<SystemTime>)>,
+        server: Option<ServerConfig>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -273,6 +351,11 @@ impl FileView {
             font_family: family,
             font_size: size,
             line_height: height,
+            tab_size: self.tab_size,
+            hard_tabs: self.hard_tabs,
+            show_whitespace: self.show_whitespace,
+            word_wrap: self.word_wrap,
+            server,
             blink: self.blink,
             minimap: self.minimap,
             ..Default::default()
@@ -285,8 +368,14 @@ impl FileView {
         // Typing changes the unsaved marker the tab shows.
         self._subscriptions
             .push(cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::Changed { .. }) {
-                    this.announce_dirty(cx);
+                match event {
+                    EditorEvent::Changed { .. } => {
+                        this.announce_dirty(cx);
+                        this.schedule_auto_save(cx);
+                    }
+                    // The status bar shows the server's state.
+                    EditorEvent::ServerStatus(_) => cx.emit(Dirtied),
+                    _ => {}
                 }
             }));
         self.content = Content::Ready(editor);
@@ -325,6 +414,70 @@ impl FileView {
             let _ = this.update(cx, |this, cx| this.saved(generation, text, saved, cx));
         })
         .detach();
+    }
+
+    /// The language server behind this file, if it has one.
+    pub(super) fn server_info(&self, cx: &App) -> Option<ServerInfo> {
+        self.editor()?.read(cx).server_info()
+    }
+
+    /// Stop or restart this file's language server.
+    pub(super) fn control_server(&self, restart: bool, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor() {
+            editor.update(cx, |editor, cx| {
+                if restart {
+                    editor.restart_server(cx);
+                } else {
+                    editor.stop_server(cx);
+                }
+            });
+        }
+    }
+
+    /// Ctrl+S: formatted first when Format on save is on and the file's
+    /// language server can.
+    fn save_formatted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        if !self.format_on_save || !editor.read(cx).can_format() {
+            self.save(cx);
+            return;
+        }
+        let format = editor.update(cx, |editor, cx| editor.format(window, cx));
+        cx.spawn(async move |this, cx| {
+            // A slow server never holds the save up for long.
+            let wait = cx.background_executor().timer(FORMAT_WAIT);
+            futures_lite::future::race(
+                async {
+                    format.await;
+                },
+                wait,
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| this.save(cx));
+        })
+        .detach();
+    }
+
+    /// Save once the edits pause for the auto save delay.
+    fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
+        let Some(delay) = self.auto_save else {
+            self.auto_save_task = None;
+            return;
+        };
+        self.auto_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.saving {
+                    // Tried again when this save finishes.
+                    return;
+                }
+                if this.dirty(cx) && !this.conflict {
+                    this.save(cx);
+                }
+            });
+        }));
     }
 
     /// Save now, before the tab closes. False when the write failed; the
@@ -366,6 +519,10 @@ impl FileView {
             Err(error) => self.error = Some(format!("Not saved: {error:#}")),
         }
         self.announce_dirty(cx);
+        // Edits made while this save ran.
+        if self.error.is_none() && self.dirty(cx) {
+            self.schedule_auto_save(cx);
+        }
         cx.notify();
     }
 
@@ -494,7 +651,7 @@ impl FileView {
             cx.emit(command);
             cx.stop_propagation();
         } else if key.modifiers.control && !key.modifiers.shift && key.key == "s" {
-            self.save(cx);
+            self.save_formatted(window, cx);
             cx.stop_propagation();
         } else if key.modifiers.control && matches!(key.key.as_str(), "f" | "h") {
             self.open_find(key.key == "h", window, cx);

@@ -301,3 +301,56 @@ fn every_match_gets_a_caret(cx: &mut TestAppContext) {
     cx.simulate_input("b.");
     cx.update(|_, cx| assert_eq!(editor.read(cx).text().to_string(), "b.x b.x b.x"));
 }
+#[gpui::test]
+fn long_lines_wrap_and_down_moves_within_them(cx: &mut TestAppContext) {
+    let line = "word ".repeat(400);
+    let (editor, cx) = cx.add_window_view(|w, cx| {
+        CodeEditor::new(
+            EditorOptions {
+                source: format!("{line}\nnext\n"),
+                word_wrap: true,
+                ..Default::default()
+            },
+            w,
+            cx,
+        )
+    });
+    cx.update(|w, cx| editor.update(cx, |e, cx| e.focus(w, cx)));
+    cx.refresh().unwrap();
+    let rows = editor.read_with(cx, |e, _| e.wrap.as_ref().map(|w| w.total()));
+    assert!(
+        rows.is_some_and(|rows| rows > 4),
+        "the long line wraps: {rows:?}"
+    );
+    cx.simulate_keystrokes("down");
+    let head = heads(&editor, cx)[0];
+    assert!(
+        head > 0 && head < line.len(),
+        "down stays in the wrapped line: {head}"
+    );
+    cx.update(|_, cx| editor.update(cx, |e, cx| e.set_word_wrap(false, cx)));
+    cx.refresh().unwrap();
+    assert!(editor.read_with(cx, |e, _| e.wrap.is_none()));
+}
+#[gpui::test]
+fn brackets_pair_while_typing(cx: &mut TestAppContext) {
+    let (editor, cx) = cx.add_window_view(|w, cx| CodeEditor::new(EditorOptions::default(), w, cx));
+    let text = |cx: &mut gpui::VisualTestContext| editor.read_with(cx, |e, _| e.text().to_string());
+    cx.update(|w, cx| editor.update(cx, |e, cx| e.focus(w, cx)));
+    cx.refresh().unwrap();
+    cx.simulate_input("f(x");
+    assert_eq!(text(cx), "f(x)");
+    // The closer types over the one already there.
+    cx.simulate_input(") {");
+    assert_eq!(text(cx), "f(x) {}");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(cx), "f(x) {\n    \n}");
+    cx.simulate_input("[");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(text(cx), "f(x) {\n    \n}");
+    // Each step undoes on its own: the backspace, the pair, then the Enter.
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text(cx), "f(x) {\n    []\n}");
+    cx.simulate_keystrokes("ctrl-z ctrl-z");
+    assert_eq!(text(cx), "f(x) {}");
+}

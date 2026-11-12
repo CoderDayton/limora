@@ -10,7 +10,8 @@ use anyhow::{Result, bail};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex},
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
 #[derive(Clone, Debug)]
@@ -53,6 +54,7 @@ pub enum ServerStatus {
     Starting,
     Ready,
     Failed(String),
+    Stopped,
 }
 struct Document {
     text: Rope,
@@ -64,9 +66,145 @@ struct Synced {
     text: Rope,
     opened: bool,
 }
+/// One running server, shared by every editor with the same program and
+/// project root; the last editor to close it stops it.
+struct Server {
+    client: Client,
+    capabilities: Value,
+    incremental: bool,
+}
+/// Program, arguments, and the project root (empty for a server that
+/// serves several roots).
+type Key = (String, Vec<String>, String);
+type Slot = Arc<Mutex<Weak<Server>>>;
+static SERVERS: LazyLock<Mutex<HashMap<Key, Slot>>> = LazyLock::new(Default::default);
+/// How long a server keeps running after its last document closes, so
+/// reopening a file does not start and index the project again.
+const LINGER: Duration = Duration::from_secs(120);
+/// The running server for `config`, started if there is none. Blocks while
+/// it starts, so run it off the UI thread.
+fn shared(config: &ServerConfig) -> Result<Arc<Server>> {
+    let (program, args) = (config.program.clone(), config.args.clone());
+    let alive = |slot: &Slot| {
+        slot.lock()
+            .ok()
+            .and_then(|s| s.upgrade())
+            .filter(|s| s.client.failure().is_none())
+    };
+    let (any_root, this_root) = {
+        let mut servers = SERVERS.lock().unwrap();
+        // A slot held while its server starts is kept, never waited on, so
+        // one slow start does not stall every other file opening.
+        servers.retain(|_, slot| {
+            Arc::strong_count(slot) > 1
+                || slot.try_lock().map_or(true, |s| {
+                    s.upgrade().is_some_and(|s| s.client.failure().is_none())
+                })
+        });
+        let any_root = servers
+            .get(&(program.clone(), args.clone(), String::new()))
+            .cloned();
+        let this_root = servers
+            .entry((program.clone(), args.clone(), config.root_uri.clone()))
+            .or_default()
+            .clone();
+        (any_root, this_root)
+    };
+    // One server for every project, when it supports several.
+    if let Some(server) = any_root.as_ref().and_then(alive)
+        && (server.client.serves(&config.root_uri)
+            || server.client.add_folder(&config.root_uri).is_ok())
+    {
+        return Ok(server);
+    }
+    // Held while starting, so two editors opening at once start one server.
+    let mut slot = this_root.lock().unwrap();
+    if let Some(server) = slot.upgrade()
+        && server.client.failure().is_none()
+    {
+        return Ok(server);
+    }
+    // Below the window's priority, so indexing never slows typing.
+    let (command, arguments) = match nice() {
+        Some(nice) => {
+            let mut arguments = vec!["-n".to_owned(), "10".to_owned(), program.clone()];
+            arguments.extend(args.iter().cloned());
+            (nice, arguments)
+        }
+        None => (program.clone(), args.clone()),
+    };
+    let (client, _) = Client::spawn(&command, &arguments, config.timeout)?;
+    let capabilities =
+        client.initialize(&config.root_uri, config.initialization_options.clone())?;
+    let sync = capabilities.pointer("/capabilities/textDocumentSync");
+    let incremental = sync.and_then(|s| {
+        s.as_u64()
+            .or_else(|| s.get("change").and_then(Value::as_u64))
+    }) == Some(2);
+    let server = Arc::new(Server {
+        client,
+        capabilities,
+        incremental,
+    });
+    *slot = Arc::downgrade(&server);
+    drop(slot);
+    let several = server
+        .capabilities
+        .pointer("/capabilities/workspace/workspaceFolders/supported")
+        .and_then(Value::as_bool)
+        == Some(true);
+    if several {
+        let slot = Slot::default();
+        *slot.lock().unwrap() = Arc::downgrade(&server);
+        SERVERS
+            .lock()
+            .unwrap()
+            .insert((program, args, String::new()), slot);
+    }
+    Ok(server)
+}
+fn nice() -> Option<String> {
+    static NICE: LazyLock<Option<String>> = LazyLock::new(|| {
+        ["/usr/bin/nice", "/bin/nice"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists())
+            .map(str::to_owned)
+    });
+    NICE.clone()
+}
+/// Keep `server` running for [`LINGER`] more; one thread drops them.
+fn linger(server: Arc<Server>) {
+    type Held = Vec<(std::time::Instant, Arc<Server>)>;
+    static HELD: LazyLock<Mutex<Held>> = LazyLock::new(|| {
+        let _ = std::thread::Builder::new()
+            .name("editor-lsp-linger".into())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(Duration::from_secs(10));
+                    let now = std::time::Instant::now();
+                    // Dropped outside the lock: the last handle kills the server.
+                    let expired: Vec<_> = {
+                        let mut held = HELD.lock().unwrap();
+                        let (gone, kept) = std::mem::take(&mut *held)
+                            .into_iter()
+                            .partition(|(until, _)| *until <= now);
+                        *held = kept;
+                        gone
+                    };
+                    drop(expired);
+                }
+            });
+        Mutex::default()
+    });
+    let mut held = HELD.lock().unwrap();
+    held.retain(|(_, s)| !Arc::ptr_eq(s, &server));
+    held.push((std::time::Instant::now() + LINGER, server));
+}
 #[derive(Clone)]
 struct Session {
     client: Client,
+    /// Keeps the shared server running while this document is open.
+    _server: Arc<Server>,
     document: Arc<Mutex<Document>>,
     synced: Arc<Mutex<Synced>>,
     config: ServerConfig,
@@ -133,6 +271,45 @@ pub(crate) struct LspState {
     session: Option<Session>,
     wake: async_channel::Sender<()>,
     capabilities: Value,
+    config: ServerConfig,
+}
+/// The language server behind an editor, for the status bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerInfo {
+    /// The program's file name, as `rust-analyzer`.
+    pub name: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub root_uri: String,
+    pub language_id: String,
+    pub status: ServerStatus,
+    /// The server's last lines on stderr, oldest first.
+    pub log: Vec<String>,
+    /// The running server's identity, while connected.
+    pub process: Option<usize>,
+}
+impl ServerInfo {
+    /// Whether both editors use one server: the same program for the same
+    /// project, or one process serving both projects.
+    pub fn same_server(&self, other: &ServerInfo) -> bool {
+        self.program == other.program
+            && self.args == other.args
+            && (self.root_uri == other.root_uri
+                || self.process.is_some() && self.process == other.process)
+    }
+}
+impl Drop for LspState {
+    /// Close the document; the server stops once no editor holds it.
+    fn drop(&mut self) {
+        if let Some(s) = &self.session {
+            let uri = &s.config.document_uri;
+            s.client.unwatch_document(uri);
+            let _ = s
+                .client
+                .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}));
+            linger(s._server.clone());
+        }
+    }
 }
 impl LspState {
     pub fn changed(&self, change: &Change, text: &Rope) {
@@ -152,30 +329,30 @@ impl CodeEditor {
             journal: Default::default(),
         }));
         let (wake, changes) = async_channel::bounded(1);
+        // Drops the old connection first, then its tasks, which would
+        // otherwise report the old server's end over the new one.
+        self.lsp = None;
+        self.tasks.clear();
         self.lsp = Some(LspState {
             document: document.clone(),
             session: None,
             wake,
             capabilities: Value::Null,
+            config: config.clone(),
         });
         self.set_server_status(ServerStatus::Starting, cx);
-        self.tasks.retain(|task| !task.is_ready());
         self.tasks.push(cx.spawn(async move |this, cx| {
             let connection = cx
                 .background_executor()
                 .spawn(async move {
-                    let (client, events) =
-                        Client::spawn(&config.program, &config.args, config.timeout)?;
-                    client.watch_document(&config.document_uri);
-                    let capabilities = client
-                        .initialize(&config.root_uri, config.initialization_options.clone())?;
-                    let sync = capabilities.pointer("/capabilities/textDocumentSync");
-                    let incremental = sync.and_then(|s| {
-                        s.as_u64()
-                            .or_else(|| s.get("change").and_then(Value::as_u64))
-                    }) == Some(2);
+                    let server = shared(&config)?;
+                    let client = server.client.clone();
+                    let events = client.watch_document(&config.document_uri);
+                    let (capabilities, incremental) =
+                        (server.capabilities.clone(), server.incremental);
                     let session = Session {
                         client,
+                        _server: server,
                         document,
                         synced: Arc::new(Mutex::new(Synced {
                             revision: 0,
@@ -275,6 +452,62 @@ impl CodeEditor {
             }
         }));
     }
+    /// The server this editor uses, if it has one.
+    pub fn server_info(&self) -> Option<ServerInfo> {
+        let config = &self.lsp.as_ref()?.config;
+        let name = std::path::Path::new(&config.program)
+            .file_name()
+            .map_or_else(
+                || config.program.clone(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+        let session = self.lsp.as_ref().and_then(|l| l.session.as_ref());
+        Some(ServerInfo {
+            name,
+            program: config.program.clone(),
+            args: config.args.clone(),
+            root_uri: config.root_uri.clone(),
+            language_id: config.language_id.clone(),
+            status: self.status.clone(),
+            log: session.map(|s| s.client.stderr()).unwrap_or_default(),
+            process: session.map(|s| Arc::as_ptr(&s._server) as usize),
+        })
+    }
+    /// Stop the server for every editor using it; each shows it stopped.
+    pub fn stop_server(&mut self, cx: &mut Context<Self>) {
+        // The config stays, so the server can be started again.
+        if let Some(s) = self.lsp.as_mut().and_then(|l| l.session.take()) {
+            s.client.kill("stopped");
+        }
+        self.tasks.clear();
+        self.diagnostics = Arc::default();
+        self.clear_cache();
+        self.set_server_status(ServerStatus::Stopped, cx);
+    }
+    /// Drop the server altogether, as when language servers are turned off.
+    pub fn disconnect_server(&mut self, cx: &mut Context<Self>) {
+        let Some(mut lsp) = self.lsp.take() else {
+            return;
+        };
+        // Every file turns off together, so nothing is left to linger for.
+        if let Some(s) = lsp.session.take() {
+            s.client.kill("turned off");
+        }
+        self.tasks.clear();
+        self.diagnostics = Arc::default();
+        self.clear_cache();
+        self.set_server_status(ServerStatus::Disabled, cx);
+    }
+    /// Start this editor's server again, stopping the running one first.
+    pub fn restart_server(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = self.lsp.as_ref().map(|l| l.config.clone()) else {
+            return;
+        };
+        if let Some(s) = self.lsp.as_ref().and_then(|l| l.session.as_ref()) {
+            s.client.kill("restarted");
+        }
+        self.connect(config, cx);
+    }
     fn set_server_status(&mut self, status: ServerStatus, cx: &mut Context<Self>) {
         self.status = status.clone();
         cx.emit(EditorEvent::ServerStatus(status));
@@ -302,6 +535,52 @@ impl CodeEditor {
                 });
             }
         }));
+    }
+    /// Whether a running server can format this document.
+    pub fn can_format(&self) -> bool {
+        self.lsp.as_ref().is_some_and(|l| {
+            l.session.is_some()
+                && l.capabilities
+                    .pointer("/capabilities/documentFormattingProvider")
+                    .is_some_and(|p| p.as_bool() != Some(false))
+        })
+    }
+    /// Format the document through its server, as one undo step. Resolves
+    /// true once formatted; false with no server, a failure, or an edit made
+    /// meanwhile.
+    pub fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Task<bool> {
+        let session = self.lsp.as_ref().and_then(|l| l.session.clone());
+        let (Some(s), true) = (session, self.can_format()) else {
+            return gpui::Task::ready(false);
+        };
+        let revision = self.revision();
+        let params = json!({
+            "textDocument": {"uri": s.config.document_uri},
+            "options": {
+                "tabSize": self.options.tab_size,
+                "insertSpaces": !self.options.hard_tabs,
+                "trimTrailingWhitespace": true,
+                "insertFinalNewline": true,
+            },
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let Ok(value) = s
+                .request("textDocument/formatting", params, revision, executor)
+                .await
+            else {
+                return false;
+            };
+            let edits = serde_json::from_value::<Option<Vec<lsp_types::TextEdit>>>(value)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                this.revision() == revision
+                    && (edits.is_empty() || this.apply_lsp_edits(edits, window, cx).is_ok())
+            })
+            .unwrap_or(false)
+        })
     }
     pub(crate) fn request_completion(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self
@@ -492,5 +771,42 @@ fn marked(s: lsp_types::MarkedString) -> String {
     match s {
         lsp_types::MarkedString::String(s) => s,
         lsp_types::MarkedString::LanguageString(s) => s.value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(root: &str, file: &str) -> ServerConfig {
+        let fixture = format!(
+            "{}/src/desktop/editor/core/tests/fixtures/server.py",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut config = ServerConfig::new("python3", root, file, "rust");
+        // A per-test argument keeps tests running at once from sharing.
+        config.args = vec!["-u".into(), fixture, root.into()];
+        config
+    }
+
+    #[test]
+    fn files_and_projects_share_one_server() {
+        let a = shared(&config("file:///tmp/share-a", "file:///tmp/share-a/x.rs")).unwrap();
+        let b = shared(&config("file:///tmp/share-a", "file:///tmp/share-a/y.rs")).unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "a second file reuses the server");
+        // The fixture serves several folders, so another project joins it.
+        let mut other = config("file:///tmp/share-b", "file:///tmp/share-b/z.rs");
+        other.args = config("file:///tmp/share-a", "").args;
+        let c = shared(&other).unwrap();
+        assert!(Arc::ptr_eq(&a, &c));
+        assert!(c.client.serves("file:///tmp/share-b"));
+        let edits = c
+            .client
+            .request(
+                "textDocument/formatting",
+                json!({"textDocument":{"uri":"file:///tmp/share-a/x.rs"},"options":{"tabSize":2,"insertSpaces":true}}),
+            )
+            .unwrap();
+        assert_eq!(edits[0]["newText"], "  ");
     }
 }

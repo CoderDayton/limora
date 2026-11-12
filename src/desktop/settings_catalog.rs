@@ -241,6 +241,32 @@ const MONO_FONTS: &[&str] = &[
     "Cascadia Code",
     "System monospace",
 ];
+/// What an Editor setting says to follow the terminal's.
+pub(super) const SAME_AS_TERMINAL: &str = "Same as terminal";
+const EDITOR_FONTS: &[&str] = &[
+    SAME_AS_TERMINAL,
+    "JetBrains Mono",
+    "Geist Mono",
+    "Fira Code",
+    "IBM Plex Mono",
+    "Source Code Pro",
+    "Cascadia Code",
+    "System monospace",
+];
+const EDITOR_SIZES: &[&str] = &[
+    SAME_AS_TERMINAL,
+    "11",
+    "12",
+    "13",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18",
+    "20",
+    "22",
+    "24",
+];
 pub(super) const ACCENTS: &[u32] = &[
     0xb3a4f7, 0x8fb4f2, 0x8fd9d0, 0xa6dba0, 0xf2d48f, 0xe8834f, 0xf28fad, 0xc9cce0,
 ];
@@ -1008,12 +1034,6 @@ pub(super) const CATEGORIES: &[Category] = &[
                         true,
                     ),
                     toggle("files.dim_ignored", "Dim ignored files", "", true),
-                    toggle(
-                        "files.minimap",
-                        "Minimap in the editor",
-                        "An overview of the file beside the scrollbar.",
-                        true,
-                    ),
                     choice(
                         "files.tab",
                         "Default tab",
@@ -1021,6 +1041,19 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "files",
                         &[("files", "Files"), ("changes", "Changes")],
                     ),
+                ],
+            ),
+        ],
+    },
+    Category {
+        name: "Editor",
+        blurb: "The built-in editor, and how files and diffs open.",
+        icon: icon::CODE,
+        groups: &[
+            group(
+                "Opening files",
+                "",
+                &[
                     choice(
                         "files.open_in",
                         "Open files in",
@@ -1046,6 +1079,113 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "code -g {file}:{line}",
                     ),
                 ],
+            ),
+            group(
+                "Text",
+                "",
+                &[
+                    select(
+                        "editor.font",
+                        "Font family",
+                        "Used by file editors and diffs.",
+                        SAME_AS_TERMINAL,
+                        EDITOR_FONTS,
+                    ),
+                    select(
+                        "editor.font_size",
+                        "Font size",
+                        "Follows the window zoom; the line height is the terminal's.",
+                        SAME_AS_TERMINAL,
+                        EDITOR_SIZES,
+                    ),
+                    choice(
+                        "editor.tab_size",
+                        "Tab size",
+                        "Columns a tab takes, and spaces the Tab key inserts.",
+                        "4",
+                        &[("2", "2"), ("4", "4"), ("8", "8")],
+                    ),
+                    choice(
+                        "editor.indent",
+                        "Indent with",
+                        "What Tab and Enter insert.",
+                        "spaces",
+                        &[("spaces", "Spaces"), ("tabs", "Tabs")],
+                    ),
+                    choice(
+                        "editor.blink",
+                        "Blink the caret",
+                        "",
+                        "terminal",
+                        &[
+                            ("terminal", "Same as terminal"),
+                            ("on", "On"),
+                            ("off", "Off"),
+                        ],
+                    ),
+                ],
+            ),
+            group(
+                "View",
+                "",
+                &[
+                    toggle(
+                        "files.minimap",
+                        "Minimap",
+                        "An overview of the file beside the scrollbar.",
+                        true,
+                    ),
+                    toggle(
+                        "editor.word_wrap",
+                        "Word wrap",
+                        "Wrap long lines at the editor's edge. The minimap hides while lines wrap.",
+                        false,
+                    ),
+                    toggle(
+                        "editor.show_whitespace",
+                        "Show whitespace",
+                        "A dot in each space and an arrow across each tab.",
+                        false,
+                    ),
+                ],
+            ),
+            group(
+                "Saving",
+                "",
+                &[
+                    toggle(
+                        "editor.auto_save",
+                        "Auto save",
+                        "Save a file once you stop typing for the delay below.",
+                        false,
+                    ),
+                    stepper(
+                        "editor.auto_save_delay",
+                        "Auto save delay",
+                        "",
+                        1000.,
+                        200.,
+                        10000.,
+                        100.,
+                        "ms",
+                    ),
+                    toggle(
+                        "editor.format_on_save",
+                        "Format on save",
+                        "Through the file's language server; auto saves are not formatted. Ctrl+Shift+I formats any time.",
+                        false,
+                    ),
+                ],
+            ),
+            group(
+                "Language servers",
+                "",
+                &[toggle(
+                    "editor.language_servers",
+                    "Use language servers",
+                    "Errors, completion, hover and formatting from a server found on PATH. One runs per language and project, starts when a file of its language opens, and stops two minutes after the last one closes.",
+                    true,
+                )],
             ),
         ],
     },

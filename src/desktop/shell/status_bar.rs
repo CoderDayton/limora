@@ -96,12 +96,7 @@ impl Shell {
                     .text_color(color(theme::SUBTLE))
                     .children(notice),
             )
-            .when(self.settings.zoom_chosen(), |bar| {
-                bar.child(
-                    status_item(theme::MUTED)
-                        .child(format!("zoom {:.0}%", self.settings.ui_zoom() * 100.)),
-                )
-            })
+            .children(self.server_item(cx))
             .when(show("status.usage"), |bar| {
                 bar.children(self.usage_meter(cx))
             })

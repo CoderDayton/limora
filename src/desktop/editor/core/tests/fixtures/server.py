@@ -23,10 +23,13 @@ def send(value):
 while (message := read()) is not None:
     method = message.get("method")
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"positionEncoding": "utf-16", "textDocumentSync": 2}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"positionEncoding": "utf-16", "textDocumentSync": 2, "documentFormattingProvider": True, "workspace": {"workspaceFolders": {"supported": True}}}}})
     elif method == "textDocument/didOpen":
         document = message["params"]["textDocument"]
         send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": document["uri"], "version": document["version"], "diagnostics": [{"range": {"start": {"line": 0,"character": 0}, "end": {"line": 0,"character": 1}}, "severity": 2, "message": "warning 😃"}]}})
+    elif method == "textDocument/formatting":
+        tab = message["params"]["options"]["tabSize"]
+        send({"jsonrpc": "2.0", "id": message["id"], "result": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": " " * tab}]})
     elif method == "echo":
         send({"jsonrpc": "2.0", "id": message["id"], "result": message["params"]})
     elif method == "hang":

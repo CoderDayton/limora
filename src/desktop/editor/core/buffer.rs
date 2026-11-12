@@ -236,6 +236,22 @@ impl Buffer {
             revision: self.revision,
         })
     }
+    /// [`Buffer::apply`], then `selections`, which redo also brings back.
+    pub fn apply_selecting(
+        &mut self,
+        edits: Vec<(Range<usize>, String)>,
+        selections: Vec<Selection>,
+    ) -> Result<Change> {
+        let change = self.apply(edits)?;
+        self.set_selections(selections)?;
+        if let Some(last) = self.undo.back_mut()
+            && !change.edits.is_empty()
+            && self.composition.is_none()
+        {
+            last.after.selections = self.selections.clone();
+        }
+        Ok(change)
+    }
     pub fn insert(&mut self, text: &str) -> Result<Change> {
         let edits = self
             .selections

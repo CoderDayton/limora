@@ -41,9 +41,55 @@ pub(super) enum FilesView {
 }
 
 impl Shell {
+    /// Save how far the tree is scrolled for the folder it shows.
+    pub(super) fn remember_files_scroll(&mut self) {
+        let Some(folder) = self.files_scrolled_for.clone() else {
+            return;
+        };
+        let y = -(self.files_scroll.offset().y / self.files_rem.get()) * theme::zoom::BASE;
+        if y >= 1. {
+            self.files_offsets.insert(folder, y);
+        } else {
+            self.files_offsets.remove(&folder);
+        }
+    }
+
+    /// When the tree moves to another folder, keep the old one's scroll and
+    /// bring back the new one's.
+    pub(super) fn follow_files_folder(&mut self) {
+        let cwd = self.snapshot.cwd.clone();
+        if cwd == self.files_scrolled_for || self.snapshot.files.is_empty() {
+            return;
+        }
+        self.remember_files_scroll();
+        let saved = cwd.as_ref().and_then(|cwd| self.files_offsets.get(cwd));
+        self.files_pending.set(Some(saved.copied().unwrap_or(0.)));
+        self.files_scrolled_for = cwd;
+    }
+
+    /// Fold every open folder under the shown one; other projects keep theirs.
+    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        match self.cwd() {
+            Some(cwd) => self.expanded.retain(|path| !path.starts_with(&cwd)),
+            None => self.expanded.clear(),
+        }
+        self.refresh(cx);
+    }
+
     pub(super) fn files_card(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changes = self.files_view == FilesView::Changes;
         let searching = !changes && self.find.active();
+        let tree = !changes && !searching;
+        if tree {
+            let rem = window.rem_size();
+            self.files_rem.set(rem);
+            // Laid out with this frame's rows, so it is not clamped to an
+            // empty list.
+            if let Some(y) = self.files_pending.take() {
+                let y = rem * (y / theme::zoom::BASE);
+                self.files_scroll.set_offset(gpui::point(gpui::px(0.), -y));
+            }
+        }
         let rows: Vec<AnyElement> = if changes {
             self.uncommitted(cx)
         } else if searching {
@@ -93,6 +139,11 @@ impl Shell {
                     .min_h_0()
                     .pb(zpx(10.))
                     .overflow_y_scroll()
+                    .when(tree, |list| {
+                        list.track_scroll(&self.files_scroll).on_scroll(
+                            cx.listener(|this, _: &gpui::ScrollEvent, _, cx| this.persist_soon(cx)),
+                        )
+                    })
                     .children(rows)
                     .when(
                         !changes && !searching && self.snapshot.files.is_empty(),
@@ -167,10 +218,7 @@ impl Shell {
                 icon::COLLAPSE,
                 "Collapse all folders",
                 cx,
-                |this, _, cx| {
-                    this.expanded.clear();
-                    this.refresh(cx);
-                },
+                |this, _, cx| this.collapse_all(cx),
             ))
             .child(self.action_button(
                 "refresh-files",
@@ -212,10 +260,7 @@ impl Shell {
                 "files-menu-collapse",
                 icon::COLLAPSE,
                 "Collapse all folders",
-                |this, cx| {
-                    this.expanded.clear();
-                    this.refresh(cx);
-                },
+                |this, cx| this.collapse_all(cx),
             ))
             .child(item(
                 "files-menu-refresh",

@@ -45,6 +45,8 @@ pub(super) struct State {
     pub files_width: f32,
     /// Folders expanded in Files.
     pub expanded: BTreeSet<PathBuf>,
+    /// How far Files was scrolled, per folder, in design pixels.
+    pub files_scroll: BTreeMap<PathBuf, f32>,
     /// Sidebar spaces open as cards besides the focused one, and spaces
     /// that stay folded while focused.
     pub unfolded: BTreeSet<PathBuf>,
@@ -73,6 +75,7 @@ impl Default for State {
             sidebar_width: crate::desktop::theme::size::SIDEBAR,
             files_width: crate::desktop::theme::size::FILES,
             expanded: BTreeSet::new(),
+            files_scroll: BTreeMap::new(),
             unfolded: BTreeSet::new(),
             folded: BTreeSet::new(),
             seen: BTreeMap::new(),
@@ -355,6 +358,7 @@ mod tests {
             sidebar: false,
             sidebar_width: 300.,
             expanded: BTreeSet::from(["/src/docs".into()]),
+            files_scroll: BTreeMap::from([("/src".into(), 240.)]),
             unfolded: BTreeSet::from(["/other".into()]),
             folded: BTreeSet::from(["/src".into()]),
             ..State::default()

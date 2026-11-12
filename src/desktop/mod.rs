@@ -14,6 +14,7 @@ mod glyphs;
 mod image_view;
 mod images;
 mod input;
+mod language_servers;
 mod link_input;
 mod links;
 mod monitors;

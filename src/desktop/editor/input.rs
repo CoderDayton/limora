@@ -1,6 +1,6 @@
 use super::{
     CodeEditor,
-    core::{LineType, buffer::Selection, motion},
+    core::{LineType, buffer::Selection, motion, pairs},
     overview::Drag as ScrollDrag,
 };
 use gpui::{prelude::*, *};
@@ -33,6 +33,7 @@ actions!(
         Escape,
         Complete,
         Definition,
+        Format,
         WordLeft,
         WordRight,
         SelectWordLeft,
@@ -103,6 +104,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Escape, Some("FastCodeEditor")),
         KeyBinding::new("ctrl-space", Complete, Some("FastCodeEditor")),
         KeyBinding::new("f12", Definition, Some("FastCodeEditor")),
+        KeyBinding::new("ctrl-shift-i", Format, Some("FastCodeEditor")),
     ]);
     cx.bind_keys([
         KeyBinding::new("ctrl-a", SelectAll, Some("FastCodeEditor")),
@@ -188,10 +190,11 @@ impl CodeEditor {
     fn caret_x(&self, byte: usize) -> Pixels {
         let row = self.text().byte_to_line_idx(byte, LineType::LF);
         let start = self.text().line_to_byte_idx(row, LineType::LF);
+        let height = self.options.line_height;
         self.rows
             .iter()
             .find(|r| r.row == row)
-            .map(|r| r.line.x_for_index(r.display.to_display(byte - start)))
+            .map(|r| r.position(r.display.to_display(byte - start), height).x)
             .unwrap_or_else(|| {
                 let chars =
                     self.text().byte_to_char_idx(byte) - self.text().byte_to_char_idx(start);
@@ -253,7 +256,9 @@ impl CodeEditor {
                 };
                 let row = self.text().byte_to_line_idx(s.head, LineType::LF);
                 let target = row as isize + lines;
-                let head = if target < 0 {
+                let head = if let Some(head) = self.wrapped_vertical(s.head, x, lines) {
+                    head
+                } else if target < 0 {
                     0
                 } else if target as usize > last {
                     self.text().len()
@@ -270,6 +275,21 @@ impl CodeEditor {
         self.preferred_x = Some(primary_x);
         self.reveal = true;
         self.notify_selection(window, cx);
+    }
+    /// Up or down by wrapped rows, while both rows are on screen.
+    fn wrapped_vertical(&self, head: usize, x: Pixels, lines: isize) -> Option<usize> {
+        self.wrap.as_ref()?;
+        let height = self.options.line_height;
+        let row = self.text().byte_to_line_idx(head, LineType::LF);
+        let layout = self.rows.iter().find(|r| r.row == row)?;
+        let at = layout.position(layout.display.to_display(head - layout.start), height);
+        let y = layout.origin.y + at.y + px((lines as f32 + 0.5) * height);
+        let target = self
+            .rows
+            .iter()
+            .find(|r| y >= r.origin.y && y < r.origin.y + px(r.rows() as f32 * height))?;
+        let local = point(x, y - target.origin.y);
+        Some(target.start + target.display.to_source(target.index_at(local, height)))
     }
     /// Rows a page moves: the rows on screen, less one for context.
     fn page(&self) -> isize {
@@ -438,7 +458,9 @@ impl CodeEditor {
             if forward {
                 head..this.buffer.next_grapheme(head)
             } else {
-                this.buffer.previous_grapheme(head)..head
+                // Between an empty pair, both halves go.
+                pairs::backspace(this.text(), head)
+                    .unwrap_or_else(|| this.buffer.previous_grapheme(head)..head)
             }
         });
     }
@@ -501,15 +523,55 @@ impl CodeEditor {
                 let suffix = prefix.slice(tail..).to_string();
                 let last = suffix.chars().rev().take(256).find(|c| !c.is_whitespace());
                 let extra = if last.is_some_and(|c| "{[(".contains(c)) {
-                    " ".repeat(self.options.tab_size)
+                    self.indent_unit()
                 } else {
                     String::new()
                 };
-                (s.range(), format!("\n{indent}{extra}"))
+                let open = format!("\n{indent}{extra}");
+                // Between a pair the closer goes on a line of its own.
+                let close = if s.range().is_empty() && pairs::between_brackets(self.text(), s.head)
+                {
+                    format!("\n{indent}")
+                } else {
+                    String::new()
+                };
+                (s.range(), open, close)
+            })
+            .collect::<Vec<_>>();
+        self.apply_with_carets(edits, w, cx);
+    }
+    /// Apply `(range, before caret, after caret)` edits, one per selection,
+    /// and put each caret between its two parts.
+    fn apply_with_carets(
+        &mut self,
+        mut edits: Vec<(Range<usize>, String, String)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        edits.sort_by_key(|(range, _, _)| range.start);
+        let mut shift = 0isize;
+        let carets: Vec<_> = edits
+            .iter()
+            .map(|(range, before, after)| {
+                let caret = (range.start as isize + shift) as usize + before.len();
+                shift += (before.len() + after.len()) as isize - range.len() as isize;
+                Selection::caret(caret)
             })
             .collect();
-        if let Ok(change) = self.buffer.apply(edits) {
+        let edits = edits
+            .into_iter()
+            .map(|(range, before, after)| (range, before + &after))
+            .collect();
+        if let Ok(change) = self.buffer.apply_selecting(edits, carets) {
             self.changed(change, w, cx);
+        }
+    }
+    /// One level of indent: a tab, or `tab_size` spaces.
+    pub(crate) fn indent_unit(&self) -> String {
+        if self.options.hard_tabs {
+            "\t".into()
+        } else {
+            " ".repeat(self.options.tab_size)
         }
     }
     pub(crate) fn tab(&mut self, _: &Tab, w: &mut Window, cx: &mut Context<Self>) {
@@ -520,7 +582,7 @@ impl CodeEditor {
         if self.selections().iter().any(|s| !s.range().is_empty()) {
             self.indent_lines(false, w, cx);
         } else {
-            let _ = self.insert(&" ".repeat(self.options.tab_size), w, cx);
+            let _ = self.insert(&self.indent_unit(), w, cx);
         }
     }
     pub(crate) fn outdent(&mut self, _: &Outdent, w: &mut Window, cx: &mut Context<Self>) {
@@ -549,7 +611,7 @@ impl CodeEditor {
             .filter_map(|row| {
                 let start = self.text().line_to_byte_idx(row, LineType::LF);
                 if !outdent {
-                    return Some((start..start, " ".repeat(self.options.tab_size)));
+                    return Some((start..start, self.indent_unit()));
                 }
                 let line = self.text().line(row, LineType::LF);
                 let count = if line.get_byte(0) == Some(b'\t') {
@@ -653,6 +715,11 @@ impl CodeEditor {
     }
     pub(crate) fn definition(&mut self, _: &Definition, _: &mut Window, cx: &mut Context<Self>) {
         self.request_definition(cx);
+    }
+    pub(crate) fn format_action(&mut self, _: &Format, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.options.read_only {
+            self.format(w, cx).detach();
+        }
     }
     pub(crate) fn mouse_down(
         &mut self,
@@ -867,13 +934,33 @@ impl EntityInputHandler for CodeEditor {
             return;
         }
         let bytes = r.map(|r| self.byte_range(r)).or(self.marked.clone());
+        // Only plain typing pairs brackets; IME commits and replacements do not.
+        let plain = bytes.is_none();
         if let Some(r) = bytes {
             let _ = self.buffer.set_selections(vec![Selection {
                 anchor: r.start,
                 head: r.end,
             }]);
         }
-        let _ = self.insert(text, w, cx);
+        let mut chars = text.chars();
+        let paired = match (chars.next(), chars.next()) {
+            (Some(ch), None) if plain => pairs::typed(self.text(), self.selections(), ch),
+            _ => None,
+        };
+        match paired {
+            // Only stepping over closers: a caret move, not an edit.
+            Some((edits, carets)) if edits.is_empty() => {
+                let _ = self.set_selections(carets, w, cx);
+            }
+            Some((edits, carets)) => {
+                if let Ok(change) = self.buffer.apply_selecting(edits, carets) {
+                    self.changed(change, w, cx);
+                }
+            }
+            None => {
+                let _ = self.insert(text, w, cx);
+            }
+        }
         self.marked = None;
         self.buffer.commit_composition();
         if text
@@ -931,17 +1018,12 @@ impl EntityInputHandler for CodeEditor {
             .rows
             .iter()
             .find(|row| r.start >= row.start && r.start <= row.start + row.source_len)?;
-        let a = row
-            .line
-            .x_for_index(row.display.to_display(r.start - row.start));
-        let b = row.line.x_for_index(
-            row.display
-                .to_display(r.end.min(row.start + row.source_len) - row.start),
-        );
-        Some(Bounds::new(
-            row.origin + point(a, px(0.)),
-            size((b - a).max(px(1.)), px(self.options.line_height)),
-        ))
+        let a = row.display.to_display(r.start - row.start);
+        let b = row
+            .display
+            .to_display(r.end.min(row.start + row.source_len) - row.start);
+        let span = *row.spans(a, b, false, self.options.line_height).first()?;
+        Some(Bounds::new(row.origin + span.origin, span.size))
     }
     fn selection_bounds_for_range(
         &mut self,
@@ -951,20 +1033,17 @@ impl EntityInputHandler for CodeEditor {
         _: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
         let range = self.byte_range(r);
+        let height = self.options.line_height;
         self.rows
             .iter()
-            .filter_map(|row| {
-                if range.end < row.start || range.start > row.start + row.source_len {
-                    return None;
-                }
+            .filter(|row| range.end >= row.start && range.start <= row.start + row.source_len)
+            .flat_map(|row| {
                 let a = range.start.saturating_sub(row.start).min(row.source_len);
                 let b = range.end.saturating_sub(row.start).min(row.source_len);
-                let left = row.line.x_for_index(row.display.to_display(a));
-                let right = row.line.x_for_index(row.display.to_display(b));
-                Some(Bounds::new(
-                    row.origin + point(left, px(0.)),
-                    size((right - left).max(px(1.)), px(self.options.line_height)),
-                ))
+                let (a, b) = (row.display.to_display(a), row.display.to_display(b));
+                row.spans(a, b, false, height)
+                    .into_iter()
+                    .map(|span| Bounds::new(row.origin + span.origin, span.size))
             })
             .collect()
     }

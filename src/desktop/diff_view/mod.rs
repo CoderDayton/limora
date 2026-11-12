@@ -67,7 +67,7 @@ impl DiffView {
         settings: &Settings,
         cx: &mut Context<Self>,
     ) -> Self {
-        let font = settings.terminal_font();
+        let font = settings.editor_font();
         let mut this = Self {
             cwd,
             source,
@@ -122,9 +122,9 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Follow the terminal font and the theme.
+    /// Follow the editor font and the theme.
     pub(super) fn restyle(&mut self, settings: &Settings, cx: &mut Context<Self>) {
-        let font = settings.terminal_font();
+        let font = settings.editor_font();
         self.font = (font.family, font.size, font.line_height);
         self.theme = editor_theme();
         self.list.reset(self.rows.len());

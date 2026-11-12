@@ -7,6 +7,75 @@ struct Tab {
     display: usize,
     width: usize,
 }
+/// Byte indices where a line `columns` wide wraps: after the last space
+/// that fits, else mid-word. Spaces at a break stay on the row before it.
+pub fn wrap_breaks(text: &str, columns: usize) -> Vec<usize> {
+    // Printable ASCII is a column a byte, so it skips grapheme segmentation.
+    if text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        return wrap_ascii(text.as_bytes(), columns);
+    }
+    wrap_graphemes(text, columns)
+}
+fn wrap_ascii(text: &[u8], columns: usize) -> Vec<usize> {
+    let columns = columns.max(1);
+    let mut breaks = Vec::new();
+    let (mut col, mut after_space) = (0usize, None::<(usize, usize)>);
+    for (at, &byte) in text.iter().enumerate() {
+        if byte != b' ' && col + 1 > columns && col > 0 {
+            match after_space.take() {
+                Some((byte, used)) => {
+                    breaks.push(byte);
+                    col -= used;
+                }
+                None => {
+                    breaks.push(at);
+                    col = 0;
+                }
+            }
+            if col + 1 > columns && col > 0 {
+                breaks.push(at);
+                col = 0;
+            }
+        }
+        col += 1;
+        if byte == b' ' {
+            after_space = Some((at + 1, col));
+        }
+    }
+    breaks
+}
+pub(crate) fn wrap_graphemes(text: &str, columns: usize) -> Vec<usize> {
+    let columns = columns.max(1);
+    let mut breaks = Vec::new();
+    // Columns used on this row; just after its last space, and the columns
+    // used up to there.
+    let (mut col, mut after_space) = (0usize, None::<(usize, usize)>);
+    for (at, g) in text.grapheme_indices(true) {
+        let width = g.width();
+        if g != " " && col + width > columns && col > 0 {
+            match after_space.take() {
+                Some((byte, used)) => {
+                    breaks.push(byte);
+                    col -= used;
+                }
+                None => {
+                    breaks.push(at);
+                    col = 0;
+                }
+            }
+            // A word wider than a row breaks mid-word.
+            if col + width > columns && col > 0 {
+                breaks.push(at);
+                col = 0;
+            }
+        }
+        col += width;
+        if g == " " {
+            after_space = Some((at + 1, col));
+        }
+    }
+    breaks
+}
 #[derive(Clone, Debug)]
 pub struct DisplayLine {
     pub text: String,
@@ -38,6 +107,30 @@ impl DisplayLine {
             tabs,
             source_len: source.len(),
         }
+    }
+    /// Where this line's wrapped rows start, as display indices after the
+    /// first row's 0; see [`wrap_breaks`].
+    pub fn wrap(&self, columns: usize) -> Vec<usize> {
+        wrap_breaks(&self.text, columns)
+    }
+    /// Display ranges of each space and tab, tabs marked true.
+    pub fn whitespace(&self) -> Vec<(std::ops::Range<usize>, bool)> {
+        let mut found = Vec::new();
+        let mut tabs = self.tabs.iter().peekable();
+        let bytes = self.text.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            if let Some(tab) = tabs.next_if(|tab| tab.display == at) {
+                found.push((at..at + tab.width, true));
+                at += tab.width;
+                continue;
+            }
+            if bytes[at] == b' ' {
+                found.push((at..at + 1, false));
+            }
+            at += 1;
+        }
+        found
     }
     pub fn estimated_bytes(&self) -> usize {
         self.text.capacity() + self.tabs.capacity() * std::mem::size_of::<Tab>()

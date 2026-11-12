@@ -21,6 +21,7 @@ mod panes;
 mod rename;
 mod revive;
 mod running;
+mod server_status;
 mod session_menu;
 mod sessions;
 mod settings_controls;
@@ -151,6 +152,14 @@ pub(super) struct Shell {
     pane_size: Option<Size>,
     snapshot: Snapshot,
     expanded: HashSet<PathBuf>,
+    /// The Files tree's scroll and the folder it shows; saved offsets per
+    /// folder in design pixels; an offset waiting for the tree's next
+    /// render, and the rem size it last drew at.
+    files_scroll: ScrollHandle,
+    files_scrolled_for: Option<PathBuf>,
+    files_offsets: std::collections::BTreeMap<PathBuf, f32>,
+    files_pending: std::cell::Cell<Option<f32>>,
+    files_rem: std::cell::Cell<gpui::Pixels>,
     /// Spaces shown as open cards besides the focused one, and the focused
     /// space when folded; any number can be open at once.
     unfolded: HashSet<PathBuf>,
@@ -247,6 +256,8 @@ pub(super) struct Shell {
     usage: Vec<crate::desktop::usage::Usage>,
     usage_loading: bool,
     usage_open: bool,
+    /// Where the language server menu opened, while it is open.
+    server_menu: Option<gpui::Point<gpui::Pixels>>,
     /// The sidebar's help menu is open.
     help_menu: bool,
     /// The Files panel's ⋯ menu is open.
@@ -361,6 +372,11 @@ impl Shell {
             pane_size: None,
             snapshot: Snapshot::default(),
             expanded: saved.expanded.into_iter().collect(),
+            files_scroll: ScrollHandle::new(),
+            files_scrolled_for: None,
+            files_offsets: saved.files_scroll,
+            files_pending: Default::default(),
+            files_rem: std::cell::Cell::new(gpui::px(theme::zoom::BASE)),
             sidebar: saved.sidebar,
             // "Open on launch" off starts with the panel closed.
             files: saved.files && settings.flag("files.open"),
@@ -434,6 +450,7 @@ impl Shell {
             usage: Vec::new(),
             usage_loading: false,
             usage_open: false,
+            server_menu: None,
             help_menu: false,
             files_menu: false,
             sidebar_menu: false,
@@ -483,6 +500,7 @@ impl Shell {
             sidebar_width: self.sidebar_width,
             files_width: self.files_width,
             expanded: self.expanded.iter().cloned().collect(),
+            files_scroll: self.files_offsets.clone(),
             unfolded: self.unfolded.iter().cloned().collect(),
             folded: self.folded.iter().cloned().collect(),
             seen: self.seen.clone().into_iter().collect(),
@@ -512,6 +530,7 @@ impl Shell {
                 self.places.insert(key.clone(), place);
             }
         }
+        self.remember_files_scroll();
         let tabs = &self.tabs;
         self.places
             .retain(|pane, _| tabs.iter().any(|tab| tab.contains(pane)));

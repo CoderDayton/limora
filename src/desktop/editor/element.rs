@@ -9,6 +9,7 @@ use super::{
         self, Blocks, Extent, Layout, MINI_CHAR, MINI_ROW, MINIMAP_MIN_TEXT, MINIMAP_WIDTH,
         SCROLLBAR_WIDTH, THUMB_ACTIVE, THUMB_REST,
     },
+    wrap::{WRAP_MAX_BYTES, WrapMap, line_source},
 };
 #[derive(Clone)]
 pub(crate) struct RowLayout {
@@ -20,6 +21,92 @@ pub(crate) struct RowLayout {
     pub line: ShapedLine,
     pub number: ShapedLine,
     pub origin: Point<Pixels>,
+    /// Where wrapped rows start, as display indices; empty unwrapped.
+    pub breaks: Vec<usize>,
+    /// The x each wrapped row starts at in `line`; the first is 0.
+    pub break_x: Vec<Pixels>,
+    /// The columns `breaks` were found for; `None` unwrapped.
+    pub wrapped_at: Option<usize>,
+}
+impl RowLayout {
+    /// Find where the line breaks at `columns`, or clear it unwrapped.
+    fn wrap_to(&mut self, columns: Option<usize>) {
+        self.wrapped_at = columns;
+        match columns {
+            Some(columns) => {
+                self.breaks = self.display.wrap(columns);
+                self.break_x = std::iter::once(px(0.))
+                    .chain(self.breaks.iter().map(|&b| self.line.x_for_index(b)))
+                    .collect();
+            }
+            None => {
+                self.breaks.clear();
+                self.break_x.clear();
+            }
+        }
+    }
+    /// Screen rows this line takes.
+    pub fn rows(&self) -> usize {
+        self.breaks.len() + 1
+    }
+    /// Which wrapped row a display index is drawn on.
+    pub fn row_of(&self, display: usize) -> usize {
+        self.breaks.partition_point(|&b| b <= display)
+    }
+    fn row_x(&self, row: usize) -> Pixels {
+        self.break_x.get(row).copied().unwrap_or_default()
+    }
+    /// Where a display index is drawn, from `origin`.
+    pub fn position(&self, display: usize, height: f32) -> Point<Pixels> {
+        let row = self.row_of(display);
+        point(
+            self.line.x_for_index(display) - self.row_x(row),
+            px(row as f32 * height),
+        )
+    }
+    /// The display index nearest a point given from `origin`.
+    pub fn index_at(&self, local: Point<Pixels>, height: f32) -> usize {
+        let row = ((f32::from(local.y) / height).floor().max(0.) as usize).min(self.rows() - 1);
+        let start = if row == 0 { 0 } else { self.breaks[row - 1] };
+        let index = self.line.closest_index_for_x(local.x + self.row_x(row));
+        match self.breaks.get(row) {
+            // Past a wrapped row's end: before its last character, which
+            // the next row's start would otherwise take.
+            Some(&end) => {
+                let mut last = end.saturating_sub(1).max(start);
+                while last > start && !self.line.text.is_char_boundary(last) {
+                    last -= 1;
+                }
+                index.clamp(start, last)
+            }
+            None => index.max(start),
+        }
+    }
+    /// Rectangles from `origin` covering display `a..b`, one per wrapped
+    /// row; `past_end` runs the last one on past the text.
+    pub fn spans(&self, a: usize, b: usize, past_end: bool, height: f32) -> Vec<Bounds<Pixels>> {
+        let (first, last) = (self.row_of(a), self.row_of(b));
+        (first..=last)
+            .map(|row| {
+                let left = if row == first {
+                    self.line.x_for_index(a)
+                } else {
+                    self.row_x(row)
+                };
+                let right = if row < last {
+                    self.line.x_for_index(self.breaks[row])
+                } else if past_end {
+                    self.line.width + px(8.)
+                } else {
+                    self.line.x_for_index(b)
+                };
+                Bounds::new(
+                    point(left - self.row_x(row), px(row as f32 * height)),
+                    size((right - left).max(px(1.)), px(height)),
+                )
+            })
+            .collect()
+    }
 }
 pub(crate) struct EditorElement {
     pub editor: Entity<CodeEditor>,
@@ -69,36 +156,84 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepaint {
-        self.editor.update(cx, |editor, _| {
+        self.editor.update(cx, |editor, editor_cx| {
             let height = editor.options.line_height;
             let count = editor.text().len_lines(LineType::LF);
-            let max_scroll =
-                (count as f32 * height - f32::from(bounds.size.height) + height).max(0.);
+            let viewport = f32::from(bounds.size.height);
+            let gutter = (count.max(1).ilog10() + 1) as f32 * editor.options.font_size * 0.65 + 24.;
+            let style = window.text_style();
+            let font = style.font();
+            let font_size = px(editor.options.font_size);
+            let columns =
+                (editor.options.word_wrap && editor.text().len() <= WRAP_MAX_BYTES).then(|| {
+                    // A cell's width as text is drawn; GPUI caches the shape.
+                    let probe = window.text_system().shape_line(
+                        "0000000000".into(),
+                        font_size,
+                        &[TextRun {
+                            len: 10,
+                            font: font.clone(),
+                            color: editor.options.theme.foreground,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    let em = f32::from(probe.width) / 10.;
+                    let width = f32::from(bounds.size.width) - gutter - SCROLLBAR_WIDTH - 12.;
+                    ((width / em.max(1.)).floor() as usize).max(8)
+                });
+            let columns = editor.sync_wrap(columns, editor_cx);
+            // Out of the editor while laying out, put back at the end.
+            let wrap_map = editor.wrap.take();
+            let wrap = wrap_map.as_ref();
+            let top = |row: usize| wrap.map_or(row, |w| w.top(row));
+            let total = wrap.map_or(count, WrapMap::total);
+            let max_scroll = (total as f32 * height - viewport + height).max(0.);
             editor.scroll_y = editor.scroll_y.min(max_scroll);
             let caret = editor.buffer.primary().head;
             let caret_row = editor.text().byte_to_line_idx(caret, LineType::LF);
             if editor.reveal {
-                let top = caret_row as f32 * height;
+                let sub = columns.map_or(0, |columns| {
+                    let start = editor.text().line_to_byte_idx(caret_row, LineType::LF);
+                    let source = line_source(
+                        editor.text(),
+                        caret_row,
+                        editor.options.max_rendered_line_bytes,
+                    );
+                    let display = DisplayLine::new(&source, editor.options.tab_size);
+                    let at = display.to_display(caret - start);
+                    display.wrap(columns).partition_point(|&b| b <= at)
+                });
+                let top = (top(caret_row) + sub) as f32 * height;
                 let bottom = top + height;
                 if top < editor.scroll_y {
                     editor.scroll_y = top;
                 }
-                if bottom > editor.scroll_y + f32::from(bounds.size.height) {
-                    editor.scroll_y = (bottom - f32::from(bounds.size.height)).max(0.);
+                if bottom > editor.scroll_y + viewport {
+                    editor.scroll_y = (bottom - viewport).max(0.);
                 }
             }
-            let first = (editor.scroll_y / height).floor().max(0.) as usize;
-            let visible = (f32::from(bounds.size.height) / height).ceil() as usize + 2;
-            editor.syntax.viewport(first..(first + visible).min(count));
-            let gutter = (count.max(1).ilog10() + 1) as f32 * editor.options.font_size * 0.65 + 24.;
+            let first_visual = (editor.scroll_y / height).floor().max(0.) as usize;
+            let first = wrap.map_or(first_visual, |w| w.locate(first_visual).0);
+            let bottom_visual = ((editor.scroll_y + viewport) / height).ceil() as usize + 1;
+            let mut end = first;
+            while end < count && top(end) <= bottom_visual {
+                end += 1;
+            }
+            editor.syntax.viewport(first..end);
             let free = f32::from(bounds.size.width) - gutter - SCROLLBAR_WIDTH - MINIMAP_WIDTH;
-            let show_minimap = editor.options.minimap && free >= MINIMAP_MIN_TEXT;
+            // The minimap draws whole lines, so it is hidden while wrapping.
+            let show_minimap =
+                columns.is_none() && editor.options.minimap && free >= MINIMAP_MIN_TEXT;
             let reserved = SCROLLBAR_WIDTH + if show_minimap { MINIMAP_WIDTH } else { 0. };
-            let style = window.text_style();
-            let font = style.font();
-            let font_size = px(editor.options.font_size);
+            if columns.is_some() {
+                editor.scroll_x = 0.;
+            }
+            let tops: Vec<usize> = (first..end).map(top).collect();
             let mut rows = vec![];
-            for row in first..(first + visible).min(count) {
+            for row in first..end {
                 let mut layout = if let Some(cached) = editor.cache.get(&row) {
                     editor.stats.shape_cache_hits += 1;
                     cached.clone()
@@ -224,6 +359,9 @@ impl Element for EditorElement {
                         line,
                         number,
                         origin: bounds.origin,
+                        breaks: Vec::new(),
+                        break_x: Vec::new(),
+                        wrapped_at: None,
                     };
                     editor.stats.shaped_lines += 1;
                     if weight <= editor.options.shaped_byte_limit {
@@ -243,11 +381,22 @@ impl Element for EditorElement {
                 };
                 layout.origin = point(
                     bounds.left() + px(gutter - editor.scroll_x),
-                    bounds.top() + px(row as f32 * height - editor.scroll_y),
+                    bounds.top() + px(tops[row - first] as f32 * height - editor.scroll_y),
                 );
+                // Found once per line and width, then kept with the layout.
+                if layout.wrapped_at != columns {
+                    layout.wrap_to(columns);
+                    if let Some(cached) = editor.cache.peek_mut(&row) {
+                        cached.breaks.clone_from(&layout.breaks);
+                        cached.break_x.clone_from(&layout.break_x);
+                        cached.wrapped_at = columns;
+                    }
+                }
                 rows.push(layout);
             }
+            editor.wrap = wrap_map;
             if editor.reveal
+                && columns.is_none()
                 && let Some(row) = rows.iter().find(|r| r.row == caret_row)
             {
                 let x = f32::from(
@@ -267,7 +416,7 @@ impl Element for EditorElement {
             }
             editor.reveal = false;
             let extent = Extent {
-                rows: count,
+                rows: total,
                 row_height: height,
                 viewport: f32::from(bounds.size.height),
                 scroll: editor.scroll_y,
@@ -281,7 +430,7 @@ impl Element for EditorElement {
             };
             let minimap = show_minimap.then(|| strip(reserved, MINIMAP_WIDTH));
             let minimap_lines = if show_minimap {
-                minimap_lines(editor, &extent, first..(first + visible).min(count))
+                minimap_lines(editor, &extent, first..end)
             } else {
                 Vec::new()
             };
@@ -320,6 +469,7 @@ impl Element for EditorElement {
         let height = editor.options.line_height;
         let focused = focus.is_focused(window);
         let caret_on = editor.caret_on;
+        let show_whitespace = editor.options.show_whitespace;
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
         window.handle_input(
@@ -346,7 +496,7 @@ impl Element for EditorElement {
                             size(
                                 (bounds.size.width - px(prepaint.gutter + prepaint.reserved))
                                     .max(px(0.)),
-                                px(height),
+                                px(height * row.rows() as f32),
                             ),
                         ),
                         theme.active_line,
@@ -391,15 +541,17 @@ impl Element for EditorElement {
                         for m in matches[first..].iter().take_while(|m| m.start <= row_end) {
                             let a = m.start.saturating_sub(row.start).min(row.source_len);
                             let b = m.end.saturating_sub(row.start).min(row.source_len);
-                            let left = row.line.x_for_index(row.display.to_display(a));
-                            let right = row.line.x_for_index(row.display.to_display(b));
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    row.origin + point(left, px(0.)),
-                                    size((right - left).max(px(2.)), px(height)),
-                                ),
-                                theme.search,
-                            ));
+                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
+                            for span in row.spans(a, b, false, height) {
+                                let width = span.size.width.max(px(2.));
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        row.origin + span.origin,
+                                        size(width, span.size.height),
+                                    ),
+                                    theme.search,
+                                ));
+                            }
                         }
                         for selection in &selections {
                             let range = selection.range();
@@ -411,41 +563,30 @@ impl Element for EditorElement {
                             }
                             let a = range.start.saturating_sub(row.start).min(row.source_len);
                             let b = range.end.saturating_sub(row.start).min(row.source_len);
-                            let left = row.line.x_for_index(row.display.to_display(a));
-                            let right = if range.end > row.start + row.source_len {
-                                row.line.width + px(8.)
-                            } else {
-                                row.line.x_for_index(row.display.to_display(b))
-                            };
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    row.origin + point(left, px(0.)),
-                                    size((right - left).max(px(1.)), px(height)),
-                                ),
-                                theme.selection,
-                            ));
+                            let past_end = range.end > row.start + row.source_len;
+                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
+                            for span in row.spans(a, b, past_end, height) {
+                                window.paint_quad(fill(
+                                    Bounds::new(row.origin + span.origin, span.size),
+                                    theme.selection,
+                                ));
+                            }
                         }
-                        let _ = row.line.paint(
-                            row.origin,
-                            px(height),
-                            TextAlign::Left,
-                            None,
-                            window,
-                            cx,
-                        );
+                        paint_line(row, height, text_bounds, window, cx);
+                        if show_whitespace {
+                            paint_whitespace(row, height, theme.muted.opacity(0.5), window);
+                        }
                         if focused && caret_on {
                             for selection in &selections {
                                 if selection.head >= row.start
                                     && selection.head <= row.start + row.source_len
                                 {
-                                    let x = row.line.x_for_index(
+                                    let at = row.position(
                                         row.display.to_display(selection.head - row.start),
+                                        height,
                                     );
                                     window.paint_quad(fill(
-                                        Bounds::new(
-                                            row.origin + point(x, px(0.)),
-                                            size(px(1.5), px(height)),
-                                        ),
+                                        Bounds::new(row.origin + at, size(px(1.5), px(height))),
                                         theme.caret,
                                     ));
                                 }
@@ -459,6 +600,78 @@ impl Element for EditorElement {
             paint_overview(self.editor.read(cx), &prepaint.minimap, &theme, window);
         });
         window.set_cursor_style(CursorStyle::Arrow, &prepaint.hitbox);
+    }
+}
+
+/// The line's text, each wrapped row drawn from its own part of it.
+fn paint_line(
+    row: &RowLayout,
+    height: f32,
+    text_bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if row.breaks.is_empty() {
+        let _ = row
+            .line
+            .paint(row.origin, px(height), TextAlign::Left, None, window, cx);
+        return;
+    }
+    for (index, &x) in row.break_x.iter().enumerate() {
+        let y = row.origin.y + px(index as f32 * height);
+        // Up to where the next row starts; the last runs to the edge.
+        let width = match row.break_x.get(index + 1) {
+            Some(&next) => row.origin.x + (next - x) - text_bounds.left(),
+            None => text_bounds.size.width,
+        };
+        let band = Bounds::new(point(text_bounds.left(), y), size(width, px(height)));
+        window.with_content_mask(Some(ContentMask { bounds: band }), |window| {
+            let origin = point(row.origin.x - x, y);
+            let _ = row
+                .line
+                .paint(origin, px(height), TextAlign::Left, None, window, cx);
+        });
+    }
+}
+
+/// A dot in each space and an arrow across each tab.
+fn paint_whitespace(row: &RowLayout, height: f32, colour: Hsla, window: &mut Window) {
+    let middle = height / 2.;
+    for (range, tab) in row.display.whitespace() {
+        let at = row.position(range.start, height);
+        let width = f32::from(row.line.x_for_index(range.end) - row.line.x_for_index(range.start));
+        let (left, right) = (f32::from(at.x), f32::from(at.x) + width);
+        let middle = f32::from(at.y) + middle;
+        let mark = if tab {
+            let (start, end) = (left + 2., (right - 2.).max(left + 3.));
+            Bounds::new(
+                point(px(start), px(middle - 0.5)),
+                size(px(end - start), px(1.)),
+            )
+        } else {
+            let centre = (left + right) / 2.;
+            Bounds::new(
+                point(px(centre - 1.), px(middle - 1.)),
+                size(px(2.), px(2.)),
+            )
+        };
+        window.paint_quad(fill(
+            Bounds::new(row.origin + mark.origin, mark.size),
+            colour,
+        ));
+        if tab {
+            // The arrow's head, at its right end.
+            let tip = right - 2.;
+            for (dx, dy) in [(-2., -2.), (-2., 1.), (-1., -1.), (-1., 0.)] {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        row.origin + point(px(tip + dx), px(middle + dy)),
+                        size(px(1.), px(1.)),
+                    ),
+                    colour,
+                ));
+            }
+        }
     }
 }
 

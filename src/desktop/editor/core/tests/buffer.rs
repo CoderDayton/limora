@@ -29,6 +29,25 @@ fn atomic_edits_and_undo_restore_document_and_selection() {
     assert_eq!(b.text().to_string(), before);
 }
 #[test]
+fn redo_brings_back_the_selections_an_edit_chose() {
+    let mut b = Buffer::new("abc");
+    b.set_selections(vec![Selection { anchor: 0, head: 3 }])
+        .unwrap();
+    // Wrapped in brackets, with the word still selected inside them.
+    let inside = vec![Selection { anchor: 1, head: 4 }];
+    b.apply_selecting(vec![(0..0, "[".into()), (3..3, "]".into())], inside.clone())
+        .unwrap();
+    assert_eq!(b.text().to_string(), "[abc]");
+    assert_eq!(b.selections(), inside.as_slice());
+    b.undo().unwrap();
+    assert_eq!(
+        b.selections(),
+        [Selection { anchor: 0, head: 3 }].as_slice()
+    );
+    b.redo().unwrap();
+    assert_eq!(b.selections(), inside.as_slice());
+}
+#[test]
 fn grapheme_cursor_handles_combining_emoji_and_rope_chunk_boundaries() {
     let text = format!("{}e\u{301}👩‍💻\r\nZ", "a".repeat(4095));
     let b = Buffer::new(&text);
@@ -67,6 +86,36 @@ fn tab_display_roundtrips_boundaries() {
         assert_eq!(line.to_source(line.to_display(i)), i);
     }
     assert_eq!(line.text, "a   😃  x");
+}
+#[test]
+fn lines_wrap_after_spaces_and_split_long_words() {
+    use crate::desktop::editor::core::display::wrap_breaks;
+    let rows = |text: &str, columns| {
+        let mut rows = vec![];
+        let mut start = 0;
+        for at in wrap_breaks(text, columns).into_iter().chain([text.len()]) {
+            rows.push(text[start..at].to_owned());
+            start = at;
+        }
+        rows
+    };
+    assert_eq!(rows("short", 10), ["short"]);
+    assert_eq!(rows("one two three", 8), ["one two ", "three"]);
+    // Spaces past the edge stay on the row they end.
+    assert_eq!(rows("ab      cd", 4), ["ab      ", "cd"]);
+    assert_eq!(rows("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    assert_eq!(rows("a bcdefghij", 4), ["a ", "bcde", "fghi", "j"]);
+    // Wide characters take two columns.
+    assert_eq!(rows("日本語", 4), ["日本", "語"]);
+}
+#[test]
+fn whitespace_lists_spaces_and_whole_tabs() {
+    let line = DisplayLine::new("\ta b\t", 4);
+    assert_eq!(line.text, "    a b ");
+    assert_eq!(
+        line.whitespace(),
+        vec![(0..4, true), (5..6, false), (7..8, true)]
+    );
 }
 #[test]
 fn diagnostic_interval_index_matches_linear_oracle() {

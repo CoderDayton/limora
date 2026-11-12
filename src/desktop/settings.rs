@@ -124,6 +124,22 @@ pub(super) struct TerminalFont {
     pub contrast: f32,
 }
 
+/// How the built-in editor draws text, from the Editor settings. Each
+/// part follows the terminal until it is set on its own.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct EditorFont {
+    pub family: String,
+    pub size: f32,
+    pub line_height: f32,
+    /// Columns a tab takes, and spaces the Tab key inserts.
+    pub tab_size: usize,
+    pub blink: bool,
+    /// Indent with tabs rather than spaces.
+    pub hard_tabs: bool,
+    pub show_whitespace: bool,
+    pub word_wrap: bool,
+}
+
 impl TerminalFont {
     /// The regular face, ready to shape with.
     pub fn font(&self) -> gpui::Font {
@@ -344,6 +360,38 @@ impl Settings {
         }
     }
 
+    /// Everything that decides how the editor draws text.
+    pub fn editor_font(&self) -> EditorFont {
+        let terminal = self.terminal_font();
+        let family = match self.text("editor.font").as_str() {
+            "" | catalog::SAME_AS_TERMINAL => terminal.family.clone(),
+            "System monospace" => super::theme::TERMINAL.to_owned(),
+            family => family.to_owned(),
+        };
+        // A size the user set counts at the screen's default zoom, as the
+        // terminal's does.
+        let size = match self.text("editor.font_size").parse::<f32>() {
+            Ok(size) => (size * self.ui_zoom() / zoom::clamp(self.screen))
+                .round()
+                .clamp(TERMINAL_FONT_MIN, TERMINAL_FONT_MAX),
+            Err(_) => terminal.size,
+        };
+        EditorFont {
+            family,
+            size,
+            line_height: (size * self.number("terminal.line_height", 1.3)).round(),
+            tab_size: self.text("editor.tab_size").parse().unwrap_or(4),
+            blink: match self.text("editor.blink").as_str() {
+                "on" => true,
+                "off" => false,
+                _ => terminal.blink,
+            },
+            hard_tabs: self.text("editor.indent") == "tabs",
+            show_whitespace: self.flag("editor.show_whitespace"),
+            word_wrap: self.flag("editor.word_wrap"),
+        }
+    }
+
     /// Every preference back to its default, zoom and font size included.
     pub fn reset_prefs(&mut self) {
         self.prefs.clear();
@@ -500,6 +548,35 @@ mod tests {
         let before = settings.clone();
         settings.step_terminal_font(Some(1.));
         assert!(settings == before);
+    }
+
+    #[test]
+    fn the_editor_follows_the_terminal_until_set_apart() {
+        let set = |settings: &mut Settings, key: &str, value: Value| {
+            settings.set_pref(catalog::item(key).expect(key), Some(value));
+        };
+        let mut settings = Settings::default();
+        settings.set_ui_zoom(Some(1.25));
+        let (terminal, editor) = (settings.terminal_font(), settings.editor_font());
+        assert_eq!(editor.family, terminal.family);
+        assert_eq!(editor.size, terminal.size);
+        assert_eq!(editor.line_height, terminal.line_height);
+        assert_eq!(editor.tab_size, 4);
+        assert!(editor.blink);
+        set(&mut settings, "terminal.cursor_blink", false.into());
+        assert!(!settings.editor_font().blink, "blink follows the terminal");
+
+        set(&mut settings, "editor.font", "Fira Code".into());
+        set(&mut settings, "editor.font_size", "14".into());
+        set(&mut settings, "editor.tab_size", "2".into());
+        set(&mut settings, "editor.blink", "on".into());
+        let editor = settings.editor_font();
+        assert_eq!(editor.family, "Fira Code");
+        // A chosen size counts at the screen's default zoom, as the terminal's does.
+        assert_eq!(editor.size, (14. * 1.25_f32).round());
+        assert_eq!(editor.line_height, (editor.size * 1.3).round());
+        assert_eq!(editor.tab_size, 2);
+        assert!(editor.blink);
     }
 
     #[test]

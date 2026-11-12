@@ -230,6 +230,7 @@ impl Shell {
             self.space_git.insert(path, git);
         }
         self.snapshot = snapshot;
+        self.follow_files_folder();
         self.note_exited_programs();
         // A session id from the command line becomes its selector.
         if let Some((space, session)) = self.snapshot.session(&self.focus) {

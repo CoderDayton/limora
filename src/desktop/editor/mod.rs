@@ -8,9 +8,10 @@ mod language_server;
 mod overview;
 mod theme;
 mod view;
+mod wrap;
 
 pub use input::init;
-pub use language_server::{ServerConfig, ServerStatus};
+pub use language_server::{ServerConfig, ServerInfo, ServerStatus};
 pub use theme::*;
 pub use view::*;
 
