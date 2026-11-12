@@ -7,7 +7,7 @@ use super::{
 };
 use crate::desktop::{
     PaneCommand,
-    components::{dot, glyph, line, spinner, zpx},
+    components::{SNAPPY, dot, glyph, line, spinner, zpx},
     diff_view,
     git_diff::Source,
     paths,
@@ -15,14 +15,19 @@ use crate::desktop::{
     workspace::State,
 };
 use gpui::{
-    AnyElement, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, Hsla,
+    AnimationExt, AnyElement, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
+    SpringAnimation, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    relative,
 };
 
 /// Space around and between panes.
 const INSET: f32 = 3.;
 const HEADER: f32 = 34.;
+/// The side of a header button.
+const HEAD_BUTTON: f32 = 26.;
+/// The width the four header buttons take with their gaps and padding.
+const HEAD_BUTTONS: f32 = 6. + 4. * HEAD_BUTTON + 3. * 4.;
 /// The scroll bar under scrolling panes: its row's height.
 const BAR: f32 = 16.;
 
@@ -600,29 +605,51 @@ impl Shell {
                 session.filter(|s| s.state != State::Live),
                 |head, session| head.child(dot(state_tint(session.state))),
             )
-            .when(working, |head| {
-                head.child(spinner(
-                    SharedString::from(format!("working-{selector}")),
-                    16.,
-                    color(theme::WARM),
-                ))
-            })
-            .children(notice.map(|(label, tint)| {
-                div()
-                    .flex_none()
-                    .px(zpx(8.))
-                    .py(zpx(2.))
-                    .rounded(zpx(6.))
-                    .bg(tint.opacity(0.16))
-                    .text_color(tint)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(label)
-            }))
             .child(
                 self.head_buttons(selector, cx)
                     .opacity(0.)
-                    .group_hover(group, |buttons| buttons.opacity(1.)),
+                    .group_hover(group.clone(), |buttons| buttons.opacity(1.)),
             )
+            .on_hover(super::sidebar::row_hover_listener(group.clone(), cx))
+            // What the agent is doing, last so it draws over the buttons'
+            // fade. It steps left of the buttons while the pointer is on the
+            // header. The spinner's box is a header button's, which rests it
+            // where the close button shows.
+            .when(working || notice.is_some(), |head| {
+                let over = self.row_hover.as_ref() == Some(&group);
+                head.child(
+                    div()
+                        .relative()
+                        .h(zpx(HEAD_BUTTON))
+                        .flex_none()
+                        .pl(zpx(6.))
+                        .when(!working, |status| status.pr(zpx(5.)))
+                        .flex()
+                        .items_center()
+                        .gap(zpx(4.))
+                        .bg(self.center_fill())
+                        .children(notice.map(|(label, tint)| state_pill(label, tint)))
+                        .when(working, |status| {
+                            status.child(
+                                div()
+                                    .size(zpx(HEAD_BUTTON))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(spinner(
+                                        SharedString::from(format!("working-{selector}")),
+                                        crate::desktop::components::WORKING,
+                                        color(theme::WARM),
+                                    )),
+                            )
+                        })
+                        .with_spring(
+                            SharedString::from(format!("working-slide-{selector}")),
+                            SpringAnimation::new(SNAPPY).to(over),
+                            |status, phase| status.right(zpx(HEAD_BUTTONS * phase.0)),
+                        ),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.open(open.clone(), window, cx)))
             .when(self.renaming.is_none(), |head| {
                 head.on_drag(dragged, move |dragged, _, _, cx| {
@@ -706,7 +733,7 @@ impl Shell {
         let pane = selector.to_owned();
         div()
             .id(SharedString::from(format!("pane-{name}-{selector}")))
-            .size(zpx(26.))
+            .size(zpx(HEAD_BUTTON))
             .flex_none()
             .rounded(zpx(7.))
             .flex()
@@ -948,6 +975,28 @@ impl Shell {
 
 /// A folder from most to least detailed: `~/a/b/limora`, `…/b/limora`,
 /// `limora`.
+/// What an agent wants of the user, as a pill in its tint: a light, then
+/// the words.
+fn state_pill(label: String, tint: Hsla) -> Div {
+    div()
+        .flex_none()
+        .h(zpx(20.))
+        .pl(zpx(7.))
+        .pr(zpx(9.))
+        .flex()
+        .items_center()
+        .gap(zpx(6.))
+        .rounded_full()
+        .bg(tint.opacity(0.12))
+        .border(line())
+        .border_color(tint.opacity(0.28))
+        .text_size(zpx(size::LABEL - 1.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(tint)
+        .child(dot(tint).size(zpx(6.)))
+        .child(label)
+}
+
 fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars

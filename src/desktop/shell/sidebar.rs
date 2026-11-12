@@ -63,7 +63,7 @@ fn row_tint() -> Hsla {
 }
 
 /// Marks the row `key` as under the pointer, so its fill can ease in.
-fn row_hover_listener(
+pub(super) fn row_hover_listener(
     key: SharedString,
     cx: &mut Context<Shell>,
 ) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
@@ -359,14 +359,18 @@ impl Shell {
             .group(group.clone())
             .relative()
             .h(zpx(size::SPACE_ROW))
-            .pl(zpx(10.))
-            .pr(zpx(6.))
+            .my(zpx(4.))
+            .pl(zpx(12.))
+            .pr(zpx(10.))
             .flex()
             .items_center()
             .gap(zpx(12.))
-            .rounded(zpx(size::CONTROL_RADIUS))
+            // The open card's surface, so a closed space reads as one too.
+            .rounded(zpx(size::RADIUS))
+            .bg(color(theme::RAISED))
+            .border(line())
+            .border_color(color(theme::BORDER).opacity(0.6))
             .cursor_pointer()
-            .when(selected, |row| row.bg(color(theme::RAISED)))
             .child(self.hover_layer(
                 &group,
                 // The open row is already lit, so it only steps up a little.
@@ -803,8 +807,12 @@ impl Shell {
             )
             .children(light.map(|tint| {
                 if working {
-                    spinner(SharedString::from(format!("working-{selector}")), 14., tint)
-                        .into_any_element()
+                    spinner(
+                        SharedString::from(format!("working-{selector}")),
+                        crate::desktop::components::WORKING,
+                        tint,
+                    )
+                    .into_any_element()
                 } else {
                     dot(tint).size(zpx(8.)).into_any_element()
                 }

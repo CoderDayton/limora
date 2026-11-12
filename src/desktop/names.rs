@@ -70,9 +70,25 @@ pub(super) fn without_folder<'a>(title: &'a str, cwd: &Path) -> &'a str {
         .unwrap_or(title)
 }
 
+/// A title without the braille spinner frame Codex turns at its start: the
+/// row has its own spinner, and a title that changes ten times a second
+/// redraws the chrome as often.
+pub(super) fn without_spinner(title: &str) -> &str {
+    title.trim_start_matches(|ch: char| {
+        ('\u{2800}'..='\u{28ff}').contains(&ch) || ch.is_whitespace()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turning_braille_frame_is_cut_from_titles() {
+        assert_eq!(without_spinner("⠹ Fix tests"), "Fix tests");
+        assert_eq!(without_spinner("⠼"), "");
+        assert_eq!(without_spinner("Fix ⠹ tests"), "Fix ⠹ tests");
+    }
 
     #[test]
     fn the_folder_is_cut_from_agent_titles() {

@@ -46,6 +46,9 @@ pub(crate) fn chevron(id: impl Into<gpui::ElementId>, open: bool, tint: Hsla) ->
     )
 }
 
+/// The side of the spinner that marks a working agent, wherever it shows.
+pub(crate) const WORKING: f32 = 16.;
+
 /// An arc that turns while something is going on.
 pub(crate) fn spinner(id: impl Into<gpui::ElementId>, side: f32, tint: Hsla) -> impl IntoElement {
     svg()

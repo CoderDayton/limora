@@ -616,7 +616,11 @@ impl Shell {
             }
             this.see_focus(window, cx);
             this.share_size(terminal.read(cx).size(), cx);
-            let status = terminal.read(cx).status();
+            let mut status = terminal.read(cx).status();
+            // Codex turns a spinner in its title; the chrome must not follow.
+            if let Some(title) = &mut status.title {
+                *title = names::without_spinner(title).to_owned();
+            }
             if status != this.status {
                 if let Some(title) = &status.title {
                     this.titles.insert(this.focus.clone(), title.clone());
@@ -690,6 +694,7 @@ impl Shell {
         let Some(title) = view.read(cx).title() else {
             return;
         };
+        let title = names::without_spinner(&title).to_owned();
         let selector = match self.panes.get(key) {
             Some(pane) if &pane.view == view => Some(key.to_owned()),
             _ => self.selector_of(view),
