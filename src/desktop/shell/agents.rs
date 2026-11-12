@@ -163,15 +163,15 @@ impl Shell {
 
     /// The freshest records for `session`: its pane's heartbeat while one is
     /// attached, else the last refresh.
-    fn records<'a>(&'a self, session: &'a Session, cx: &'a App) -> &'a Records {
+    fn records<'a>(&'a self, session: &'a Session) -> &'a Records {
         self.panes
             .get(&session.selector)
-            .map_or(&session.status, |pane| pane.view.read(cx).agent_status())
+            .map_or(&session.status, |pane| &pane.status)
     }
 
-    pub(super) fn agent(&self, session: &Session, cx: &App) -> Option<Agent> {
+    pub(super) fn agent(&self, session: &Session, _: &App) -> Option<Agent> {
         let seen = self.seen.get(&session.selector).copied().unwrap_or(0);
-        Agent::of(self.records(session, cx), seen)
+        Agent::of(self.records(session), seen)
     }
 
     /// Every session with an agent, most urgent first.

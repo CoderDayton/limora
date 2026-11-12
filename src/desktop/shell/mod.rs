@@ -94,11 +94,20 @@ struct Pane {
     status: crate::terminal::status::Records,
     /// When the pane opened, in Unix milliseconds: older records never chime.
     opened: u64,
+    /// The view's focus and whether its first frame is out, kept here
+    /// because the chrome reading the view would be built again with
+    /// every frame the terminal draws.
+    focus: FocusHandle,
+    revealed: bool,
     _subscriptions: [Subscription; 3],
 }
 
 impl Pane {
-    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 3]) -> Self {
+    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 3], cx: &gpui::App) -> Self {
+        let (focus, revealed) = {
+            let terminal = view.read(cx);
+            (terminal.focus.clone(), terminal.revealed())
+        };
         let opened = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
@@ -106,6 +115,8 @@ impl Pane {
             view,
             status: Default::default(),
             opened,
+            focus,
+            revealed,
             _subscriptions: subscriptions,
         }
     }
@@ -329,7 +340,10 @@ impl Shell {
                 this.writer.flush();
             }),
         ];
-        let panes = HashMap::from([(focus.clone(), Pane::new(terminal.clone(), subscriptions))]);
+        let panes = HashMap::from([(
+            focus.clone(),
+            Pane::new(terminal.clone(), subscriptions, cx),
+        )]);
         let mut shell = Self {
             root,
             focus,
@@ -598,6 +612,13 @@ impl Shell {
         // pane's status, and hidden panes follow its size.
         let key = selector.to_owned();
         let observe = cx.observe_in(&terminal, window, move |this, terminal, window, cx| {
+            let revealed = terminal.read(cx).revealed();
+            if let Some(pane) = this.panes.get_mut(&key)
+                && pane.revealed != revealed
+            {
+                pane.revealed = revealed;
+                cx.notify();
+            }
             let records = terminal.read(cx).agent_status();
             if let Some(pane) = this.panes.get_mut(&key)
                 && pane.status != *records
@@ -704,10 +725,15 @@ impl Shell {
 
     /// Whether the visible terminal has keyboard focus.
     fn terminal_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.terminal
-            .as_ref()
-            .is_some_and(|terminal| terminal.read(cx).focused(window))
+        self.shown()
+            .is_some_and(|pane| pane.focus.is_focused(window))
             || self.file_focused(window, cx)
+    }
+
+    /// The visible terminal's pane.
+    fn shown(&self) -> Option<&Pane> {
+        let terminal = self.terminal.as_ref()?;
+        self.panes.values().find(|pane| &pane.view == terminal)
     }
 
     fn current_space(&self) -> Option<&Space> {

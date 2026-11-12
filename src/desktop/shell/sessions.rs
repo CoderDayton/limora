@@ -413,7 +413,7 @@ impl Shell {
             None => {
                 let (view, subscriptions) =
                     Self::attach(&self.root, selector, &self.settings, window, cx);
-                let pane = Pane::new(view.clone(), subscriptions);
+                let pane = Pane::new(view.clone(), subscriptions, cx);
                 self.panes.insert(selector.to_owned(), pane);
                 view
             }

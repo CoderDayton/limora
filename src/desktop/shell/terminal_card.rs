@@ -44,7 +44,7 @@ impl Shell {
         let tab = self.active_tab().map(|index| &self.tabs[index]);
         // A file pane draws at once; a terminal waits for its first frame.
         let revealed = match &self.terminal {
-            Some(terminal) => Some(terminal.read(cx).revealed()),
+            Some(_) => Some(self.shown().is_some_and(|pane| pane.revealed)),
             None => self.editors.contains_key(&self.focus).then_some(true),
         };
         let pane = match (revealed, tab) {
