@@ -113,7 +113,13 @@ impl Shell {
                     .filter_map(|at| shown.get(at).copied())
                     .filter_map(|index| {
                         let entry = this.snapshot.files.get(index)?.clone();
-                        Some(this.file_row(index, &entry, cx))
+                        Some(
+                            div()
+                                .w_full()
+                                .px(zpx(6.))
+                                .child(this.file_row(index, &entry, cx))
+                                .into_any_element(),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
@@ -493,7 +499,7 @@ impl Shell {
         let row = div()
             .id(("file", index))
             .h(zpx(size::ROW))
-            .mx(zpx(6.))
+            .w_full()
             .pl(zpx(10. + entry.depth as f32 * size::INDENT))
             .pr(zpx(10.))
             .flex()
