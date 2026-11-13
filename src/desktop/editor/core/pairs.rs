@@ -60,6 +60,26 @@ fn missing_closer(text: &Rope, byte: usize, open: char, close: char) -> bool {
     opens > closes
 }
 
+fn ends_string(text: &Rope, byte: usize, quote: char) -> bool {
+    let row = text.byte_to_line_idx(byte, LineType::LF);
+    let start = text.line_to_byte_idx(row, LineType::LF);
+    if byte - start > COUNT_MAX {
+        return false;
+    }
+    let mut open = false;
+    let mut escaped = false;
+    for ch in text.slice(start..byte).chars() {
+        match ch {
+            '\\' if !escaped => escaped = true,
+            ch => {
+                open ^= ch == quote && !escaped;
+                escaped = false;
+            }
+        }
+    }
+    open
+}
+
 fn act(text: &Rope, selection: Selection, typed: char) -> Act {
     let range = selection.range();
     let next = after(text, range.end);
@@ -79,7 +99,11 @@ fn act(text: &Rope, selection: Selection, typed: char) -> Act {
     }
     // Only before nothing, space or a closer, so typing in front of a word
     // stays plain; a quote also not after a word character (it's, x').
-    let free = next.is_none_or(|c| c.is_whitespace() || ")]},;".contains(c));
+    let free = next.is_none_or(|c| {
+        c.is_whitespace()
+            || ")]},;".contains(c)
+            || (is_quote(c) && !is_quote(typed) && ends_string(text, range.start, c))
+    });
     let word = before(text, range.start).is_some_and(|c| c.is_alphanumeric() || c == '_');
     if free && !(is_quote(typed) && word) {
         Act::Pair(typed, close)
@@ -206,6 +230,19 @@ mod tests {
             run("(\nf()", &[(4, 4)], ')'),
             Some(("(\nf()".into(), vec![(5, 5)]))
         );
+    }
+
+    #[test]
+    fn brackets_pair_before_the_quote_that_ends_their_string() {
+        assert_eq!(
+            run("k = \"\"", &[(5, 5)], '('),
+            Some(("k = \"()\"".into(), vec![(6, 6)]))
+        );
+        assert_eq!(
+            run("k = 'ab '", &[(8, 8)], '['),
+            Some(("k = 'ab []'".into(), vec![(9, 9)]))
+        );
+        assert!(run("k = \"a\"", &[(4, 4)], '(').is_none());
     }
 
     #[test]
