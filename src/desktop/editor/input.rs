@@ -1,5 +1,5 @@
 use super::{
-    CodeEditor,
+    CodeEditor, EditorEvent,
     core::{LineType, buffer::Selection, motion, pairs},
     overview::Drag as ScrollDrag,
 };
@@ -766,6 +766,10 @@ impl CodeEditor {
         let _ = self.buffer.set_selections(selections);
         self.preferred_x = None;
         self.notify_selection(w, cx);
+        if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && e.click_count == 1 {
+            self.dragging = false;
+            cx.emit(EditorEvent::Follow { byte });
+        }
     }
     pub(crate) fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.dragging = false;
@@ -823,6 +827,8 @@ impl CodeEditor {
             return;
         }
         let over = self.overview.is_some_and(|o| o.contains(e.position));
+        let linking = e.modifiers.control && !self.dragging && !over;
+        self.point_link(linking.then_some(e.position), cx);
         if over != self.overview_hover {
             self.overview_hover = over;
             cx.notify();

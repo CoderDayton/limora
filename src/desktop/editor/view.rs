@@ -11,7 +11,9 @@ use super::{
 };
 use gpui::{prelude::*, *};
 use lru::LruCache;
-use std::{num::NonZeroUsize, ops::Range, sync::Arc, time::Duration};
+use std::{num::NonZeroUsize, ops::Range, rc::Rc, sync::Arc, time::Duration};
+
+pub type LinkFinder = Rc<dyn Fn(&str, usize) -> Option<Range<usize>>>;
 
 /// Half a caret blink.
 const BLINK: Duration = Duration::from_millis(530);
@@ -79,6 +81,7 @@ pub struct Picture {
 pub enum EditorEvent {
     Changed { revision: u64 },
     Definition(Vec<lsp_types::LocationLink>),
+    Follow { byte: usize },
     ServerStatus(ServerStatus),
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -121,6 +124,8 @@ pub struct CodeEditor {
     pub(crate) completion_start: usize,
     pub(crate) hover: Option<String>,
     pub(crate) hover_byte: Option<usize>,
+    pub(crate) link: Option<Range<usize>>,
+    link_finder: Option<LinkFinder>,
     /// Language server tasks; reconnecting drops them all.
     pub(crate) tasks: Vec<Task<()>>,
     /// Repaints as highlighting arrives; kept apart from `tasks`.
@@ -198,6 +203,8 @@ impl CodeEditor {
             completion_start: 0,
             hover: None,
             hover_byte: None,
+            link: None,
+            link_finder: None,
             tasks: Vec::new(),
             _syntax_task: syntax_task,
             completion_task: None,
@@ -615,6 +622,30 @@ impl CodeEditor {
         let at = row.position(row.display.to_display(caret - row.start), height);
         Some(Bounds::new(row.origin + at, size(px(1.5), px(height))))
     }
+    pub fn set_link_finder(&mut self, finder: LinkFinder) {
+        self.link_finder = Some(finder);
+    }
+
+    pub(crate) fn point_link(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let link = at.zip(self.link_finder.clone()).and_then(|(at, finder)| {
+            let text = self.text();
+            let byte = self.point_to_byte(at).min(text.len());
+            let row = text.byte_to_line_idx(byte, LineType::LF);
+            let start = text.line_to_byte_idx(row, LineType::LF);
+            let line: String = text.line(row, LineType::LF).chars().collect();
+            let first = text.byte_to_char_idx(start);
+            let chars = finder(&line, text.byte_to_char_idx(byte) - first)?;
+            Some(
+                text.char_to_byte_idx(first + chars.start)
+                    ..text.char_to_byte_idx(first + chars.end),
+            )
+        });
+        if link != self.link {
+            self.link = link;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn point_to_byte(&self, p: Point<Pixels>) -> usize {
         let Some(bounds) = self.bounds else {
             return 0;
@@ -707,7 +738,11 @@ impl Render for CodeEditor {
             .overflow_hidden()
             .key_context("FastCodeEditor")
             .track_focus(&self.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(if self.link.is_some() {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            })
             .bg(self.options.theme.background)
             .font_family(self.options.font_family.clone())
             .text_size(px(self.options.font_size))

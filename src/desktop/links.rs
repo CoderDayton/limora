@@ -187,6 +187,40 @@ pub(super) fn hyperlink(frame: &Frame, row: usize, col: usize) -> Option<Hovered
     })
 }
 
+pub(super) fn in_source(
+    line: &str,
+    at: usize,
+    dir: &Path,
+) -> Option<(std::ops::Range<usize>, Target)> {
+    let found = find(line)
+        .into_iter()
+        .find(|found| (found.start..found.end).contains(&at))?;
+    let chars = found.start..found.end;
+    let target = match found.kind {
+        Kind::Url(url) => Target::Url(url),
+        Kind::Path { text, line, column } => {
+            let path = resolve(&text, Some(dir)).or_else(|| {
+                dir.ancestors().take(SOURCE_DEPTH).find_map(|folder| {
+                    ["", "include", "src"]
+                        .iter()
+                        .find_map(|sub| resolve(&text, Some(&folder.join(sub))))
+                })
+            })?;
+            Target::File { path, line, column }
+        }
+    };
+    Some((chars, target))
+}
+
+const SOURCE_DEPTH: usize = 8;
+
+pub(super) fn file_of_uri(uri: &str) -> Option<PathBuf> {
+    match Target::of_uri(uri)? {
+        Target::File { path, .. } => Some(path),
+        Target::Url(_) => None,
+    }
+}
+
 /// A candidate in a line, as char indices `start..end`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Found {
@@ -332,6 +366,46 @@ pub(super) fn resolve(text: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_paths_resolve_beside_the_file_or_from_a_folder_above() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("src/webview");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(root.path().join("include/nightcap"))?;
+        std::fs::write(dir.join("near.h"), "")?;
+        std::fs::write(root.path().join("include/nightcap/far.h"), "")?;
+        let file = |chars, path: PathBuf| {
+            Some((
+                chars,
+                Target::File {
+                    path,
+                    line: None,
+                    column: None,
+                },
+            ))
+        };
+        let far = root.path().join("include/nightcap/far.h");
+        assert_eq!(
+            in_source("#include \"near.h\"", 12, &dir),
+            file(10..16, dir.join("near.h"))
+        );
+        assert_eq!(
+            in_source("#include \"nightcap/far.h\"", 20, &dir),
+            file(10..24, far.clone())
+        );
+        assert_eq!(
+            in_source("#include \"nightcap/far.h\"", 20, root.path()),
+            file(10..24, far)
+        );
+        assert_eq!(in_source("#include \"near.h\"", 3, &dir), None);
+        assert_eq!(in_source("#include \"gone.h\"", 12, &dir), None);
+        assert_eq!(
+            in_source("// see https://a.io/x", 12, &dir),
+            Some((7..21, Target::Url("https://a.io/x".into())))
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_line_is_scanned_once_for_every_link_on_it() -> anyhow::Result<()> {

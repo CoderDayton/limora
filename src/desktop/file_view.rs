@@ -1,7 +1,7 @@
 //! A file open in a tab: the code editor over the file's text, saving with
 //! Ctrl+S, an unsaved marker, and reloading when the file changes on disk.
 use super::{
-    PaneCommand,
+    OpenFile, PaneCommand,
     components::{empty, line, modal_button, zpx},
     editor::{
         CodeEditor, EditorEvent, EditorOptions, EditorTheme, ServerConfig, ServerInfo,
@@ -9,6 +9,7 @@ use super::{
     },
     input::{close_pane, cycle_pane, pane_command, zoom_command},
     language_servers,
+    links::{self, Target},
     settings::Settings,
     theme::{self, color, icon, size},
 };
@@ -105,6 +106,8 @@ impl EventEmitter<PaneCommand> for FileView {}
 pub(super) struct Dirtied;
 
 impl EventEmitter<Dirtied> for FileView {}
+
+impl EventEmitter<OpenFile> for FileView {}
 
 impl FileView {
     pub(super) fn new(
@@ -360,24 +363,35 @@ impl FileView {
             minimap: self.minimap,
             ..Default::default()
         };
-        let editor = cx.new(|cx| CodeEditor::new(options, window, cx));
+        let dir = self.path.parent().map(Path::to_path_buf);
+        let editor = cx.new(|cx| {
+            let mut editor = CodeEditor::new(options, window, cx);
+            if let Some(dir) = dir {
+                editor.set_link_finder(std::rc::Rc::new(move |line: &str, at: usize| {
+                    links::in_source(line, at, &dir).map(|(chars, _)| chars)
+                }));
+            }
+            editor
+        });
         self.disk = Some(Disk {
             text: editor.read(cx).text().clone(),
             modified,
         });
         // Typing changes the unsaved marker the tab shows.
-        self._subscriptions
-            .push(cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
+        self._subscriptions.push(
+            cx.subscribe(&editor, |this, editor, event: &EditorEvent, cx| {
                 match event {
+                    EditorEvent::Follow { byte } => this.follow(&editor, *byte, cx),
+                    EditorEvent::Definition(found) => this.open_definition(found, cx),
                     EditorEvent::Changed { .. } => {
                         this.announce_dirty(cx);
                         this.schedule_auto_save(cx);
                     }
                     // The status bar shows the server's state.
                     EditorEvent::ServerStatus(_) => cx.emit(Dirtied),
-                    _ => {}
                 }
-            }));
+            }),
+        );
         self.content = Content::Ready(editor);
         if let Some(place) = self.restore.take() {
             self.restore(place, window, cx);
@@ -389,6 +403,47 @@ impl FileView {
             self.focus(window, cx);
         }
         cx.notify();
+    }
+
+    fn follow(&mut self, editor: &Entity<CodeEditor>, byte: usize, cx: &mut Context<Self>) {
+        let text = editor.read(cx).text();
+        let byte = byte.min(text.len());
+        let row = text.byte_to_line_idx(byte, LineType::LF);
+        let start = text.line_to_byte_idx(row, LineType::LF);
+        let line: String = text.line(row, LineType::LF).chars().collect();
+        let at = text.byte_to_char_idx(byte) - text.byte_to_char_idx(start);
+        let found = self
+            .path
+            .parent()
+            .and_then(|dir| links::in_source(&line, at, dir))
+            .map(|(_, target)| target);
+        match found {
+            Some(Target::Url(url)) => cx.open_url(&url),
+            Some(Target::File { path, .. }) if path.is_dir() => cx.open_with_system(&path),
+            Some(Target::File { path, line, column }) => cx.emit(OpenFile {
+                path,
+                line,
+                column,
+                end_column: None,
+            }),
+            None => editor.update(cx, |editor, cx| editor.request_definition(cx)),
+        }
+    }
+
+    fn open_definition(&mut self, found: &[lsp_types::LocationLink], cx: &mut Context<Self>) {
+        let Some(link) = found.first() else {
+            return;
+        };
+        let Some(path) = links::file_of_uri(link.target_uri.as_str()) else {
+            return;
+        };
+        let at = link.target_selection_range.start;
+        cx.emit(OpenFile {
+            path,
+            line: Some(at.line + 1),
+            column: Some(at.character + 1),
+            end_column: None,
+        });
     }
 
     /// Write the text to disk: beside the file, then renamed over it, so a

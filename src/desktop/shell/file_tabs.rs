@@ -159,8 +159,11 @@ impl Shell {
             });
             // Only the unsaved marker in the chrome follows the file.
             let dirtied = cx.subscribe(&view, |_, _, _: &Dirtied, cx| cx.notify());
+            let opens = cx.subscribe_in(&view, window, |this, _, link: &OpenFile, window, cx| {
+                this.edit_file(link.clone(), window, cx)
+            });
             let commands = self.follow_commands(key, &view, window, cx);
-            (Doc::File(view), vec![commands, dirtied])
+            (Doc::File(view), vec![commands, dirtied, opens])
         } else {
             let (cwd, source) = diff_view::parse_key(key)?;
             let cwd = cwd.to_owned();

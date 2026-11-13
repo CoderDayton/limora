@@ -156,6 +156,8 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepaint {
+        let focus = self.editor.read(cx).focus.clone();
+        window.set_focus_handle(&focus, cx);
         self.editor.update(cx, |editor, editor_cx| {
             let height = editor.options.line_height;
             let count = editor.text().len_lines(LineType::LF);
@@ -473,6 +475,16 @@ impl Element for EditorElement {
         let font_size = editor.options.font_size;
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
+        let link = editor.link.clone();
+        let underline = px((font_size * 0.07).max(1.));
+        let overview = editor.overview;
+        let watched = self.editor.clone();
+        window.on_modifiers_changed(move |event, window, cx| {
+            let at = window.mouse_position();
+            let inside = bounds.contains(&at) && !overview.is_some_and(|o| o.contains(at));
+            let at = (event.modifiers.control && inside).then_some(at);
+            watched.update(cx, |editor, cx| editor.point_link(at, cx));
+        });
         window.handle_input(
             &focus,
             ElementInputHandler::new(bounds, self.editor.clone()),
@@ -574,6 +586,24 @@ impl Element for EditorElement {
                             }
                         }
                         paint_line(row, height, text_bounds, window, cx);
+                        if let Some(link) = &link
+                            && link.start <= row_end
+                            && link.end > row.start
+                        {
+                            let a = link.start.saturating_sub(row.start).min(row.source_len);
+                            let b = link.end.saturating_sub(row.start).min(row.source_len);
+                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
+                            for span in row.spans(a, b, false, height) {
+                                let bottom = span.origin.y + span.size.height - underline * 2.;
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        row.origin + point(span.origin.x, bottom),
+                                        size(span.size.width, underline),
+                                    ),
+                                    theme.foreground,
+                                ));
+                            }
+                        }
                         if show_whitespace {
                             paint_whitespace(row, height, font_size, theme.muted, window);
                         }
