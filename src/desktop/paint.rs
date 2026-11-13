@@ -382,7 +382,12 @@ fn prepare_row(
                 fill_run = Some((col, col + span, background));
             }
         }
-        if cell.text.is_empty() || cell.style.invisible {
+        if cell.text.is_empty()
+            || cell.style.invisible
+            || cell
+                .text
+                .starts_with(crate::terminal::placeholders::PLACEHOLDER)
+        {
             text.flush(&mut result, window, at);
             continue;
         }

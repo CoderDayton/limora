@@ -1,5 +1,5 @@
 //! Owned cell frames and view-only navigation for native clients.
-use super::Engine;
+use super::{Engine, placeholders};
 use anyhow::Result;
 use ghostty_vt::{
     RenderState,
@@ -204,11 +204,12 @@ pub struct Placement {
     /// The top-left cell; the row is negative once it scrolled above.
     pub col: i32,
     pub row: i32,
+    pub offset: (u32, u32),
     /// The size to draw at, in the session's cell pixels.
     pub width: u32,
     pub height: u32,
     /// The part of the image to draw: x, y, width, height in image pixels.
-    pub source: (u32, u32, u32, u32),
+    pub source: (f32, f32, f32, f32),
     pub image_size: (u32, u32),
     /// RGBA, when the caller did not already hold this image.
     pub pixels: Option<std::sync::Arc<[u8]>>,
@@ -334,46 +335,88 @@ impl Engine {
 
     /// Kitty image placements on screen, in drawing order. Pixels come only
     /// for images `known` does not already hold, keyed by id and generation.
-    pub fn kitty_placements(&self, known: &dyn Fn(u32, u64) -> bool) -> Result<Vec<Placement>> {
+    pub fn kitty_placements(
+        &self,
+        rows: &[Arc<Vec<Cell>>],
+        known: &dyn Fn(u32, u64) -> bool,
+    ) -> Result<Vec<Placement>> {
         use ghostty_vt::kitty::graphics::PlacementIterator;
         let graphics = self.terminal.kitty_graphics()?;
         let mut iterator = PlacementIterator::new()?;
         let mut iteration = iterator.update(&graphics)?;
         let mut placements = Vec::new();
-        while let Some(placement) = iteration.next() {
-            if placement.is_virtual()? {
-                continue;
+        let mut virtuals = Vec::new();
+        let mut decoded: HashMap<u32, Option<Arc<[u8]>>> = HashMap::new();
+        let mut pixels = |image: &ghostty_vt::kitty::graphics::Image<'_>| -> Result<_> {
+            let (id, generation) = (image.id()?, image.generation()?);
+            if known(id, generation) {
+                return Ok(None);
             }
+            if let Some(pixels) = decoded.get(&id) {
+                return Ok(pixels.clone());
+            }
+            let pixels: Option<Arc<[u8]>> = Some(rgba(image)?.into());
+            decoded.insert(id, pixels.clone());
+            Ok(pixels)
+        };
+        while let Some(placement) = iteration.next() {
             let Some(image) = graphics.image(placement.image_id()?) else {
                 continue;
             };
+            if placement.is_virtual()? {
+                let grid = placement.grid_size(&image, &self.terminal)?;
+                let source = placement.source_rect(&image)?;
+                virtuals.push(placeholders::Virtual {
+                    image: image.id()?,
+                    placement: placement.placement_id()?,
+                    z: placement.z()?,
+                    grid: (grid.cols, grid.rows),
+                    source: (source.x, source.y, source.width, source.height),
+                });
+                continue;
+            }
             let info = placement.placement_render_info(&image, &self.terminal)?;
             if !info.viewport_visible || info.pixel_width == 0 || info.pixel_height == 0 {
                 continue;
             }
-            let (id, generation) = (image.id()?, image.generation()?);
-            let pixels = if known(id, generation) {
-                None
-            } else {
-                Some(rgba(&image)?.into())
-            };
             placements.push(Placement {
-                id,
-                generation,
+                id: image.id()?,
+                generation: image.generation()?,
                 z: placement.z()?,
                 col: info.viewport_col,
                 row: info.viewport_row,
+                offset: (0, 0),
                 width: info.pixel_width,
                 height: info.pixel_height,
                 source: (
-                    info.source_x,
-                    info.source_y,
-                    info.source_width,
-                    info.source_height,
+                    info.source_x as f32,
+                    info.source_y as f32,
+                    info.source_width as f32,
+                    info.source_height as f32,
                 ),
                 image_size: (image.width()?, image.height()?),
-                pixels,
+                pixels: pixels(&image)?,
             });
+        }
+        if !virtuals.is_empty() {
+            for part in placeholders::resolve(rows, &virtuals, self.cell) {
+                let Some(image) = graphics.image(part.image) else {
+                    continue;
+                };
+                placements.push(Placement {
+                    id: part.image,
+                    generation: image.generation()?,
+                    z: part.z,
+                    col: part.col,
+                    row: part.row,
+                    offset: part.offset,
+                    width: part.width,
+                    height: part.height,
+                    source: part.source,
+                    image_size: (image.width()?, image.height()?),
+                    pixels: pixels(&image)?,
+                });
+            }
         }
         placements.sort_by_key(|placement| placement.z);
         Ok(placements)
@@ -519,7 +562,7 @@ mod tests {
         engine.apply(&crate::terminal::Event::Output(
             b"ab\x1b_Gf=24,s=2,v=1,a=T;/wAAAP8A\x1b\\".to_vec(),
         ))?;
-        let placements = engine.kitty_placements(&|_, _| false)?;
+        let placements = engine.kitty_placements(&[], &|_, _| false)?;
         let [placement] = placements.as_slice() else {
             panic!("one placement, got {placements:?}");
         };
@@ -530,7 +573,34 @@ mod tests {
             Some(&[255, 0, 0, 255, 0, 255, 0, 255][..])
         );
         // Known images come back without their pixels.
-        assert!(engine.kitty_placements(&|_, _| true)?[0].pixels.is_none());
+        assert!(
+            engine.kitty_placements(&[], &|_, _| true)?[0]
+                .pixels
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unicode_placeholders_draw_their_virtual_image() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 4)?)?;
+        engine.set_cell_pixels(10, 20)?;
+        engine.apply(&crate::terminal::Event::Output(
+            "\x1b_Gf=24,s=2,v=1,a=T,i=7,U=1,c=2,r=1,q=2;/wAAAP8A\x1b\\\
+             \x1b[38;5;7m\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\x1b[m"
+                .as_bytes()
+                .to_vec(),
+        ))?;
+        let frame = Surface::new()?.capture(&engine)?;
+        let placements = engine.kitty_placements(&frame.cells, &|_, _| false)?;
+        let [placement] = placements.as_slice() else {
+            panic!("one placement, got {placements:?}");
+        };
+        assert_eq!((placement.id, placement.col, placement.row), (7, 0, 0));
+        assert_eq!(placement.offset, (0, 5));
+        assert_eq!((placement.width, placement.height), (20, 10));
+        assert_eq!(placement.source, (0., 0., 2., 1.));
+        assert!(placement.pixels.is_some());
         Ok(())
     }
 

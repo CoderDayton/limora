@@ -103,8 +103,8 @@ fn layout(
     scale: (f32, f32),
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let origin = point(
-        px(placement.col as f32 * cell.0),
-        px(placement.row as f32 * cell.1),
+        px(placement.col as f32 * cell.0 + placement.offset.0 as f32 * scale.0),
+        px(placement.row as f32 * cell.1 + placement.offset.1 as f32 * scale.1),
     );
     let (width, height) = (
         placement.width as f32 * scale.0,
@@ -113,16 +113,12 @@ fn layout(
     let clip = Bounds::new(origin, size(px(width), px(height)));
     let (source_x, source_y, source_width, source_height) = placement.source;
     let stretch = (
-        width / source_width.max(1) as f32,
-        height / source_height.max(1) as f32,
+        width / source_width.max(f32::EPSILON),
+        height / source_height.max(f32::EPSILON),
     );
     let (image_width, image_height) = placement.image_size;
     let bounds = Bounds::new(
-        origin
-            - point(
-                px(source_x as f32 * stretch.0),
-                px(source_y as f32 * stretch.1),
-            ),
+        origin - point(px(source_x * stretch.0), px(source_y * stretch.1)),
         size(
             px(image_width as f32 * stretch.0),
             px(image_height as f32 * stretch.1),
@@ -153,9 +149,10 @@ mod tests {
             z: 0,
             col: 2,
             row: 1,
+            offset: (0, 0),
             width: 40,
             height: 20,
-            source: (10, 0, 20, 10),
+            source: (10., 0., 20., 10.),
             image_size: (40, 10),
             pixels: None,
         };

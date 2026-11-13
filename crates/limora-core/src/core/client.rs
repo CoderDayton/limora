@@ -336,7 +336,11 @@ impl Mirror {
         };
         let cache = &self.pixels;
         let known = |id, generation| cache.get(&id).is_some_and(|(have, _)| *have == generation);
-        let mut placements = engine.kitty_placements(&known).unwrap_or_default();
+        let rows = self
+            .frame
+            .as_ref()
+            .map_or(&[][..], |frame| &frame.cells[..]);
+        let mut placements = engine.kitty_placements(rows, &known).unwrap_or_default();
         for placement in &mut placements {
             match &placement.pixels {
                 Some(pixels) => {
