@@ -1,6 +1,6 @@
 //! Custom viewport element: only visible fixed-height rows are shaped and painted.
 use gpui::{prelude::*, *};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use super::{
     CodeEditor,
@@ -476,7 +476,6 @@ impl Element for EditorElement {
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
         let link = editor.link.clone();
-        let underline = px((font_size * 0.07).max(1.));
         let overview = editor.overview;
         let watched = self.editor.clone();
         window.on_modifiers_changed(move |event, window, cx| {
@@ -586,23 +585,8 @@ impl Element for EditorElement {
                             }
                         }
                         paint_line(row, height, text_bounds, window, cx);
-                        if let Some(link) = &link
-                            && link.start <= row_end
-                            && link.end > row.start
-                        {
-                            let a = link.start.saturating_sub(row.start).min(row.source_len);
-                            let b = link.end.saturating_sub(row.start).min(row.source_len);
-                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
-                            for span in row.spans(a, b, false, height) {
-                                let bottom = span.origin.y + span.size.height - underline * 2.;
-                                window.paint_quad(fill(
-                                    Bounds::new(
-                                        row.origin + point(span.origin.x, bottom),
-                                        size(span.size.width, underline),
-                                    ),
-                                    theme.foreground,
-                                ));
-                            }
+                        if let Some(link) = &link {
+                            paint_underline(row, link, height, font_size, theme.foreground, window);
                         }
                         if show_whitespace {
                             paint_whitespace(row, height, font_size, theme.muted, window);
@@ -662,6 +646,34 @@ fn paint_line(
                 .line
                 .paint(origin, px(height), TextAlign::Left, None, window, cx);
         });
+    }
+}
+
+fn paint_underline(
+    row: &RowLayout,
+    bytes: &Range<usize>,
+    height: f32,
+    font_size: f32,
+    colour: Hsla,
+    window: &mut Window,
+) {
+    let row_end = row.start + row.source_len;
+    if bytes.start > row_end || bytes.end <= row.start {
+        return;
+    }
+    let thickness = px((font_size * 0.07).max(1.));
+    let a = bytes.start.saturating_sub(row.start).min(row.source_len);
+    let b = bytes.end.saturating_sub(row.start).min(row.source_len);
+    let (a, b) = (row.display.to_display(a), row.display.to_display(b));
+    for span in row.spans(a, b, false, height) {
+        let y = span.origin.y + span.size.height - thickness * 2.;
+        window.paint_quad(fill(
+            Bounds::new(
+                row.origin + point(span.origin.x, y),
+                size(span.size.width, thickness),
+            ),
+            colour,
+        ));
     }
 }
 

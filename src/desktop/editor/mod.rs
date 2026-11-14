@@ -3,7 +3,7 @@
 pub mod core;
 mod element;
 mod find;
-pub mod hover;
+mod hover;
 mod input;
 mod language_server;
 mod overview;

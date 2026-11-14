@@ -6,6 +6,7 @@ use super::{
         syntax::{Limits, SyntaxService},
     },
     element::{EditorElement, RowLayout},
+    hover::{self, Look},
     language_server::{LspState, ServerConfig, ServerStatus},
     theme::EditorTheme,
 };
@@ -14,6 +15,27 @@ use lru::LruCache;
 use std::{num::NonZeroUsize, ops::Range, rc::Rc, sync::Arc, time::Duration};
 
 pub type LinkFinder = Rc<dyn Fn(&str, usize) -> Option<Range<usize>>>;
+
+pub struct LineAt {
+    pub text: String,
+    pub start: usize,
+    pub column: usize,
+}
+
+impl LineAt {
+    fn bytes(&self, chars: Range<usize>) -> Range<usize> {
+        let byte = |char_index| {
+            self.text
+                .char_indices()
+                .nth(char_index)
+                .map_or(self.text.len(), |(at, _)| at)
+        };
+        self.start + byte(chars.start)..self.start + byte(chars.end)
+    }
+}
+
+const COMPLETIONS_ABOVE: usize = 5;
+const COMPLETIONS_SHOWN: usize = 12;
 
 /// Half a caret blink.
 const BLINK: Duration = Duration::from_millis(530);
@@ -626,19 +648,22 @@ impl CodeEditor {
         self.link_finder = Some(finder);
     }
 
+    pub fn line_at(&self, byte: usize) -> LineAt {
+        let text = self.text();
+        let byte = byte.min(text.len());
+        let row = text.byte_to_line_idx(byte, LineType::LF);
+        let start = text.line_to_byte_idx(row, LineType::LF);
+        LineAt {
+            text: text.line(row, LineType::LF).chars().collect(),
+            start,
+            column: text.byte_to_char_idx(byte) - text.byte_to_char_idx(start),
+        }
+    }
+
     pub(crate) fn point_link(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let link = at.zip(self.link_finder.clone()).and_then(|(at, finder)| {
-            let text = self.text();
-            let byte = self.point_to_byte(at).min(text.len());
-            let row = text.byte_to_line_idx(byte, LineType::LF);
-            let start = text.line_to_byte_idx(row, LineType::LF);
-            let line: String = text.line(row, LineType::LF).chars().collect();
-            let first = text.byte_to_char_idx(start);
-            let chars = finder(&line, text.byte_to_char_idx(byte) - first)?;
-            Some(
-                text.char_to_byte_idx(first + chars.start)
-                    ..text.char_to_byte_idx(first + chars.end),
-            )
+            let line = self.line_at(self.point_to_byte(at));
+            Some(line.bytes(finder(&line.text, line.column)?))
         });
         if link != self.link {
             self.link = link;
@@ -670,93 +695,88 @@ impl CodeEditor {
         } else {
             self.caret_bounds()?
         };
-        let theme = &self.options.theme;
-        let look = super::hover::Look {
-            theme,
-            code_font: self.options.font_family.clone().into(),
-            font_size: self.options.font_size,
-        };
-        let unit = self.options.font_size / 17.;
-        let gap = px(4. * unit);
+        let look = Look::new(&self.options);
         let panel = if self.completions.is_empty() {
-            super::hover::panel(self.hover.as_ref()?, &look)
+            hover::panel(self.hover.as_ref()?, &look)
         } else {
-            let mut list = div()
-                .id("editor-completions")
-                .occlude()
-                .flex()
-                .flex_col()
-                .min_w(px(240. * unit))
-                .max_w(px(520. * unit))
-                .p(px(4. * unit))
-                .gap(px(1.))
-                .bg(theme.popup)
-                .border_1()
-                .border_color(theme.popup_border)
-                .rounded(px(10. * unit))
-                .shadow_lg()
-                .font_family(self.options.font_family.clone())
-                .text_size(px((self.options.font_size * 0.88).max(11.)));
-            let start = self.completion_index.saturating_sub(5);
-            for (index, item) in self.completions.iter().enumerate().skip(start).take(12) {
-                let selected = index == self.completion_index;
-                let detail = item
-                    .detail
-                    .as_deref()
-                    .map(|detail| detail.chars().take(80).collect::<String>());
-                list = list.child(
-                    div()
-                        .id(("item", index))
-                        .flex()
-                        .items_center()
-                        .gap(px(12. * unit))
-                        .px(px(8. * unit))
-                        .py(px(3. * unit))
-                        .rounded(px(6. * unit))
-                        .cursor_pointer()
-                        .text_color(if selected {
-                            theme.foreground
-                        } else {
-                            theme.popup_text
-                        })
-                        .when(selected, |row| row.bg(theme.popup_selected))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(item.label.chars().take(256).collect::<String>()),
-                        )
-                        .children(detail.map(|detail| {
-                            div()
-                                .flex_none()
-                                .max_w(px(220. * unit))
-                                .truncate()
-                                .text_color(theme.muted)
-                                .child(detail)
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.completion_index = index;
-                                this.accept_completion(window, cx);
-                            }),
-                        ),
-                );
-            }
-            list
+            self.completion_list(&look, cx)
         };
         Some(
             deferred(
                 anchored()
-                    .position(point(anchor.left(), anchor.bottom() + gap))
+                    .position(point(anchor.left(), anchor.bottom() + look.space(4.)))
                     .snap_to_window_with_margin(px(8.))
                     .child(panel),
             )
             .with_priority(10)
             .into_any_element(),
         )
+    }
+
+    fn completion_list(&self, look: &Look, cx: &Context<Self>) -> Stateful<Div> {
+        let theme = &self.options.theme;
+        let mut list = look
+            .frame("editor-completions")
+            .min_w(look.space(240.))
+            .max_w(look.space(520.))
+            .p(look.space(4.))
+            .gap(px(1.))
+            .font_family(look.code_font());
+        let first = self.completion_index.saturating_sub(COMPLETIONS_ABOVE);
+        for (index, item) in self
+            .completions
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(COMPLETIONS_SHOWN)
+        {
+            let selected = index == self.completion_index;
+            let detail = item
+                .detail
+                .as_deref()
+                .map(|detail| detail.chars().take(80).collect::<String>());
+            list = list.child(
+                div()
+                    .id(("item", index))
+                    .flex()
+                    .items_center()
+                    .gap(look.space(12.))
+                    .px(look.space(8.))
+                    .py(look.space(3.))
+                    .rounded(look.space(6.))
+                    .cursor_pointer()
+                    .text_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.popup_text
+                    })
+                    .when(selected, |row| row.bg(theme.popup_selected))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(item.label.chars().take(256).collect::<String>()),
+                    )
+                    .children(detail.map(|detail| {
+                        div()
+                            .flex_none()
+                            .max_w(look.space(220.))
+                            .truncate()
+                            .text_color(theme.muted)
+                            .child(detail)
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.completion_index = index;
+                            this.accept_completion(window, cx);
+                        }),
+                    ),
+            );
+        }
+        list
     }
 }
 impl Focusable for CodeEditor {

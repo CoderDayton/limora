@@ -187,6 +187,9 @@ pub(super) fn hyperlink(frame: &Frame, row: usize, col: usize) -> Option<Hovered
     })
 }
 
+const SOURCE_DEPTH: usize = 8;
+const SOURCE_ROOTS: [&str; 3] = ["", "include", "src"];
+
 pub(super) fn in_source(
     line: &str,
     at: usize,
@@ -195,24 +198,24 @@ pub(super) fn in_source(
     let found = find(line)
         .into_iter()
         .find(|found| (found.start..found.end).contains(&at))?;
-    let chars = found.start..found.end;
     let target = match found.kind {
         Kind::Url(url) => Target::Url(url),
-        Kind::Path { text, line, column } => {
-            let path = resolve(&text, Some(dir)).or_else(|| {
-                dir.ancestors().take(SOURCE_DEPTH).find_map(|folder| {
-                    ["", "include", "src"]
-                        .iter()
-                        .find_map(|sub| resolve(&text, Some(&folder.join(sub))))
-                })
-            })?;
-            Target::File { path, line, column }
-        }
+        Kind::Path { text, line, column } => Target::File {
+            path: resolve_in_source(&text, dir)?,
+            line,
+            column,
+        },
     };
-    Some((chars, target))
+    Some((found.start..found.end, target))
 }
 
-const SOURCE_DEPTH: usize = 8;
+fn resolve_in_source(text: &str, dir: &Path) -> Option<PathBuf> {
+    dir.ancestors().take(SOURCE_DEPTH).find_map(|folder| {
+        SOURCE_ROOTS
+            .iter()
+            .find_map(|root| resolve(text, Some(&folder.join(root))))
+    })
+}
 
 pub(super) fn file_of_uri(uri: &str) -> Option<PathBuf> {
     match Target::of_uri(uri)? {

@@ -20,6 +20,7 @@ use gpui::{prelude::*, *};
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
@@ -367,7 +368,7 @@ impl FileView {
         let editor = cx.new(|cx| {
             let mut editor = CodeEditor::new(options, window, cx);
             if let Some(dir) = dir {
-                editor.set_link_finder(std::rc::Rc::new(move |line: &str, at: usize| {
+                editor.set_link_finder(Rc::new(move |line: &str, at: usize| {
                     links::in_source(line, at, &dir).map(|(chars, _)| chars)
                 }));
             }
@@ -406,16 +407,11 @@ impl FileView {
     }
 
     fn follow(&mut self, editor: &Entity<CodeEditor>, byte: usize, cx: &mut Context<Self>) {
-        let text = editor.read(cx).text();
-        let byte = byte.min(text.len());
-        let row = text.byte_to_line_idx(byte, LineType::LF);
-        let start = text.line_to_byte_idx(row, LineType::LF);
-        let line: String = text.line(row, LineType::LF).chars().collect();
-        let at = text.byte_to_char_idx(byte) - text.byte_to_char_idx(start);
+        let line = editor.read(cx).line_at(byte);
         let found = self
             .path
             .parent()
-            .and_then(|dir| links::in_source(&line, at, dir))
+            .and_then(|dir| links::in_source(&line.text, line.column, dir))
             .map(|(_, target)| target);
         match found {
             Some(Target::Url(url)) => cx.open_url(&url),

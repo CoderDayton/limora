@@ -5,6 +5,7 @@ use super::{
         Rope, annotations::Diagnostics, buffer::Change, document::Journal, lsp::Client,
         positions::*,
     },
+    hover,
 };
 use anyhow::{Result, bail};
 use gpui::{Context, Window};
@@ -668,10 +669,13 @@ impl CodeEditor {
         self.hover = None;
         let diagnostics = self.diagnostics.query(byte..byte.saturating_add(1));
         if !diagnostics.is_empty() {
-            self.hover = Some(super::hover::Content::Problems(
+            self.hover = Some(hover::Content::Problems(
                 diagnostics
                     .iter()
-                    .map(|d| (d.severity, d.message.clone()))
+                    .map(|d| hover::Problem {
+                        severity: d.severity,
+                        message: d.message.clone(),
+                    })
                     .collect(),
             ));
             cx.notify();
@@ -705,19 +709,10 @@ impl CodeEditor {
                 let hover = serde_json::from_value::<Option<lsp_types::Hover>>(value)
                     .ok()
                     .flatten();
-                let text = hover.and_then(|h| match h.contents {
-                    lsp_types::HoverContents::Markup(m) => match m.kind {
-                        lsp_types::MarkupKind::Markdown => super::hover::docs(&m.value, &language),
-                        lsp_types::MarkupKind::PlainText => super::hover::plain(&m.value),
-                    },
-                    lsp_types::HoverContents::Scalar(s) => marked(s, &language),
-                    lsp_types::HoverContents::Array(a) => super::hover::joined(
-                        a.into_iter().filter_map(|s| marked(s, &language)).collect(),
-                    ),
-                });
+                let content = hover.and_then(|h| hover_content(h.contents, &language));
                 let _ = this.update(cx, |this, cx| {
                     if this.revision() == revision && this.hover_byte == Some(byte) {
-                        this.hover = text;
+                        this.hover = content;
                         cx.notify();
                     }
                 });
@@ -770,11 +765,21 @@ fn link(l: lsp_types::Location) -> lsp_types::LocationLink {
         target_selection_range: l.range,
     }
 }
-fn marked(s: lsp_types::MarkedString, language: &str) -> Option<super::hover::Content> {
+fn hover_content(contents: lsp_types::HoverContents, language: &str) -> Option<hover::Content> {
+    use lsp_types::{HoverContents, MarkupKind};
+    match contents {
+        HoverContents::Markup(m) => match m.kind {
+            MarkupKind::Markdown => hover::docs(&m.value, language),
+            MarkupKind::PlainText => hover::plain(&m.value),
+        },
+        HoverContents::Scalar(s) => marked(s, language),
+        HoverContents::Array(a) => hover::joined(a.into_iter().filter_map(|s| marked(s, language))),
+    }
+}
+fn marked(s: lsp_types::MarkedString, language: &str) -> Option<hover::Content> {
     match s {
-        lsp_types::MarkedString::String(s) => super::hover::docs(&s, language),
-        lsp_types::MarkedString::LanguageString(s) => (!s.value.trim().is_empty())
-            .then(|| super::hover::code(s.value.trim_end(), &s.language)),
+        lsp_types::MarkedString::String(s) => hover::docs(&s, language),
+        lsp_types::MarkedString::LanguageString(s) => hover::code(&s.value, &s.language),
     }
 }
 
