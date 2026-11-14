@@ -132,12 +132,16 @@ pub(crate) struct Live {
 impl Engine {
     pub fn new(size: Size) -> Result<Self> {
         size.validate()?;
-        let mut terminal = Terminal::new(TerminalOptions {
+        let terminal = Terminal::new(TerminalOptions {
             cols: size.cols,
             rows: size.rows,
             ..Default::default()
         })
         .context("create terminal emulator")?;
+        Self::from_terminal(terminal)
+    }
+
+    fn from_terminal(mut terminal: Terminal) -> Result<Self> {
         let reported_size = configure(&mut terminal)?;
         Ok(Self {
             terminal,
@@ -196,18 +200,11 @@ impl Engine {
         let mut decoder = snapshot::Decoder::from_slice(bytes);
         decoder.set_max_continuation_bytes(CONTINUATION_BYTES)?;
         decoder.set_retain_continuation(true)?;
-        let mut terminal = decoder.decode().context("decode terminal snapshot")?;
+        let terminal = decoder.decode().context("decode terminal snapshot")?;
         Size::new(terminal.cols()?, terminal.rows()?)?;
-        let reported_size = configure(&mut terminal)?;
-        terminal.events().for_each(drop);
-        Ok(Self {
-            terminal,
-            reported_size,
-            status: status::Scanner::default(),
-            watch: false,
-            effects: Vec::new(),
-            cell: (0, 0),
-        })
+        let mut engine = Self::from_terminal(terminal)?;
+        engine.terminal.events().for_each(drop);
+        Ok(engine)
     }
 
     pub fn apply(&mut self, event: &Event) -> Result<()> {

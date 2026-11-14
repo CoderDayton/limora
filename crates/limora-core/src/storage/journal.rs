@@ -56,10 +56,14 @@ enum CompactBoundary {
 }
 
 impl Store {
+    fn writable(&self) -> Result<()> {
+        ensure!(self.writable, "session is open read-only");
+        Ok(())
+    }
+
     pub fn head(&mut self) -> Result<(i64, Option<serde_json::Value>)> {
         let transaction = self.connection.transaction()?;
-        let sequence =
-            transaction.query_row("SELECT sequence FROM session", [], |row| row.get(0))?;
+        let sequence = committed_sequence(&transaction)?;
         let runtime = read_runtime(&transaction)?;
         transaction.commit()?;
         Ok((sequence, runtime))
@@ -68,8 +72,7 @@ impl Store {
     pub fn updates(&mut self, after: i64) -> Result<Updates> {
         ensure!(after >= 0, "invalid attachment sequence");
         let transaction = self.connection.transaction()?;
-        let committed_sequence: i64 =
-            transaction.query_row("SELECT sequence FROM session", [], |row| row.get(0))?;
+        let committed_sequence = committed_sequence(&transaction)?;
         ensure!(
             after <= committed_sequence,
             "attachment cursor is ahead of the recording"
@@ -162,12 +165,7 @@ impl Store {
         transaction.commit().context("commit new session")?;
         file.sync_all()?;
         #[cfg(unix)]
-        std::fs::File::open(
-            path.parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        )?
-        .sync_all()?;
+        std::fs::File::open(super::parent_directory(path))?.sync_all()?;
         Ok(Self {
             connection,
             id,
@@ -187,7 +185,7 @@ impl Store {
         let connection = connect(path, writable)?;
         let application: i64 =
             connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let version = user_version(&connection)?;
         ensure!(
             application == APPLICATION_ID,
             "not a Limora session database"
@@ -219,8 +217,7 @@ impl Store {
     /// Recover from one consistent SQLite read transaction.
     pub fn recover(&mut self) -> Result<Recovery> {
         let transaction = self.connection.transaction()?;
-        let sequence: i64 =
-            transaction.query_row("SELECT sequence FROM session", [], |row| row.get(0))?;
+        let sequence = committed_sequence(&transaction)?;
         let (base, bytes, digest): (i64, Vec<u8>, Vec<u8>) = transaction.query_row(
             "SELECT sequence, payload, digest FROM snapshots ORDER BY sequence DESC LIMIT 1",
             [],
@@ -245,7 +242,7 @@ impl Store {
 
     /// Returns only after the event and sequence have committed together.
     pub fn append(&mut self, expected: i64, event: &Event) -> Result<i64> {
-        ensure!(self.writable, "session is open read-only");
+        self.writable()?;
         event.validate()?;
         let next = expected
             .checked_add(1)
@@ -270,7 +267,7 @@ impl Store {
     }
 
     pub fn checkpoint(&mut self, expected: i64, bytes: &[u8]) -> Result<()> {
-        ensure!(self.writable, "session is open read-only");
+        self.writable()?;
         Engine::restore(bytes).context("verify new snapshot")?;
         let transaction = self
             .connection
@@ -296,7 +293,7 @@ impl Store {
         expected: i64,
         mut boundary: impl FnMut(CompactBoundary) -> Result<()>,
     ) -> Result<Compaction> {
-        ensure!(self.writable, "session is open read-only");
+        self.writable()?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -325,14 +322,10 @@ impl Store {
                 let mut statement = transaction.prepare(
                     "SELECT sequence, kind, payload, digest FROM events WHERE sequence <= ?1 ORDER BY sequence LIMIT ?2")?;
                 statement
-                    .query_map(params![floor, archive::BLOCK_EVENTS as i64], |row| {
-                        Ok(Record {
-                            sequence: row.get(0)?,
-                            kind: row.get(1)?,
-                            payload: row.get(2)?,
-                            digest: row.get(3)?,
-                        })
-                    })?
+                    .query_map(
+                        params![floor, archive::BLOCK_EVENTS as i64],
+                        record_from_row,
+                    )?
                     .collect::<rusqlite::Result<Vec<_>>>()?
             };
             if records.is_empty() {
@@ -399,7 +392,7 @@ impl Store {
     }
 
     pub(crate) fn set_runtime(&mut self, runtime: &impl serde::Serialize) -> Result<()> {
-        ensure!(self.writable, "session is open read-only");
+        self.writable()?;
         self.connection.execute(
             "INSERT INTO runtime VALUES (1, ?1)
             ON CONFLICT(singleton) DO UPDATE SET payload = excluded.payload",
@@ -409,17 +402,11 @@ impl Store {
     }
 
     pub(crate) fn input_receipt(&self, id: &str) -> Result<Option<serde_json::Value>> {
-        use rusqlite::OptionalExtension;
-        let json: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT payload FROM input_receipts WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        json.map(|value| serde_json::from_str(&value).map_err(Into::into))
-            .transpose()
+        optional_json(
+            &self.connection,
+            "SELECT payload FROM input_receipts WHERE id = ?1",
+            [id],
+        )
     }
 
     pub(crate) fn set_input_receipt(
@@ -427,7 +414,7 @@ impl Store {
         id: &str,
         receipt: &impl serde::Serialize,
     ) -> Result<()> {
-        ensure!(self.writable, "session is open read-only");
+        self.writable()?;
         self.connection.execute(
             "INSERT INTO input_receipts VALUES (?1, ?2)
             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
@@ -443,20 +430,44 @@ fn lock_writer(file: &File) -> Result<()> {
 }
 
 fn read_runtime(connection: &Connection) -> Result<Option<serde_json::Value>> {
-    use rusqlite::OptionalExtension;
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version < 3 {
+    if user_version(connection)? < 3 {
         return Ok(None);
     }
+    optional_json(
+        connection,
+        "SELECT payload FROM runtime WHERE singleton = 1",
+        [],
+    )
+}
+
+fn optional_json(
+    connection: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Option<serde_json::Value>> {
+    use rusqlite::OptionalExtension;
     let json: Option<String> = connection
-        .query_row(
-            "SELECT payload FROM runtime WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
+        .query_row(sql, params, |row| row.get(0))
         .optional()?;
     json.map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
+}
+
+fn committed_sequence(connection: &Connection) -> Result<i64> {
+    Ok(connection.query_row("SELECT sequence FROM session", [], |row| row.get(0))?)
+}
+
+fn user_version(connection: &Connection) -> Result<i64> {
+    Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+fn record_from_row(row: &rusqlite::Row) -> rusqlite::Result<Record> {
+    Ok(Record {
+        sequence: row.get(0)?,
+        kind: row.get(1)?,
+        payload: row.get(2)?,
+        digest: row.get(3)?,
+    })
 }
 
 fn verify_database(connection: &Connection) -> Result<()> {
@@ -523,8 +534,7 @@ fn verify_database(connection: &Connection) -> Result<()> {
 }
 
 fn has_archives(connection: &Connection) -> Result<bool> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    Ok(version >= 2)
+    Ok(user_version(connection)? >= 2)
 }
 
 fn connect(path: &Path, writable: bool) -> Result<Connection> {
@@ -550,11 +560,7 @@ fn configure_writer(connection: &Connection) -> Result<()> {
 }
 
 fn check_sequence(connection: &Connection, expected: i64) -> Result<()> {
-    let actual: i64 = connection.query_row(
-        "SELECT sequence FROM session WHERE singleton = 1",
-        [],
-        |row| row.get(0),
-    )?;
+    let actual = committed_sequence(connection)?;
     ensure!(
         actual == expected,
         "session changed from sequence {expected} to {actual}; reopen before writing"
@@ -607,12 +613,7 @@ fn visit_records(
     )?;
     let mut rows = statement.query(params![after, through])?;
     while let Some(row) = rows.next()? {
-        let record = Record {
-            sequence: row.get(0)?,
-            kind: row.get(1)?,
-            payload: row.get(2)?,
-            digest: row.get(3)?,
-        };
+        let record = record_from_row(row)?;
         validate_record(previous, &record)?;
         visit(&record)?;
         previous = record.sequence;

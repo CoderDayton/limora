@@ -213,7 +213,6 @@ impl Records {
             .max()
     }
 
-    /// Whether any record waits on a program that is still expected to run.
     /// The program that reported `id` ended: drop the record unless it is a
     /// result (done or error).
     pub fn ended(&mut self, id: &str) -> bool {
@@ -222,12 +221,6 @@ impl Records {
             .get(id)
             .is_some_and(|record| !record.state.outlives_program());
         ends && self.0.remove(id).is_some()
-    }
-
-    pub fn has_live(&self) -> bool {
-        self.0
-            .values()
-            .any(|record| !record.state.outlives_program())
     }
 
     pub fn reset(&mut self) -> bool {
@@ -639,7 +632,6 @@ mod tests {
             records.iter().map(|(id, _)| id).collect::<Vec<_>>(),
             ["build/test"]
         );
-        assert!(!records.has_live());
         assert!(records.reset());
         assert!(records.is_empty());
     }

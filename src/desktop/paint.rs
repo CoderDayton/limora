@@ -32,13 +32,13 @@ fn color(color: RgbColor) -> Hsla {
     rgb((u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)).into()
 }
 
-fn flush_fill(result: &mut Prepared, run: Option<(usize, usize, Hsla)>, cell_width: f32, y: f32) {
+fn flush_fill(result: &mut Prepared, run: Option<(usize, usize, Hsla)>, cell_width: f32) {
     if let Some((start, end, background)) = run
         && background != result.background
     {
         result.quads.push(fill(
             Bounds::new(
-                point(px(start as f32 * cell_width), px(y)),
+                point(px(start as f32 * cell_width), px(0.)),
                 size(
                     px((end - start) as f32 * cell_width),
                     px(result.line_height),
@@ -378,7 +378,7 @@ fn prepare_row(
         match &mut fill_run {
             Some((_, end, current)) if *end == col && *current == background => *end += span,
             _ => {
-                flush_fill(&mut result, fill_run.take(), view.cell_width, 0.);
+                flush_fill(&mut result, fill_run.take(), view.cell_width);
                 fill_run = Some((col, col + span, background));
             }
         }
@@ -416,7 +416,7 @@ fn prepare_row(
         }
     }
     text.flush(&mut result, window, at);
-    flush_fill(&mut result, fill_run, view.cell_width, 0.);
+    flush_fill(&mut result, fill_run, view.cell_width);
     RowPaint {
         quads: result.quads,
         lines: result.lines,

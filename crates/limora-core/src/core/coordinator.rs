@@ -28,6 +28,7 @@ use tokio::sync::Semaphore;
 
 use super::agents;
 use super::worker::{self, protocol};
+use super::{CORE_SOCKET, DATABASE, default_shell};
 use crate::api::Recording;
 use crate::limits::{self, limits};
 use crate::storage::Store;
@@ -64,7 +65,7 @@ pub fn connect(root: &Path, request: Request) -> Result<UnixStream> {
 }
 
 fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<UnixStream> {
-    let mut stream = UnixStream::connect(root.join("core.sock"))
+    let mut stream = UnixStream::connect(root.join(CORE_SOCKET))
         .context("connect to the core (start it with `lc restart`)")?;
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
@@ -131,7 +132,7 @@ pub fn serve(root: &Path) -> Result<()> {
     );
     let root = root.canonicalize()?;
     limits::init(&root)?;
-    let socket = root.join("core.sock");
+    let socket = root.join(CORE_SOCKET);
     ensure!(
         socket.as_os_str().len() < 100,
         "coordinator socket path is too long"
@@ -267,10 +268,18 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await?
 }
 
+async fn on_state<T: Send + 'static>(
+    state: &Arc<ContextState>,
+    work: impl FnOnce(&ContextState) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let state = Arc::clone(state);
+    blocking(move || work(&state)).await
+}
+
 /// One listing entry: the recording's head and whether its worker answers.
 fn inspect(heads: &Heads, path: &Path, probe_deadline: Instant) -> Recording {
     let read = || -> Result<Recording> {
-        let (id, sequence, process) = heads.get(&path.join("session.db"), |database| {
+        let (id, sequence, process) = heads.get(&path.join(DATABASE), |database| {
             let mut store = Store::open(database, false)?;
             let (sequence, process) = store.head()?;
             Ok((store.id, sequence, process))
@@ -304,7 +313,7 @@ fn inspect(heads: &Heads, path: &Path, probe_deadline: Instant) -> Recording {
 /// and exhaust the client's deadline.
 fn list(state: &ContextState) -> Result<Value> {
     let dirs = state.registry.list(true)?;
-    let databases: Vec<_> = dirs.iter().map(|dir| dir.join("session.db")).collect();
+    let databases: Vec<_> = dirs.iter().map(|dir| dir.join(DATABASE)).collect();
     state.heads.keep(&databases);
     let deadline = Instant::now() + LIST_PROBE_BUDGET;
     let next = AtomicUsize::new(0);
@@ -401,7 +410,7 @@ impl Drop for Reservation<'_> {
 
 /// The start that already made `path`.
 fn reused(path: &Path) -> Result<Value> {
-    let mut store = Store::open(&path.join("session.db"), false).context(
+    let mut store = Store::open(&path.join(DATABASE), false).context(
         "original start may be pending; inspect its directory; do not launch a duplicate",
     )?;
     let (sequence, process) = store.head()?;
@@ -442,7 +451,7 @@ fn revive_alone(
             .as_str()
             .is_some_and(|phase| phase != "failed");
         if started
-            && let Ok(mut previous) = Store::open(&old.join("session.db"), true)
+            && let Ok(mut previous) = Store::open(&old.join(DATABASE), true)
             && let Ok((_, Some(process))) = previous.head()
             && crate::api::running(&process)
         {
@@ -451,7 +460,7 @@ fn revive_alone(
         return Ok(receipt);
     }
     // A live worker holds this lock, so taking it proves the worker is gone.
-    let mut previous = Store::open(&old.join("session.db"), true).context(
+    let mut previous = Store::open(&old.join(DATABASE), true).context(
         "the session's worker still holds it; only a session whose worker is gone can be revived",
     )?;
     let mut process = previous.head()?.1.unwrap_or(Value::Null);
@@ -460,7 +469,7 @@ fn revive_alone(
         "the session ended; only one whose worker died with it can be revived"
     );
     let _place = Reservation::take(state, id)?;
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let shell = default_shell();
     let home = std::env::var_os("HOME").map_or_else(|| "/".into(), std::path::PathBuf::from);
     // A conversation closed before its first message has no transcript, and
     // resuming it fails; the pane gets a shell and a note instead.
@@ -539,34 +548,28 @@ async fn handle(
         "incompatible coordinator protocol"
     );
     let value = match envelope.request {
-        Request::List => {
-            let state = Arc::clone(state);
-            blocking(move || list(&state)).await?
-        }
+        Request::List => on_state(state, list).await?,
         Request::Start {
             request_id,
             cwd,
             size,
             command,
         } => {
-            let state = Arc::clone(state);
-            blocking(move || start(&state, request_id, cwd, size, command)).await?
+            on_state(state, move |state| {
+                start(state, request_id, cwd, size, command)
+            })
+            .await?
         }
         Request::Revive { session, size } => {
-            let state = Arc::clone(state);
-            blocking(move || revive(&state, &session, size)).await?
+            on_state(state, move |state| revive(state, &session, size)).await?
         }
         Request::Control {
             session,
             token,
             request,
-        } => {
-            let state = Arc::clone(state);
-            blocking(move || control(&state, &session, token, request)).await?
-        }
+        } => on_state(state, move |state| control(state, &session, token, request)).await?,
         Request::Detach { session, token } => {
-            let state = Arc::clone(state);
-            blocking(move || detach(&state, &session, &token)).await?
+            on_state(state, move |state| detach(state, &session, &token)).await?
         }
         Request::Attach {
             session,
@@ -596,10 +599,7 @@ async fn attach(
     control: bool,
     previous_token: Option<String>,
 ) -> Result<()> {
-    let (path, id) = {
-        let state = Arc::clone(state);
-        blocking(move || state.registry.resolve(&session)).await?
-    };
+    let (path, id) = on_state(state, move |state| state.registry.resolve(&session)).await?;
     if let Some(cursor) = &cursor {
         ensure!(
             cursor.session_id == id,

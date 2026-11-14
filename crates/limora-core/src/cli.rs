@@ -10,12 +10,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::api::{self, Recording, RecordingState};
-use crate::core::Session;
+#[cfg(unix)]
+use crate::core::default_shell;
 #[cfg(unix)]
 use crate::core::worker::{
     self,
     protocol::{self, Request},
 };
+use crate::core::{DATABASE, Session};
 use crate::terminal::{Event, MAX_OUTPUT_BYTES, Size};
 
 #[derive(Parser)]
@@ -276,7 +278,7 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
         }
         Command::Read { session } => {
             let target = find(root, &session)?;
-            let view = Session::open_read_only(&target.directory.join("session.db"))?.view()?;
+            let view = Session::open_read_only(&target.directory.join(DATABASE))?.view()?;
             if output.json {
                 print_json(&view)?;
             } else {
@@ -303,7 +305,7 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
                 },
             ) {
                 Ok(receipt) => receipt,
-                Err(_) => Session::open_read_only(&target.directory.join("session.db"))?
+                Err(_) => Session::open_read_only(&target.directory.join(DATABASE))?
                     .input_receipt(&request_id)?
                     .unwrap_or(Value::Null),
             };
@@ -547,7 +549,7 @@ fn find(root: &Path, session: &str) -> Result<Target> {
     let path = Path::new(session);
     if session.contains('/') || session == "." {
         ensure!(
-            path.join("session.db").is_file(),
+            path.join(DATABASE).is_file(),
             "{session} is not a session's folder (it has no session.db)"
         );
         let directory = path.canonicalize()?;
@@ -744,6 +746,8 @@ pub mod service {
 
     use anyhow::{Context, Result, bail};
 
+    use crate::core::CORE_SOCKET;
+
     /// How long a core gets to come up or go away.
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -852,7 +856,7 @@ pub mod service {
 
     /// Start `CORE serve --root ROOT` detached, and wait for its socket.
     pub fn spawn(core: &Path, root: &Path) -> Result<()> {
-        let socket = root.join("core.sock");
+        let socket = root.join(CORE_SOCKET);
         Command::new(core)
             .arg("serve")
             .arg("--root")
@@ -893,7 +897,7 @@ pub fn start_session(
         None => std::env::current_dir()?,
     };
     if command.is_empty() {
-        command.push(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+        command.push(default_shell());
     }
     crate::core::coordinator::request(
         root,

@@ -1,6 +1,6 @@
 //! Tab labels: a custom name, else the program's title, else the program.
 //! Custom names live in `<root>/tab-names.json`; the coordinator ignores files.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{collections::HashMap, fs, path::Path};
 
 const FILE: &str = "tab-names.json";
@@ -13,9 +13,11 @@ pub(super) fn load(root: &Path) -> HashMap<String, String> {
 }
 
 pub(super) fn save(root: &Path, names: &HashMap<String, String>) -> Result<()> {
-    let temporary = root.join(format!("{FILE}.tmp"));
-    fs::write(&temporary, serde_json::to_vec_pretty(names)?).context("write tab names")?;
-    fs::rename(&temporary, root.join(FILE)).context("replace tab names")
+    super::replace_file(
+        &root.join(FILE),
+        &serde_json::to_vec_pretty(names)?,
+        "tab names",
+    )
 }
 
 /// The label to show. Titles that are only a path are skipped.

@@ -4,10 +4,12 @@ use crate::desktop::{
     components::{Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
     paths::{shorten, tilde},
     theme::{self, color, icon, size},
+    workspace::SpaceGit,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -33,6 +35,28 @@ pub(super) fn above(spot: &Spot, popup: impl IntoElement, window: &Window) -> An
         .into_any_element()
 }
 
+pub(super) fn status_button(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(zpx(26.))
+        .px(zpx(8.))
+        .flex()
+        .items_center()
+        .rounded(zpx(size::CONTROL_RADIUS - 2.))
+        .cursor_pointer()
+        .when(open, |button| button.bg(color(theme::RAISED)))
+        .hover(|button| button.bg(color(theme::RAISED)))
+}
+
+fn mark(symbol: &'static str, n: usize, tint: u32) -> Option<Div> {
+    (n > 0).then(|| {
+        status_item(tint)
+            .gap(zpx(1.))
+            .child(symbol)
+            .child(n.to_string())
+    })
+}
+
 fn next_agent<'a>(targets: &[&'a str], focus: &str) -> Option<&'a str> {
     let after = targets
         .iter()
@@ -47,11 +71,19 @@ impl Shell {
         self.server_open = false;
     }
 
+    pub(super) fn close_menus(&mut self) {
+        self.space_menu = None;
+        self.tab_menu = None;
+        self.session_menu = None;
+        self.close_status_menus();
+        self.help_menu = false;
+        self.files_menu = false;
+        self.sidebar_menu = false;
+    }
+
     fn git_status(&self) -> Option<Div> {
         let show = |key| self.settings.flag(key);
         let git = self.snapshot.cwd_git.as_ref()?;
-        let files = &self.snapshot.git;
-        let count = |text: String, tint| div().text_color(color(tint)).child(text);
         let group = status_item(theme::MUTED)
             .gap(zpx(12.))
             .when(show("status.branch"), |group| {
@@ -65,35 +97,38 @@ impl Shell {
         if !show("status.changed") {
             return Some(group);
         }
-        let mark = |symbol: &'static str, n: usize, tint: u32| {
-            (n > 0).then(|| {
-                status_item(tint)
-                    .gap(zpx(1.))
-                    .child(symbol)
-                    .child(n.to_string())
-            })
-        };
+        Some(if self.settings.text("status.git_style") != "detailed" {
+            self.symbol_marks(group, git)
+        } else {
+            self.detailed_marks(group, git)
+        })
+    }
+
+    fn symbol_marks(&self, group: Div, git: &SpaceGit) -> Div {
+        let files = &self.snapshot.git;
+        let marks = [
+            mark("⇡", git.ahead, theme::MUTED),
+            mark("⇣", git.behind, theme::MUTED),
+            mark("=", files.conflicted, theme::DANGER),
+            mark("+", files.staged, theme::OK),
+            mark("!", files.modified, theme::WARM),
+            mark("?", files.untracked, theme::MUTED),
+            mark("$", git.stashes, theme::MUTED),
+        ];
+        group.child(
+            status_item(theme::MUTED)
+                .gap(zpx(8.))
+                .children(marks.into_iter().flatten()),
+        )
+    }
+
+    fn detailed_marks(&self, group: Div, git: &SpaceGit) -> Div {
+        let files = &self.snapshot.git;
         let upstream = [
             mark("⇡", git.ahead, theme::MUTED),
             mark("⇣", git.behind, theme::MUTED),
         ];
-        if self.settings.text("status.git_style") != "detailed" {
-            let marks = [
-                mark("=", files.conflicted, theme::DANGER),
-                mark("+", files.staged, theme::OK),
-                mark("!", files.modified, theme::WARM),
-                mark("?", files.untracked, theme::MUTED),
-                mark("$", git.stashes, theme::MUTED),
-            ];
-            return Some(
-                group.child(
-                    status_item(theme::MUTED)
-                        .gap(zpx(8.))
-                        .children(upstream.into_iter().chain(marks).flatten()),
-                ),
-            );
-        }
-        let group = group
+        group
             .children(upstream.into_iter().flatten())
             .when(git.files > 0, |group| {
                 group
@@ -106,8 +141,16 @@ impl Shell {
                     .child(
                         status_item(theme::MUTED)
                             .gap(zpx(6.))
-                            .child(count(format!("+{}", git.added), theme::OK))
-                            .child(count(format!("−{}", git.removed), theme::DANGER)),
+                            .child(
+                                div()
+                                    .text_color(color(theme::OK))
+                                    .child(format!("+{}", git.added)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(color(theme::DANGER))
+                                    .child(format!("−{}", git.removed)),
+                            ),
                     )
             })
             .when(files.conflicted > 0, |group| {
@@ -125,8 +168,7 @@ impl Shell {
                         .child(glyph(icon::STASH, size::ICON_SMALL, color(theme::MUTED)))
                         .child(git.stashes.to_string()),
                 )
-            });
-        Some(group)
+            })
     }
 
     fn agents_item(&self, cx: &mut Context<Self>) -> AnyElement {

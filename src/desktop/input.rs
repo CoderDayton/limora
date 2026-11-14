@@ -10,18 +10,9 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
-        if let Some(command) = close_pane(key, cx) {
-            cx.emit(command);
-            cx.stop_propagation();
-            return;
-        }
         // The window zooms on these; a terminal program never sees them.
-        if let Some(command) = zoom_command(key) {
-            cx.emit(command);
-            cx.stop_propagation();
-            return;
-        }
-        if key.modifiers.control && key.modifiers.shift {
+        let mut command = close_pane(key, cx).or_else(|| zoom_command(key));
+        if command.is_none() && key.modifiers.control && key.modifiers.shift {
             match key.key.as_str() {
                 "c" | "C" => {
                     self.copy(cx);
@@ -33,23 +24,16 @@ impl TerminalView {
                     cx.stop_propagation();
                     return;
                 }
-                key => {
-                    if let Some(command) = pane_command(key) {
-                        cx.emit(command);
-                        cx.stop_propagation();
-                        return;
-                    }
-                }
+                key => command = pane_command(key),
             }
         }
-        if let Some(command) = cycle_pane(key) {
-            cx.emit(command);
-            cx.stop_propagation();
-            return;
-        }
         // Legacy terminal encodings cannot carry Ctrl+Tab, so the app can own it.
-        if key.modifiers.control && !key.modifiers.shift && key.key == "tab" {
-            cx.emit(PaneCommand::CycleTab(1));
+        let command = command.or_else(|| cycle_pane(key)).or_else(|| {
+            (key.modifiers.control && !key.modifiers.shift && key.key == "tab")
+                .then_some(PaneCommand::CycleTab(1))
+        });
+        if let Some(command) = command {
+            cx.emit(command);
             cx.stop_propagation();
             return;
         }
@@ -163,17 +147,10 @@ pub(crate) fn shortcut_text(keystroke: &gpui::Keystroke) -> String {
             text.push_str(name);
         }
     }
-    let key = &keystroke.key;
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(only), None) => text.extend(only.to_uppercase()),
-        _ => {
-            let mut chars = key.chars();
-            if let Some(first) = chars.next() {
-                text.extend(first.to_uppercase());
-                text.push_str(chars.as_str());
-            }
-        }
+    let mut chars = keystroke.key.chars();
+    if let Some(first) = chars.next() {
+        text.extend(first.to_uppercase());
+        text.push_str(chars.as_str());
     }
     text
 }
@@ -204,6 +181,18 @@ pub(super) fn cycle_pane(key: &gpui::Keystroke) -> Option<PaneCommand> {
         _ => return None,
     };
     (key.modifiers.control && !key.modifiers.alt).then_some(PaneCommand::CyclePane(step))
+}
+
+pub(super) fn pane_shortcut(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
+    if let Some(close) = close_pane(key, cx) {
+        Some(close)
+    } else if key.modifiers.control && key.modifiers.shift {
+        pane_command(&key.key)
+    } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
+        Some(PaneCommand::CycleTab(1))
+    } else {
+        cycle_pane(key).or_else(|| zoom_command(key))
+    }
 }
 
 pub(super) fn pane_command(key: &str) -> Option<PaneCommand> {

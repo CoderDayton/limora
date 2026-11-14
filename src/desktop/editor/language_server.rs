@@ -514,8 +514,12 @@ impl CodeEditor {
         cx.emit(EditorEvent::ServerStatus(status));
         cx.notify();
     }
-    pub fn did_save(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.lsp.as_ref().and_then(|l| l.session.clone()) else {
+    pub fn did_save(&mut self, saved: Rope, cx: &mut Context<Self>) {
+        let Some(lsp) = self.lsp.as_ref() else {
+            return;
+        };
+        let (Some(s), Some(include_text)) = (lsp.session.clone(), save_options(&lsp.capabilities))
+        else {
             return;
         };
         self.tasks.retain(|task| !task.is_ready());
@@ -524,9 +528,10 @@ impl CodeEditor {
                 .background_executor()
                 .spawn(async move {
                     s.sync()?;
+                    let text = include_text.then(|| saved.to_string());
                     s.client.notify(
                         "textDocument/didSave",
-                        json!({"textDocument":{"uri":s.config.document_uri}}),
+                        save_params(&s.config.document_uri, text),
                     )
                 })
                 .await
@@ -757,6 +762,24 @@ impl CodeEditor {
         }));
     }
 }
+fn save_options(capabilities: &Value) -> Option<bool> {
+    match capabilities.pointer("/capabilities/textDocumentSync/save")? {
+        Value::Bool(wanted) => wanted.then_some(false),
+        Value::Object(options) => Some(
+            options
+                .get("includeText")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
+        _ => None,
+    }
+}
+fn save_params(uri: &str, text: Option<String>) -> Value {
+    match text {
+        Some(text) => json!({"textDocument":{"uri":uri},"text":text}),
+        None => json!({"textDocument":{"uri":uri}}),
+    }
+}
 fn link(l: lsp_types::Location) -> lsp_types::LocationLink {
     lsp_types::LocationLink {
         origin_selection_range: None,
@@ -796,6 +819,33 @@ mod tests {
         // A per-test argument keeps tests running at once from sharing.
         config.args = vec!["-u".into(), fixture, root.into()];
         config
+    }
+
+    #[test]
+    fn did_save_follows_the_save_capability() {
+        let caps = |sync: Value| json!({"capabilities":{"textDocumentSync":sync}});
+        assert_eq!(save_options(&caps(json!(1))), None);
+        assert_eq!(save_options(&caps(json!({"change":1}))), None);
+        assert_eq!(save_options(&caps(json!({"save":false}))), None);
+        assert_eq!(save_options(&caps(json!({"save":true}))), Some(false));
+        assert_eq!(save_options(&caps(json!({"save":{}}))), Some(false));
+        assert_eq!(
+            save_options(&caps(json!({"save":{"includeText":true}}))),
+            Some(true)
+        );
+        assert_eq!(save_options(&Value::Null), None);
+    }
+
+    #[test]
+    fn did_save_carries_text_only_when_asked() {
+        assert_eq!(
+            save_params("file:///a.rs", None),
+            json!({"textDocument":{"uri":"file:///a.rs"}})
+        );
+        assert_eq!(
+            save_params("file:///a.rs", Some("x".into())),
+            json!({"textDocument":{"uri":"file:///a.rs"},"text":"x"})
+        );
     }
 
     #[test]

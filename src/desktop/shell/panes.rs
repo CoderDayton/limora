@@ -504,12 +504,11 @@ impl Shell {
             None => self.editors.get(selector).map(|tab| tab.view.any()),
         };
         // A swap marks the pane it takes; a split is marked over the tab.
-        let drop = self
+        let swap = self
             .pane_drop
             .as_ref()
-            .filter(|drop| drop.target == selector && drop.zone == DropZone::Swap)
-            .filter(|_| cx.has_active_drag())
-            .map(|drop| drop.zone);
+            .is_some_and(|drop| drop.target == selector && drop.zone == DropZone::Swap)
+            && cx.has_active_drag();
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
         let file_target = selector.to_owned();
         let file_split = self.file_split_over(selector, cx);
@@ -521,7 +520,7 @@ impl Shell {
                     cell.child(self.pane_header(selector, focused, cx))
                 })
                 .child(div().flex_1().min_h_0().children(view))
-                .when_some(drop, |cell, zone| cell.child(drop_mark(zone)))
+                .when(swap, |cell| cell.child(drop_mark()))
                 .when(focused, |cell| cell.child(focus_ring()))
                 // Over an edge, a file splits the pane; the cover keeps the
                 // terminal under it from typing the path as well.
@@ -1106,7 +1105,7 @@ fn focus_ring() -> impl IntoElement {
 }
 
 /// Over the pane a drop would swap with, tinted in the accent.
-fn drop_mark(_: DropZone) -> impl IntoElement {
+fn drop_mark() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
@@ -1125,7 +1124,7 @@ fn split_preview(rect: tabs::Rect) -> impl IntoElement {
         .w(relative(rect.w))
         .h(relative(rect.h))
         .p(zpx(INSET))
-        .child(drop_mark(DropZone::Swap))
+        .child(drop_mark())
 }
 
 #[cfg(test)]

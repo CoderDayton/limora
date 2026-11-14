@@ -173,16 +173,8 @@ pub async fn read_request_async<T: DeserializeOwned>(
 }
 
 pub fn write(stream: &mut UnixStream, value: &impl Serialize) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
-    let limit = limits().request_frame.max(limits().response_frame);
-    ensure!(
-        bytes.len() <= limit,
-        "coordinator frame of {} bytes exceeds the {limit}-byte limit",
-        bytes.len()
-    );
-    let deadline = Instant::now() + Duration::from_secs(3);
-    write_before(stream, &(bytes.len() as u32).to_be_bytes(), deadline)?;
-    write_before(stream, &bytes, deadline)
+    let frame = encode_frame(value)?;
+    write_before(stream, &frame, Instant::now() + Duration::from_secs(3))
 }
 
 pub fn read<T: DeserializeOwned>(stream: &mut UnixStream, request: bool) -> Result<T> {
@@ -221,12 +213,7 @@ pub fn read_within<T: DeserializeOwned>(
     } else {
         deadline
     };
-    let mut bytes = Vec::new();
-    while bytes.len() < length {
-        let at = bytes.len();
-        bytes.resize(at + (length - at).min(crate::limits::READ_STEP), 0);
-        read_before(stream, &mut bytes[at..], deadline)?;
-    }
+    let bytes = crate::limits::read_growing(length, |part| read_before(stream, part, deadline))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 

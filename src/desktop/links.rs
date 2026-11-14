@@ -110,7 +110,6 @@ impl Line {
 }
 
 /// The web addresses and existing files in the logical line through `row`.
-/// The web addresses and existing files in the logical line through `row`.
 pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
     let (mut first, mut last) = (row, row);
     while first > 0 && frame.wraps.get(first - 1) == Some(&true) {
@@ -146,14 +145,7 @@ pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
     let links = find(&text)
         .into_iter()
         .filter_map(|found| {
-            let target = match found.kind {
-                Kind::Url(url) => Target::Url(url),
-                Kind::Path { text, line, column } => Target::File {
-                    path: resolve(&text, cwd)?,
-                    line,
-                    column,
-                },
-            };
+            let target = found.kind.target(|text| resolve(text, cwd))?;
             let mut covered = cells.get(found.start..found.end)?.to_vec();
             covered.dedup();
             Some(Hovered {
@@ -198,14 +190,7 @@ pub(super) fn in_source(
     let found = find(line)
         .into_iter()
         .find(|found| (found.start..found.end).contains(&at))?;
-    let target = match found.kind {
-        Kind::Url(url) => Target::Url(url),
-        Kind::Path { text, line, column } => Target::File {
-            path: resolve_in_source(&text, dir)?,
-            line,
-            column,
-        },
-    };
+    let target = found.kind.target(|text| resolve_in_source(text, dir))?;
     Some((found.start..found.end, target))
 }
 
@@ -241,6 +226,19 @@ pub(super) enum Kind {
         line: Option<u32>,
         column: Option<u32>,
     },
+}
+
+impl Kind {
+    fn target(self, resolve: impl FnOnce(&str) -> Option<PathBuf>) -> Option<Target> {
+        Some(match self {
+            Self::Url(url) => Target::Url(url),
+            Self::Path { text, line, column } => Target::File {
+                path: resolve(&text)?,
+                line,
+                column,
+            },
+        })
+    }
 }
 
 /// Characters that end a link outright.

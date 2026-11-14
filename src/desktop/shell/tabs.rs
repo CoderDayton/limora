@@ -188,6 +188,13 @@ impl Layout {
         }
     }
 
+    fn rect_of(&self, selector: &str) -> Option<Rect> {
+        self.rects()
+            .into_iter()
+            .find(|(pane, _)| *pane == selector)
+            .map(|(_, rect)| rect)
+    }
+
     /// Put `new` right after the pane `at` (before it when `before`), along
     /// `axis`, in half its room.
     fn split(&mut self, at: &str, new: String, axis: Axis, before: bool) -> bool {
@@ -475,11 +482,7 @@ impl Tab {
         if !layout.split(&self.focus, PROBE.to_owned(), axis, false) {
             return None;
         }
-        layout
-            .rects()
-            .into_iter()
-            .find(|(pane, _)| *pane == PROBE)
-            .map(|(_, rect)| rect)
+        layout.rect_of(PROBE)
     }
 
     /// The layout with the pane `moved` taken out and put beside `target`
@@ -500,11 +503,7 @@ impl Tab {
     /// way, as shares of the tab's area; `None` when it would not split.
     pub fn place_rect(&self, moved: &str, target: &str, axis: Axis, before: bool) -> Option<Rect> {
         let layout = self.placed(moved, target, axis, before)?;
-        layout
-            .rects()
-            .into_iter()
-            .find(|(pane, _)| *pane == moved)
-            .map(|(_, rect)| rect)
+        layout.rect_of(moved)
     }
 
     /// Take the pane `moved` out and put it beside `target` along `axis`,
@@ -528,11 +527,7 @@ impl Tab {
         if !layout.split(target, new.to_owned(), axis, before) {
             return None;
         }
-        layout
-            .rects()
-            .into_iter()
-            .find(|(pane, _)| *pane == new)
-            .map(|(_, rect)| rect)
+        layout.rect_of(new)
     }
 
     /// Put a pane not in the tab beside `target` along `axis`, before it when

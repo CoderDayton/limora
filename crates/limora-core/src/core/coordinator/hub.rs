@@ -18,12 +18,13 @@ use anyhow::{Result, ensure};
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore, broadcast};
 
+use super::STATUS_PROBE_BUDGET;
 use super::wire::{self, EventRef};
+use crate::core::DATABASE;
 use crate::core::worker::protocol;
 use crate::limits::limits;
 use crate::storage::{JournalEvent, Store};
 
-const STATUS_PROBE_BUDGET: Duration = Duration::from_millis(100);
 /// Journal poll interval for a recording whose worker sends no commit hints.
 const POLL: Duration = Duration::from_millis(25);
 /// Least time between hinted reads while events keep coming.
@@ -229,7 +230,7 @@ impl Hub {
         let path = self.path.clone();
         let id = self.id.clone();
         let (sequence, bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let mut store = Store::open(&path.join("session.db"), false)?;
+            let mut store = Store::open(&path.join(DATABASE), false)?;
             ensure!(
                 store.id == id,
                 "recording identity changed during attachment"
@@ -415,7 +416,7 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
     let opened = tokio::task::spawn_blocking({
         let path = path.clone();
         move || -> Result<(Store, i64)> {
-            let mut store = Store::open(&path.join("session.db"), false)?;
+            let mut store = Store::open(&path.join(DATABASE), false)?;
             let (sequence, _) = store.head()?;
             Ok((store, sequence))
         }
@@ -448,22 +449,18 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
             (store, sequence, last_status, result)
         })
         .await;
-        let result;
-        let had_events;
-        match polled {
-            Ok((returned, at, status, outcome)) => {
-                store = returned;
-                sequence = at;
-                last_status = status;
-                result = outcome;
-            }
+        let (returned, at, status, result) = match polled {
+            Ok(polled) => polled,
             Err(error) => return fail(&hubs, &hub, error.to_string()),
-        }
-        match result {
+        };
+        store = returned;
+        sequence = at;
+        last_status = status;
+        let had_events = match result {
             Ok((mut tails, done)) => {
                 // The terminal tail goes last, after the hub leaves the map.
                 let last = if done { tails.pop() } else { None };
-                had_events = tails
+                let had_events = tails
                     .iter()
                     .any(|tail| matches!(tail, Tail::Event(_) | Tail::Advance { .. }));
                 for tail in tails {
@@ -474,9 +471,10 @@ async fn run_tail(hubs: &Arc<Hubs>, hub: &Arc<Hub>) {
                     conclude(&hubs, &hub, account(&mut retained, last));
                     return;
                 }
+                had_events
             }
             Err(error) => return fail(&hubs, &hub, format!("{error:#}")),
-        }
+        };
         // Drop an expired snapshot rather than hold it for the hub's life.
         if let Ok(mut cached) = hub.snapshot.try_lock()
             && cached

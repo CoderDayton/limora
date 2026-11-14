@@ -1020,15 +1020,11 @@ impl EntityInputHandler for CodeEditor {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let r = self.byte_range(r);
-        let row = self
-            .rows
-            .iter()
-            .find(|row| r.start >= row.start && r.start <= row.start + row.source_len)?;
-        let a = row.display.to_display(r.start - row.start);
-        let b = row
-            .display
-            .to_display(r.end.min(row.start + row.source_len) - row.start);
-        let span = *row.spans(a, b, false, self.options.line_height).first()?;
+        let row = self.rows.iter().find(|row| row.holds(r.start))?;
+        let shown = row.display_range(&r);
+        let span = *row
+            .spans(shown.start, shown.end, false, self.options.line_height)
+            .first()?;
         Some(Bounds::new(row.origin + span.origin, span.size))
     }
     fn selection_bounds_for_range(
@@ -1044,10 +1040,8 @@ impl EntityInputHandler for CodeEditor {
             .iter()
             .filter(|row| range.end >= row.start && range.start <= row.start + row.source_len)
             .flat_map(|row| {
-                let a = range.start.saturating_sub(row.start).min(row.source_len);
-                let b = range.end.saturating_sub(row.start).min(row.source_len);
-                let (a, b) = (row.display.to_display(a), row.display.to_display(b));
-                row.spans(a, b, false, height)
+                let shown = row.display_range(&range);
+                row.spans(shown.start, shown.end, false, height)
                     .into_iter()
                     .map(|span| Bounds::new(row.origin + span.origin, span.size))
             })

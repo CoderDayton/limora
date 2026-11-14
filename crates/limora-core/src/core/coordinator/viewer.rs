@@ -11,6 +11,7 @@ use tokio::sync::{Semaphore, broadcast};
 use super::Controller;
 use super::hub::{Hub, Tail};
 use super::wire::{self, Cursor, EventRef, Packet, VERSION};
+use crate::core::DATABASE;
 use crate::storage::{Store, Updates};
 use crate::terminal::codec_id;
 
@@ -46,7 +47,7 @@ impl Journal {
         &mut self,
         work: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let path = self.path.join("session.db");
+        let path = self.path.join(DATABASE);
         let held = self.store.take();
         let (store, result) = tokio::task::spawn_blocking(move || {
             let mut store = match held {
@@ -96,35 +97,28 @@ pub(super) async fn stream_recording(
         path: hub.path.clone(),
         store: None,
     };
-    let mut sequence;
-    if let Some(cursor) = cursor {
-        journal.check_cursor(cursor.sequence).await?;
-        sequence = cursor.sequence;
-        let begin = Packet::Begin {
-            version: VERSION,
-            session_id: hub.id.clone(),
-            codec: codec_id(),
-            sequence,
-            snapshot: false,
-            token,
-        };
-        wire::write_async(stream, &begin).await?;
-    } else {
-        let (at, snapshot) = hub.snapshot(parsers).await?;
-        sequence = at;
-        let begin = Packet::Begin {
-            version: VERSION,
-            session_id: hub.id.clone(),
-            codec: codec_id(),
-            sequence,
-            snapshot: true,
-            token,
-        };
-        wire::write_async(stream, &begin).await?;
-        for chunk in snapshot.chunks(CHUNK) {
-            let bytes = chunk.to_vec();
-            wire::write_async(stream, &Packet::Snapshot { bytes }).await?;
+    let (mut sequence, snapshot) = match cursor {
+        Some(cursor) => {
+            journal.check_cursor(cursor.sequence).await?;
+            (cursor.sequence, None)
         }
+        None => {
+            let (at, snapshot) = hub.snapshot(parsers).await?;
+            (at, Some(snapshot))
+        }
+    };
+    let begin = Packet::Begin {
+        version: VERSION,
+        session_id: hub.id.clone(),
+        codec: codec_id(),
+        sequence,
+        snapshot: snapshot.is_some(),
+        token,
+    };
+    wire::write_async(stream, &begin).await?;
+    for chunk in snapshot.iter().flat_map(|snapshot| snapshot.chunks(CHUNK)) {
+        let bytes = chunk.to_vec();
+        wire::write_async(stream, &Packet::Snapshot { bytes }).await?;
     }
     wire::write_async(stream, &Packet::Ready).await?;
     // Subscribed before this read, so nothing committed after it is missed.

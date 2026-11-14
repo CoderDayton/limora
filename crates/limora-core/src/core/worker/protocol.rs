@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::WORKER_SOCKET;
 use crate::limits::limits;
 use crate::terminal::Size;
 
@@ -68,7 +69,7 @@ struct Response {
 
 pub fn request(directory: &Path, request: Request) -> Result<Value> {
     let mut stream =
-        UnixStream::connect(directory.join("worker.sock")).context("connect to session worker")?;
+        UnixStream::connect(directory.join(WORKER_SOCKET)).context("connect to session worker")?;
     let timeout = if matches!(request, Request::Input { .. }) {
         INPUT_REQUEST_TIMEOUT
     } else {
@@ -83,7 +84,7 @@ pub(crate) fn sample_status(directory: &Path, deadline: Instant) -> Result<Value
     use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, socket};
 
     remaining(deadline)?;
-    let address = UnixAddr::new(&directory.join("worker.sock"))?;
+    let address = UnixAddr::new(&directory.join(WORKER_SOCKET))?;
     let socket = socket(
         AddressFamily::Unix,
         SockType::Stream,
@@ -201,12 +202,7 @@ fn read_until<T: serde::de::DeserializeOwned>(
         deadline
     };
     // Grow as bytes arrive: a claimed length costs nothing until it is sent.
-    let mut bytes = Vec::new();
-    while bytes.len() < length {
-        let at = bytes.len();
-        bytes.resize(at + (length - at).min(crate::limits::READ_STEP), 0);
-        read_before(stream, &mut bytes[at..], deadline)?;
-    }
+    let bytes = crate::limits::read_growing(length, |part| read_before(stream, part, deadline))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 

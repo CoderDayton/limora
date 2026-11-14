@@ -1,6 +1,9 @@
 //! The focused file's language server in the status bar, and its menu:
 //! what is running and for which project, with restart and stop.
-use super::{Shell, status_bar::measure};
+use super::{
+    Shell,
+    status_bar::{measure, status_button},
+};
 use crate::desktop::{
     components::{dot, menu, menu_item, menu_separator, meta, status_item, zpx},
     editor::{ServerInfo, ServerStatus},
@@ -10,8 +13,8 @@ use crate::desktop::{
     theme::{self, color, icon, size},
 };
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder,
+    Context, Entity, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder,
 };
 
 const MENU_WIDTH: f32 = 320.;
@@ -42,18 +45,9 @@ impl Shell {
         let (_, info) = self.focused_server(cx)?;
         let (tint, word) = look(&info.status);
         Some(
-            div()
-                .id("language-server")
+            status_button("language-server", self.server_open)
                 .relative()
-                .h(zpx(26.))
-                .px(zpx(8.))
-                .flex()
                 .flex_none()
-                .items_center()
-                .rounded(zpx(size::CONTROL_RADIUS - 2.))
-                .cursor_pointer()
-                .when(self.server_open, |item| item.bg(color(theme::RAISED)))
-                .hover(|item| item.bg(color(theme::RAISED)))
                 .child(measure(&self.server_at))
                 .child(
                     status_item(theme::MUTED)

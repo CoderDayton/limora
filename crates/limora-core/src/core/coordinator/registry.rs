@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
 
+use crate::core::DATABASE;
 use crate::limits::limits;
 use crate::storage::Store;
 
@@ -54,10 +55,15 @@ impl Registry {
     /// scan is older than [`FRESH`] or `force` is set.
     pub(super) fn list(&self, force: bool) -> Result<Vec<PathBuf>> {
         let mut inner = self.inner.lock().unwrap();
-        if force || inner.scanned.is_none_or(|at| at.elapsed() >= FRESH) {
-            self.scan(&mut inner)?;
-        }
+        self.refresh(&mut inner, force)?;
         Ok(inner.dirs.keys().cloned().collect())
+    }
+
+    fn refresh(&self, inner: &mut Inner, force: bool) -> Result<()> {
+        if force || inner.scanned.is_none_or(|at| at.elapsed() >= FRESH) {
+            self.scan(inner)?;
+        }
+        Ok(())
     }
 
     fn scan(&self, inner: &mut Inner) -> Result<()> {
@@ -68,7 +74,7 @@ impl Registry {
                 continue;
             }
             let path = entry.path();
-            let Ok(meta) = fs::metadata(path.join("session.db")) else {
+            let Ok(meta) = fs::metadata(path.join(DATABASE)) else {
                 continue;
             };
             if !meta.is_file() {
@@ -114,18 +120,12 @@ impl Registry {
         {
             // One lock over the cached identities; only matches are cloned.
             let mut inner = self.inner.lock().unwrap();
-            if force || inner.scanned.is_none_or(|at| at.elapsed() >= FRESH) {
-                self.scan(&mut inner)?;
-            }
+            self.refresh(&mut inner, force)?;
             for (path, known) in &inner.dirs {
                 let by_name = path.file_name().is_some_and(|name| name == session);
                 match &known.id {
                     Some(id) if by_name || id == session => {
-                        ensure!(
-                            found.is_none(),
-                            "ambiguous session identity; use its directory name"
-                        );
-                        found = Some((path.clone(), id.clone()));
+                        claim(&mut found, path.clone(), id.clone())?;
                     }
                     Some(_) => {}
                     None => unknown.push((path.clone(), known.inode, by_name)),
@@ -133,7 +133,7 @@ impl Registry {
             }
         }
         for (path, inode, by_name) in unknown {
-            let id = match Store::open(&path.join("session.db"), false) {
+            let id = match Store::open(&path.join(DATABASE), false) {
                 Ok(store) => store.id,
                 Err(error) if by_name => return Err(error.context("open requested recording")),
                 Err(_) => continue,
@@ -144,15 +144,20 @@ impl Registry {
                 known.id = Some(id.clone());
             }
             if by_name || id == session {
-                ensure!(
-                    found.is_none(),
-                    "ambiguous session identity; use its directory name"
-                );
-                found = Some((path, id));
+                claim(&mut found, path, id)?;
             }
         }
         Ok(found)
     }
+}
+
+fn claim(found: &mut Option<(PathBuf, String)>, path: PathBuf, id: String) -> Result<()> {
+    ensure!(
+        found.is_none(),
+        "ambiguous session identity; use its directory name"
+    );
+    *found = Some((path, id));
+    Ok(())
 }
 
 #[cfg(test)]

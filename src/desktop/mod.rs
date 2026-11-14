@@ -40,7 +40,7 @@ use crate::{
         surface::{Anchor, Frame, Position, Selection},
     },
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use ghostty_vt::mouse;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
@@ -127,6 +127,14 @@ struct TerminalView {
     preedit: String,
     preedit_selection: std::ops::Range<usize>,
     error: Option<String>,
+}
+
+fn replace_file(path: &Path, bytes: &[u8], what: &str) -> Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    std::fs::write(&temporary, bytes).with_context(|| format!("write {what}"))?;
+    std::fs::rename(&temporary, path).with_context(|| format!("replace {what}"))
 }
 
 /// One cell: the font's advance plus the letter spacing setting.
@@ -500,13 +508,12 @@ impl TerminalView {
     }
 
     fn send(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        self.flush_motion(cx);
-        self.deliver(bytes, cx);
+        self.send_with(move |_| Ok(bytes), cx);
     }
 
     /// Send the latest pointer motion. It neither clears the selection nor
     /// shows the cursor, as typing does.
-    fn flush_motion(&mut self, _: &mut Context<Self>) {
+    fn flush_motion(&mut self) {
         if let Some(report) = self.pending_motion.take() {
             let _ = self.client.attempt(move |mirror| {
                 let bytes = report.encode(mirror, 1)?;
@@ -545,10 +552,6 @@ impl TerminalView {
         }
     }
 
-    fn deliver(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        self.deliver_with(move |_| Ok(bytes), cx);
-    }
-
     /// Send what `encode` makes of the engine's modes. It runs on the
     /// mirror, in the order typed, so this thread never touches the engine.
     fn send_with(
@@ -556,15 +559,7 @@ impl TerminalView {
         encode: impl FnOnce(&mut Mirror) -> Result<Vec<u8>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.flush_motion(cx);
-        self.deliver_with(encode, cx);
-    }
-
-    fn deliver_with(
-        &mut self,
-        encode: impl FnOnce(&mut Mirror) -> Result<Vec<u8>> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
+        self.flush_motion();
         let queued = self.client.attempt(move |mirror| {
             let bytes = encode(mirror)?;
             mirror.send(bytes)
@@ -794,7 +789,7 @@ impl TerminalView {
         } {
             cx.spawn(async |this, cx| {
                 cx.background_executor().timer(MOTION_DELAY).await;
-                let _ = this.update(cx, |this, cx| this.flush_motion(cx));
+                let _ = this.update(cx, |this, _| this.flush_motion());
             })
             .detach();
         }

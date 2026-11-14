@@ -250,12 +250,6 @@ impl CodeEditor {
         self.cache.clear();
         self.cache_bytes = 0;
     }
-    pub fn syntax_stats(&self) -> super::core::syntax::Stats {
-        self.syntax.stats()
-    }
-    pub fn syntax_error(&self) -> Option<String> {
-        self.syntax.error()
-    }
     pub fn text(&self) -> &Rope {
         self.buffer.text()
     }
@@ -636,12 +630,9 @@ impl CodeEditor {
         self.byte_bounds(self.buffer.primary().head)
     }
     pub(crate) fn byte_bounds(&self, caret: usize) -> Option<Bounds<Pixels>> {
-        let row = self
-            .rows
-            .iter()
-            .find(|r| caret >= r.start && caret <= r.start + r.source_len)?;
+        let row = self.rows.iter().find(|r| r.holds(caret))?;
         let height = self.options.line_height;
-        let at = row.position(row.display.to_display(caret - row.start), height);
+        let at = row.at(caret, height);
         Some(Bounds::new(row.origin + at, size(px(1.5), px(height))))
     }
     pub fn set_link_finder(&mut self, finder: LinkFinder) {

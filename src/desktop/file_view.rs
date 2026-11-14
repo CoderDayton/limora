@@ -7,7 +7,8 @@ use super::{
         CodeEditor, EditorEvent, EditorOptions, EditorTheme, ServerConfig, ServerInfo,
         core::{LineType, Rope, buffer::Selection, rope_identity},
     },
-    input::{close_pane, cycle_pane, pane_command, zoom_command},
+    git_diff::common_ends,
+    input::pane_shortcut,
     language_servers,
     links::{self, Target},
     settings::Settings,
@@ -563,6 +564,10 @@ impl FileView {
         self.saved_generation = generation;
         match saved {
             Ok(modified) => {
+                if let Some(editor) = self.editor() {
+                    let saved = text.clone();
+                    editor.update(cx, |editor, cx| editor.did_save(saved, cx));
+                }
                 self.disk = Some(Disk { text, modified });
                 self.conflict = false;
                 self.error = None;
@@ -689,16 +694,7 @@ impl FileView {
     /// Workspace shortcuts and Ctrl+S, before the editor sees the key.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let command = if let Some(close) = close_pane(key, cx) {
-            Some(close)
-        } else if key.modifiers.control && key.modifiers.shift {
-            pane_command(&key.key)
-        } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
-            Some(PaneCommand::CycleTab(1))
-        } else {
-            cycle_pane(key).or_else(|| zoom_command(key))
-        };
-        if let Some(command) = command {
+        if let Some(command) = pane_shortcut(key, cx) {
             cx.emit(command);
             cx.stop_propagation();
         } else if key.modifiers.control && !key.modifiers.shift && key.key == "s" {
@@ -899,19 +895,6 @@ fn write_newest(
     Ok(modified)
 }
 
-/// The lines `a` and `b` share at the start and at the end; the end never
-/// reaches into the start.
-fn common_lines(a: &[&str], b: &[&str]) -> (usize, usize) {
-    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let end = a[start..]
-        .iter()
-        .rev()
-        .zip(b[start..].iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    (start, end)
-}
-
 /// The one edit that brings an outside change to the file (`base` became
 /// `theirs`) into a tab whose text `base` became `ours`, by lines: a byte
 /// range of `ours` and its new text. `Some(None)` when the file did not
@@ -922,11 +905,11 @@ fn merge_edit(base: &str, ours: &str, theirs: &str) -> Option<Option<(Range<usiz
         text.split_inclusive('\n').collect()
     }
     let (base, ours_lines, theirs) = (lines(base), lines(ours), lines(theirs));
-    let (their_start, their_end) = common_lines(&base, &theirs);
+    let (their_start, their_end) = common_ends(&base, &theirs);
     if their_start == base.len() && their_start == theirs.len() {
         return Some(None);
     }
-    let (our_start, our_end) = common_lines(&base, &ours_lines);
+    let (our_start, our_end) = common_ends(&base, &ours_lines);
     // The lines each side changed, in `base`.
     let their_span = their_start..base.len() - their_end;
     let our_span = our_start..base.len() - our_end;

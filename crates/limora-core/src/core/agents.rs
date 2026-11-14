@@ -198,15 +198,19 @@ pub fn parse_report(bytes: &[u8]) -> Option<(Conversation, u32)> {
     })
 }
 
+fn utf8_args(cmdline: &[u8]) -> Vec<&str> {
+    cmdline
+        .split(|&byte| byte == 0)
+        .filter_map(|arg| std::str::from_utf8(arg).ok())
+        .collect()
+}
+
 /// The conversation named on an agent's own command line, such as
 /// `claude --resume ID` or `codex resume ID`: sessions started that way
 /// need no hook.
 pub fn from_argv(program: &str, cmdline: &[u8]) -> Option<Conversation> {
     let agent = by_program(program)?;
-    let args: Vec<&str> = cmdline
-        .split(|&byte| byte == 0)
-        .filter_map(|arg| std::str::from_utf8(arg).ok())
-        .collect();
+    let args = utf8_args(cmdline);
     let at = args.windows(agent.resume.len() + 1).find_map(|window| {
         (window[..agent.resume.len()] == *agent.resume).then(|| window[agent.resume.len()])
     })?;
@@ -227,10 +231,7 @@ pub fn one_shot(program: &str, cmdline: &[u8]) -> bool {
     let Some(agent) = by_program(program) else {
         return false;
     };
-    let args: Vec<&str> = cmdline
-        .split(|&byte| byte == 0)
-        .filter_map(|arg| std::str::from_utf8(arg).ok())
-        .collect();
+    let args = utf8_args(cmdline);
     let Some(at) = args.iter().position(|arg| {
         let name = arg.rsplit('/').next().unwrap_or(arg);
         ["", ".js", ".mjs", ".cjs", ".py"]

@@ -140,15 +140,11 @@ pub fn read(cwd: &Path, source: &Source, ignore_whitespace: bool) -> Result<Chan
             let diff = repo
                 .diff_tree_to_tree(parent.as_ref(), Some(&tree), Some(&mut options))
                 .map_err(fail)?;
+            let (summary, author) = describe(&commit);
             let info = CommitInfo {
                 short: id[..id.len().min(7)].to_owned(),
-                summary: commit
-                    .summary()
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default()
-                    .to_owned(),
-                author: commit.author().name().unwrap_or_default().to_owned(),
+                summary,
+                author,
             };
             (diff, Some(info))
         }
@@ -287,7 +283,31 @@ fn pair_words(lines: &mut [Line]) {
     }
 }
 
-fn run_end(lines: &[Line], from: usize, kind: Kind) -> usize {
+pub(crate) fn describe(commit: &git2::Commit) -> (String, String) {
+    let summary = commit
+        .summary()
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .to_owned();
+    (
+        summary,
+        commit.author().name().unwrap_or_default().to_owned(),
+    )
+}
+
+pub(crate) fn common_ends<T: PartialEq>(a: &[T], b: &[T]) -> (usize, usize) {
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let end = a[start..]
+        .iter()
+        .rev()
+        .zip(b[start..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    (start, end)
+}
+
+pub(crate) fn run_end(lines: &[Line], from: usize, kind: Kind) -> usize {
     (from..lines.len())
         .find(|&at| lines[at].kind != kind)
         .unwrap_or(lines.len())

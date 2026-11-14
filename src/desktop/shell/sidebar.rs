@@ -490,19 +490,13 @@ impl Shell {
             .items_center()
             .gap(zpx(6.));
         let git = match self.space_git.get(&space.path) {
-            // Branch and changes hidden: the folder instead.
-            Some(Some(_)) if !self.settings.flag("sidebar.git_stats") => {
-                return row
-                    .child(glyph(icon::FOLDER, 13., color(theme::MUTED)))
-                    .child(fine(paths::tilde(&space.path)).min_w_0());
-            }
             None => return row,
-            Some(None) => {
+            Some(Some(git)) if self.settings.flag("sidebar.git_stats") => git,
+            Some(_) => {
                 return row
                     .child(glyph(icon::FOLDER, 13., color(theme::MUTED)))
                     .child(fine(paths::tilde(&space.path)).min_w_0());
             }
-            Some(Some(git)) => git,
         };
         row.child(glyph(icon::BRANCH, 13., color(theme::MUTED)))
             .child(

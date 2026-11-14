@@ -103,12 +103,8 @@ impl Shell {
                     menu_item("tab-rename", icon::PENCIL, "Rename", false).on_click(cx.listener(
                         move |this, _, window: &mut Window, cx| {
                             this.tab_menu = None;
-                            let session = focus
-                                .as_ref()
-                                .and_then(|focus| this.snapshot.session(focus))
-                                .map(|(_, session)| session.clone());
-                            if let Some(session) = session {
-                                this.start_rename(&session, window, cx);
+                            if let Some(focus) = &focus {
+                                this.rename_selector(focus, window, cx);
                             }
                             cx.notify();
                         },

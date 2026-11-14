@@ -64,6 +64,20 @@ impl RowLayout {
             px(row as f32 * height),
         )
     }
+    #[inline]
+    pub fn holds(&self, byte: usize) -> bool {
+        byte >= self.start && byte <= self.start + self.source_len
+    }
+    #[inline]
+    pub fn display_range(&self, bytes: &Range<usize>) -> Range<usize> {
+        let a = bytes.start.saturating_sub(self.start).min(self.source_len);
+        let b = bytes.end.saturating_sub(self.start).min(self.source_len);
+        self.display.to_display(a)..self.display.to_display(b)
+    }
+    #[inline]
+    pub fn at(&self, byte: usize, height: f32) -> Point<Pixels> {
+        self.position(self.display.to_display(byte - self.start), height)
+    }
     /// The display index nearest a point given from `origin`.
     pub fn index_at(&self, local: Point<Pixels>, height: f32) -> usize {
         let row = ((f32::from(local.y) / height).floor().max(0.) as usize).min(self.rows() - 1);
@@ -240,131 +254,8 @@ impl Element for EditorElement {
                     editor.stats.shape_cache_hits += 1;
                     cached.clone()
                 } else {
-                    let start = editor.text().line_to_byte_idx(row, LineType::LF);
-                    let slice = editor.text().line(row, LineType::LF);
-                    let mut length = slice.len().min(editor.options.max_rendered_line_bytes);
-                    while length > 0 && !slice.is_char_boundary(length) {
-                        length -= 1;
-                    }
-                    let source = slice.slice(..length).to_string();
-                    let source = source.trim_end_matches(['\r', '\n']);
-                    let source_len = source.len();
-                    let display = Arc::new(DisplayLine::new(source, editor.options.tab_size));
-                    let syntax = editor.syntax.colours(row);
-                    let diagnostics = editor.diagnostics.query(start..start + source_len.max(1));
-                    let mut boundaries = vec![0, source_len];
-                    if let Some(runs) = &syntax {
-                        for run in runs.iter() {
-                            boundaries.push(run.bytes.start.min(source_len));
-                            boundaries.push(run.bytes.end.min(source_len));
-                        }
-                    }
-                    for diagnostic in &diagnostics {
-                        boundaries
-                            .push(diagnostic.bytes.start.saturating_sub(start).min(source_len));
-                        boundaries.push(diagnostic.bytes.end.saturating_sub(start).min(source_len));
-                    }
-                    if let Some(marked) = &editor.marked
-                        && marked.start < start + source_len
-                        && marked.end > start
-                    {
-                        boundaries.push(marked.start.saturating_sub(start).min(source_len));
-                        boundaries.push(marked.end.saturating_sub(start).min(source_len));
-                    }
-                    boundaries.sort_unstable();
-                    boundaries.dedup();
-                    // Colours kept from before an edit can split a character.
-                    boundaries.retain(|&at| source.is_char_boundary(at));
-                    let mut runs = vec![];
-                    let mut token_index = 0;
-                    for pair in boundaries.windows(2) {
-                        let a = pair[0];
-                        let b = pair[1];
-                        if a == b {
-                            continue;
-                        }
-                        let token = syntax.as_ref().and_then(|runs| {
-                            while token_index < runs.len() && runs[token_index].bytes.end <= a {
-                                token_index += 1;
-                            }
-                            runs.get(token_index)
-                                .filter(|run| run.bytes.contains(&a))
-                                .map(|run| run.token)
-                        });
-                        let color = token.map_or(editor.options.theme.foreground, |t| {
-                            editor.options.theme.token(t)
-                        });
-                        let diagnostic = diagnostics
-                            .iter()
-                            .filter(|d| d.bytes.start < start + b && d.bytes.end > start + a)
-                            .min_by_key(|d| severity_rank(d.severity));
-                        let marked = editor
-                            .marked
-                            .as_ref()
-                            .is_some_and(|r| r.start < start + b && r.end > start + a);
-                        let underline = diagnostic
-                            .map(|d| UnderlineStyle {
-                                color: Some(editor.options.theme.severity(d.severity)),
-                                thickness: px(1.),
-                                wavy: true,
-                            })
-                            .or_else(|| {
-                                marked.then_some(UnderlineStyle {
-                                    color: Some(editor.options.theme.foreground),
-                                    thickness: px(1.),
-                                    wavy: false,
-                                })
-                            });
-                        runs.push(TextRun {
-                            len: display.to_display(b) - display.to_display(a),
-                            font: super::theme::token_font(&font, token),
-                            color,
-                            background_color: None,
-                            underline,
-                            strikethrough: None,
-                        });
-                    }
-                    let line = window.text_system().shape_line(
-                        display.text.clone().into(),
-                        font_size,
-                        &runs,
-                        None,
-                    );
-                    let number_text = (row + 1).to_string();
-                    let number = window.text_system().shape_line(
-                        number_text.clone().into(),
-                        font_size,
-                        &[TextRun {
-                            len: number_text.len(),
-                            font: font.clone(),
-                            color: editor.options.theme.muted,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        None,
-                    );
-                    let weight = display.estimated_bytes()
-                        + line.text.len()
-                        + line
-                            .runs
-                            .iter()
-                            .map(|r| r.glyphs.capacity() * std::mem::size_of::<ShapedGlyph>())
-                            .sum::<usize>()
-                        + number.text.len();
-                    let layout = RowLayout {
-                        weight,
-                        row,
-                        start,
-                        source_len,
-                        display,
-                        line,
-                        number,
-                        origin: bounds.origin,
-                        breaks: Vec::new(),
-                        break_x: Vec::new(),
-                        wrapped_at: None,
-                    };
+                    let layout = shape_row(editor, row, window, &font, font_size, bounds.origin);
+                    let weight = layout.weight;
                     editor.stats.shaped_lines += 1;
                     if weight <= editor.options.shaped_byte_limit {
                         if let Some((_, old)) = editor.cache.push(row, layout.clone()) {
@@ -499,9 +390,7 @@ impl Element for EditorElement {
                 theme.gutter,
             ));
             for row in &prepaint.rows {
-                if selections[0].head >= row.start
-                    && selections[0].head <= row.start + row.source_len
-                {
+                if row.holds(selections[0].head) {
                     window.paint_quad(fill(
                         Bounds::new(
                             point(bounds.left() + px(prepaint.gutter), row.origin.y),
@@ -551,10 +440,8 @@ impl Element for EditorElement {
                         let row_end = row.start + row.source_len;
                         let first = matches.partition_point(|m| m.end <= row.start);
                         for m in matches[first..].iter().take_while(|m| m.start <= row_end) {
-                            let a = m.start.saturating_sub(row.start).min(row.source_len);
-                            let b = m.end.saturating_sub(row.start).min(row.source_len);
-                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
-                            for span in row.spans(a, b, false, height) {
+                            let shown = row.display_range(m);
+                            for span in row.spans(shown.start, shown.end, false, height) {
                                 let width = span.size.width.max(px(2.));
                                 window.paint_quad(fill(
                                     Bounds::new(
@@ -573,11 +460,9 @@ impl Element for EditorElement {
                             {
                                 continue;
                             }
-                            let a = range.start.saturating_sub(row.start).min(row.source_len);
-                            let b = range.end.saturating_sub(row.start).min(row.source_len);
                             let past_end = range.end > row.start + row.source_len;
-                            let (a, b) = (row.display.to_display(a), row.display.to_display(b));
-                            for span in row.spans(a, b, past_end, height) {
+                            let shown = row.display_range(&range);
+                            for span in row.spans(shown.start, shown.end, past_end, height) {
                                 window.paint_quad(fill(
                                     Bounds::new(row.origin + span.origin, span.size),
                                     theme.selection,
@@ -593,13 +478,8 @@ impl Element for EditorElement {
                         }
                         if focused && caret_on {
                             for selection in &selections {
-                                if selection.head >= row.start
-                                    && selection.head <= row.start + row.source_len
-                                {
-                                    let at = row.position(
-                                        row.display.to_display(selection.head - row.start),
-                                        height,
-                                    );
+                                if row.holds(selection.head) {
+                                    let at = row.at(selection.head, height);
                                     window.paint_quad(fill(
                                         Bounds::new(row.origin + at, size(px(1.5), px(height))),
                                         theme.caret,
@@ -615,6 +495,130 @@ impl Element for EditorElement {
             paint_overview(self.editor.read(cx), &prepaint.minimap, &theme, window);
         });
         window.set_cursor_style(CursorStyle::Arrow, &prepaint.hitbox);
+    }
+}
+
+fn shape_row(
+    editor: &CodeEditor,
+    row: usize,
+    window: &mut Window,
+    font: &Font,
+    font_size: Pixels,
+    origin: Point<Pixels>,
+) -> RowLayout {
+    let start = editor.text().line_to_byte_idx(row, LineType::LF);
+    let source = line_source(editor.text(), row, editor.options.max_rendered_line_bytes);
+    let source_len = source.len();
+    let display = Arc::new(DisplayLine::new(&source, editor.options.tab_size));
+    let syntax = editor.syntax.colours(row);
+    let diagnostics = editor.diagnostics.query(start..start + source_len.max(1));
+    let mut boundaries = vec![0, source_len];
+    if let Some(runs) = &syntax {
+        for run in runs.iter() {
+            boundaries.push(run.bytes.start.min(source_len));
+            boundaries.push(run.bytes.end.min(source_len));
+        }
+    }
+    for diagnostic in &diagnostics {
+        boundaries.push(diagnostic.bytes.start.saturating_sub(start).min(source_len));
+        boundaries.push(diagnostic.bytes.end.saturating_sub(start).min(source_len));
+    }
+    if let Some(marked) = &editor.marked
+        && marked.start < start + source_len
+        && marked.end > start
+    {
+        boundaries.push(marked.start.saturating_sub(start).min(source_len));
+        boundaries.push(marked.end.saturating_sub(start).min(source_len));
+    }
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    boundaries.retain(|&at| source.is_char_boundary(at));
+    let mut runs = vec![];
+    let mut token_index = 0;
+    for pair in boundaries.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        if a == b {
+            continue;
+        }
+        let token = syntax.as_ref().and_then(|runs| {
+            while token_index < runs.len() && runs[token_index].bytes.end <= a {
+                token_index += 1;
+            }
+            runs.get(token_index)
+                .filter(|run| run.bytes.contains(&a))
+                .map(|run| run.token)
+        });
+        let color = token.map_or(editor.options.theme.foreground, |t| {
+            editor.options.theme.token(t)
+        });
+        let diagnostic = diagnostics
+            .iter()
+            .filter(|d| d.bytes.start < start + b && d.bytes.end > start + a)
+            .min_by_key(|d| severity_rank(d.severity));
+        let marked = editor
+            .marked
+            .as_ref()
+            .is_some_and(|r| r.start < start + b && r.end > start + a);
+        let underline = diagnostic
+            .map(|d| UnderlineStyle {
+                color: Some(editor.options.theme.severity(d.severity)),
+                thickness: px(1.),
+                wavy: true,
+            })
+            .or_else(|| {
+                marked.then_some(UnderlineStyle {
+                    color: Some(editor.options.theme.foreground),
+                    thickness: px(1.),
+                    wavy: false,
+                })
+            });
+        runs.push(TextRun {
+            len: display.to_display(b) - display.to_display(a),
+            font: super::theme::token_font(font, token),
+            color,
+            background_color: None,
+            underline,
+            strikethrough: None,
+        });
+    }
+    let line = window
+        .text_system()
+        .shape_line(display.text.clone().into(), font_size, &runs, None);
+    let number_text = (row + 1).to_string();
+    let number = window.text_system().shape_line(
+        number_text.clone().into(),
+        font_size,
+        &[TextRun {
+            len: number_text.len(),
+            font: font.clone(),
+            color: editor.options.theme.muted,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
+    );
+    let weight = display.estimated_bytes()
+        + line.text.len()
+        + line
+            .runs
+            .iter()
+            .map(|r| r.glyphs.capacity() * std::mem::size_of::<ShapedGlyph>())
+            .sum::<usize>()
+        + number.text.len();
+    RowLayout {
+        weight,
+        row,
+        start,
+        source_len,
+        display,
+        line,
+        number,
+        origin,
+        breaks: Vec::new(),
+        break_x: Vec::new(),
+        wrapped_at: None,
     }
 }
 
@@ -662,10 +666,8 @@ fn paint_underline(
         return;
     }
     let thickness = px((font_size * 0.07).max(1.));
-    let a = bytes.start.saturating_sub(row.start).min(row.source_len);
-    let b = bytes.end.saturating_sub(row.start).min(row.source_len);
-    let (a, b) = (row.display.to_display(a), row.display.to_display(b));
-    for span in row.spans(a, b, false, height) {
+    let shown = row.display_range(bytes);
+    for span in row.spans(shown.start, shown.end, false, height) {
         let y = span.origin.y + span.size.height - thickness * 2.;
         window.paint_quad(fill(
             Bounds::new(

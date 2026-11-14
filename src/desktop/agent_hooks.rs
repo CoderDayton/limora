@@ -101,13 +101,9 @@ type Files = Vec<(&'static str, String)>;
 /// Files Limora drops into an agent's folder whole: plugins, extensions and
 /// Copilot's own hook file, by path relative to the folder.
 fn dropped_files() -> Vec<(&'static str, PathBuf, Files)> {
-    let hook = |name| {
-        agents::agent(name)
-            .map(|agent| agent.hook())
-            .unwrap_or_default()
-    };
     let pi = |name| PI_EXTENSION.replace("__AGENT__", name);
-    let copilot_hook = json!([{ "type": "command", "bash": hook("copilot"), "timeoutSec": 5 }]);
+    let copilot_hook =
+        json!([{ "type": "command", "bash": hook_command("copilot"), "timeoutSec": 5 }]);
     let copilot = json!({ "version": 1, "hooks": {
         "SessionStart": copilot_hook, "UserPromptSubmit": copilot_hook
     }});
@@ -217,9 +213,7 @@ fn sync(enabled: bool) -> Vec<String> {
     }
     if let Some(cursor) = config_folder(Some("CURSOR_CONFIG_DIR"), ".cursor") {
         let path = cursor.join("hooks.json");
-        let command = agents::agent("cursor")
-            .map(|agent| agent.hook())
-            .unwrap_or_default();
+        let command = hook_command("cursor");
         note(
             &path,
             sync_json(&path, enabled, enabled, |value| {
@@ -358,8 +352,7 @@ fn enable_hermes(home: &Path, enabled: bool) -> Result<()> {
     if edited.is_empty() {
         return fs::remove_file(&path).context("remove config.yaml");
     }
-    let mode = fs::metadata(&path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
-    write_atomic(&path, edited.as_bytes(), mode)
+    write_atomic(&path, edited.as_bytes(), mode_of(&path))
 }
 
 /// `config.yaml` with `limora-resume` listed once under `plugins.enabled`,
@@ -571,16 +564,13 @@ fn sync_kimi(path: &Path, enabled: bool) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("read"),
     };
-    let command = agents::agent("kimi")
-        .map(|agent| agent.hook())
-        .unwrap_or_default();
+    let command = hook_command("kimi");
     let edited = kimi_hooks_listed(&text, &command, enabled)
         .context("`hooks` in config.toml is not a list of `[[hooks]]` tables; left as it is")?;
     if edited == text {
         return Ok(());
     }
-    let mode = fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
-    write_atomic(path, edited.as_bytes(), mode)
+    write_atomic(path, edited.as_bytes(), mode_of(path))
 }
 
 /// `config.toml` with Limora's `[[hooks]]` tables at its end, one for each
@@ -726,7 +716,7 @@ fn sync_json(
     };
     let changed = edit(&mut value)?;
     let backup = path.with_extension("json.limora-backup");
-    let mode = fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
+    let mode = mode_of(path);
     let original = fs::read(&backup).ok();
     // Back to what the backup holds: its bytes go back exactly as they were
     // and the backup goes.
@@ -746,9 +736,7 @@ fn sync_json(
             return fs::remove_file(path).context("remove");
         }
         if changed {
-            let mut bytes = serde_json::to_vec_pretty(&value)?;
-            bytes.push(b'\n');
-            write_atomic(path, &bytes, mode)?;
+            write_json(path, &value, mode)?;
         }
         // The settings were edited since; the backup is of an older file.
         if original.is_some() {
@@ -765,9 +753,23 @@ fn sync_json(
             write_atomic(&backup, bytes, mode).context("keep a backup")?;
         }
     }
-    let mut bytes = serde_json::to_vec_pretty(&value)?;
+    write_json(path, &value, mode)
+}
+
+fn write_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     write_atomic(path, &bytes, mode)
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777)
+}
+
+fn hook_command(name: &str) -> String {
+    agents::agent(name)
+        .map(|agent| agent.hook())
+        .unwrap_or_default()
 }
 
 /// Whether `now` is what the backup `kept` holds. Turned off, a

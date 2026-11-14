@@ -625,14 +625,7 @@ fn drive_loop(
                 }
                 if ready && !json_output {
                     let (cols, rows) = terminal::size()?;
-                    if let Err(error) = control(
-                        root,
-                        session,
-                        replica.controller_token(),
-                        WorkerRequest::Resize {
-                            size: Size::new(cols, rows.saturating_sub(1).max(1))?,
-                        },
-                    ) {
+                    if let Some(error) = resize(root, session, replica, cols, rows)? {
                         notice = format!("Resize pending: {error:#}");
                     }
                 }
@@ -675,14 +668,7 @@ fn drive_loop(
                     }
                     HostEvent::Resize(cols, rows) => {
                         if replica.connected
-                            && let Err(error) = control(
-                                root,
-                                session,
-                                replica.controller_token(),
-                                WorkerRequest::Resize {
-                                    size: Size::new(cols, rows.saturating_sub(1).max(1))?,
-                                },
-                            )
+                            && let Some(error) = resize(root, session, replica, cols, rows)?
                         {
                             notice = format!("Resize failed: {error:#}");
                         }
@@ -693,6 +679,18 @@ fn drive_loop(
             }
         }
     }
+}
+
+fn resize(
+    root: &Path,
+    session: &str,
+    replica: &Replica,
+    cols: u16,
+    rows: u16,
+) -> Result<Option<anyhow::Error>> {
+    let size = Size::new(cols, rows.saturating_sub(1).max(1))?;
+    let request = WorkerRequest::Resize { size };
+    Ok(control(root, session, replica.controller_token(), request).err())
 }
 
 fn is_detach(key: KeyEvent) -> bool {

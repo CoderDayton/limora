@@ -243,6 +243,19 @@ pub(crate) fn body_time(length: usize) -> Duration {
 /// only claims allocates nothing.
 pub(crate) const READ_STEP: usize = 64 << 10;
 
+pub(crate) fn read_growing(
+    length: usize,
+    mut fill: impl FnMut(&mut [u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while bytes.len() < length {
+        let at = bytes.len();
+        bytes.resize(at + (length - at).min(READ_STEP), 0);
+        fill(&mut bytes[at..])?;
+    }
+    Ok(bytes)
+}
+
 /// The limits as JSON for a worker's environment.
 pub(crate) fn to_env() -> String {
     serde_json::to_string(limits()).unwrap_or_default()

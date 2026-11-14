@@ -11,7 +11,7 @@ use super::{
         meta, modal_button, zpx,
     },
     diff_view::pill,
-    input::{close_pane, cycle_pane, pane_command, zoom_command},
+    input::pane_shortcut,
     theme::{self, color, icon, size},
 };
 use gpui::{prelude::*, *};
@@ -235,16 +235,7 @@ impl ImageView {
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let ctrl = key.modifiers.control;
-        let command = if let Some(close) = close_pane(key, cx) {
-            Some(close)
-        } else if ctrl && key.modifiers.shift {
-            pane_command(&key.key)
-        } else if ctrl && !key.modifiers.alt && key.key == "tab" {
-            Some(PaneCommand::CycleTab(1))
-        } else {
-            cycle_pane(key).or_else(|| zoom_command(key))
-        };
-        if let Some(command) = command {
+        if let Some(command) = pane_shortcut(key, cx) {
             cx.emit(command);
             cx.stop_propagation();
             return;

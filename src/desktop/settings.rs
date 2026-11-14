@@ -503,9 +503,7 @@ pub(super) fn save_to(path: &Path, settings: &Settings) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).context("create settings directory")?;
     }
-    let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, serde_json::to_vec_pretty(settings)?).context("write settings")?;
-    fs::rename(&temporary, path).context("replace settings")
+    super::replace_file(path, &serde_json::to_vec_pretty(settings)?, "settings")
 }
 
 pub(super) fn load() -> Settings {

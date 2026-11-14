@@ -1,6 +1,6 @@
 //! The diff's rows on screen: file headers, lines, and folds over unchanged
 //! stretches, inline or side by side.
-use crate::desktop::git_diff::{Body, FileDiff, Kind, Line};
+use crate::desktop::git_diff::{Body, FileDiff, Kind, Line, common_ends, run_end};
 use std::{collections::HashSet, ops::Range};
 
 /// Unchanged lines kept beside each change.
@@ -145,11 +145,7 @@ fn pieces(lines: &[Line], opened: impl Fn(usize) -> bool) -> Vec<Piece> {
 /// Side by side: unchanged lines face themselves; removed lines face the
 /// added ones after them, one for one, with filler past the shorter side.
 fn pair(lines: &[Line], range: Range<usize>, file: usize, rows: &mut Vec<Row>) {
-    let run = |from: usize, kind: Kind| {
-        (from..range.end)
-            .find(|&at| lines[at].kind != kind)
-            .unwrap_or(range.end)
-    };
+    let lines = &lines[..range.end];
     let mut at = range.start;
     while at < range.end {
         if lines[at].kind == Kind::Same {
@@ -161,8 +157,8 @@ fn pair(lines: &[Line], range: Range<usize>, file: usize, rows: &mut Vec<Row>) {
             at += 1;
             continue;
         }
-        let removed = at..run(at, Kind::Removed);
-        let added = removed.end..run(removed.end, Kind::Added);
+        let removed = at..run_end(lines, at, Kind::Removed);
+        let added = removed.end..run_end(lines, removed.end, Kind::Added);
         for step in 0..removed.len().max(added.len()) {
             rows.push(Row::Pair {
                 file,
@@ -177,13 +173,7 @@ fn pair(lines: &[Line], range: Range<usize>, file: usize, rows: &mut Vec<Row>) {
 /// The rows that changed between two lists, as the old range and how many
 /// new rows replace it: what stays before and after keeps its place.
 pub(super) fn changed(old: &[Row], new: &[Row]) -> (Range<usize>, usize) {
-    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let tail = old[head..]
-        .iter()
-        .rev()
-        .zip(new[head..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let (head, tail) = common_ends(old, new);
     (head..old.len() - tail, new.len() - head - tail)
 }
 

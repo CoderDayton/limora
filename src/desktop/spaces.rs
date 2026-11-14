@@ -117,9 +117,11 @@ pub(super) fn load(root: &Path) -> Spaces {
 }
 
 fn save(root: &Path, spaces: &Spaces) -> Result<()> {
-    let temporary = root.join(format!("{FILE}.tmp"));
-    fs::write(&temporary, serde_json::to_vec_pretty(spaces)?).context("write spaces")?;
-    fs::rename(&temporary, root.join(FILE)).context("replace spaces")
+    super::replace_file(
+        &root.join(FILE),
+        &serde_json::to_vec_pretty(spaces)?,
+        "spaces",
+    )
 }
 
 /// Apply `change` to the saved spaces and store them if they changed.

@@ -269,14 +269,10 @@ fn settle(spaces: &mut [Space], cwds: &std::sync::Mutex<Cwds>) {
 
 pub fn gather(request: Query) -> Snapshot {
     let mut snapshot = Snapshot::default();
-    match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2)) {
-        Ok(value) => match limora_core::api::entries(value) {
-            Ok(list) => snapshot.spaces = spaces(&request.root, &list),
-            Err(error) => {
-                snapshot.spaces = spaces(&request.root, &[]);
-                snapshot.core_error = Some(format!("{error:#}"));
-            }
-        },
+    match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2))
+        .and_then(limora_core::api::entries)
+    {
+        Ok(list) => snapshot.spaces = spaces(&request.root, &list),
         Err(error) => {
             // Saved spaces still show while the core is down.
             snapshot.spaces = spaces(&request.root, &[]);

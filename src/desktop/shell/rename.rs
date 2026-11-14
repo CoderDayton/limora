@@ -45,6 +45,21 @@ impl Shell {
         self.begin_rename(Rename::Tab(session.selector.clone()), draft, window, cx);
     }
 
+    pub(super) fn rename_selector(
+        &mut self,
+        selector: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self
+            .snapshot
+            .session(selector)
+            .map(|(_, session)| session.clone());
+        if let Some(session) = session {
+            self.start_rename(&session, window, cx);
+        }
+    }
+
     fn begin_rename(
         &mut self,
         target: Rename,

@@ -23,17 +23,16 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Session;
 use super::agents::{self, Conversation};
+use super::{DATABASE, Session, WORKER_SOCKET, default_shell};
 use crate::limits::limits;
-use crate::storage::Store;
+use crate::storage::{Store, parent_directory};
 use crate::terminal::{
     Event, Size,
     status::{self, Records},
 };
 use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
 
-const DATABASE: &str = "session.db";
 /// The coordinator's commit-hint socket, in the root above each recording.
 pub(super) const HINT_SOCKET: &str = "notify.sock";
 /// Per-session markers Claude Code sets in its children. A shell must not
@@ -206,7 +205,7 @@ pub fn launch(
     let cwd = cwd.canonicalize().context("resolve working directory")?;
     ensure!(cwd.is_dir(), "working directory is not a directory");
     if command.is_empty() {
-        command.push(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
+        command.push(default_shell());
     }
     ensure!(!command[0].is_empty(), "empty command");
     ensure!(
@@ -214,18 +213,14 @@ pub fn launch(
         "worker command and directory exceed the {}-byte control-message budget (raise worker_config in core.json)",
         limits().worker_config
     );
-    let parent = directory
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()?;
+    let parent = parent_directory(directory).canonicalize()?;
     let directory = parent.join(
         directory
             .file_name()
             .context("session directory needs a name")?,
     );
     ensure!(
-        directory.join("worker.sock").as_os_str().len() < 100,
+        directory.join(WORKER_SOCKET).as_os_str().len() < 100,
         "session path is too long for a Unix socket; choose a shorter directory"
     );
     fs::DirBuilder::new()
@@ -369,8 +364,8 @@ fn run_inner(
     size: Size,
     typed: Option<Vec<u8>>,
 ) -> Result<()> {
-    let listener = UnixListener::bind(directory.join("worker.sock"))?;
-    let _socket = SocketGuard(directory.join("worker.sock"));
+    let listener = UnixListener::bind(directory.join(WORKER_SOCKET))?;
+    let _socket = SocketGuard(directory.join(WORKER_SOCKET));
     let pair = portable_pty::native_pty_system().openpty(pty_size(size, (0, 0)))?;
     let master = pair.master;
     let raw = master
@@ -544,10 +539,7 @@ struct Hinter {
 
 impl Hinter {
     fn new(directory: &Path) -> Self {
-        let root = directory
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
+        let root = parent_directory(directory);
         Self {
             socket: UnixDatagram::unbound()
                 .and_then(|socket| socket.set_nonblocking(true).map(|()| socket))
@@ -1092,22 +1084,25 @@ impl Owner<'_> {
     }
 
     fn control(&mut self, request: Request) -> Result<Value> {
-        if matches!(request, Request::Status) {
-            return Ok(
-                json!({ "connected": true, "session_id": self.session.id(), "committed_sequence": self.session.sequence(),
-                "size": self.session.size()?, "process": self.runtime, "paused_error": self.paused }),
-            );
-        }
-        if matches!(request, Request::Terminate) {
-            self.runtime.phase = "terminating".into();
-            // Explicit termination stays available even when storage is full.
-            let _ = self.persist_runtime();
-            self.child.terminate(self.master.process_group_leader())?;
-            return Ok(json!({ "termination_requested": true }));
-        }
-        if let Request::Receipt { id } = request {
-            return Ok(self.session.input_receipt(&id)?.unwrap_or(Value::Null));
-        }
+        let request = match request {
+            Request::Status => {
+                return Ok(
+                    json!({ "connected": true, "session_id": self.session.id(), "committed_sequence": self.session.sequence(),
+                    "size": self.session.size()?, "process": self.runtime, "paused_error": self.paused }),
+                );
+            }
+            Request::Terminate => {
+                self.runtime.phase = "terminating".into();
+                // Explicit termination stays available even when storage is full.
+                let _ = self.persist_runtime();
+                self.child.terminate(self.master.process_group_leader())?;
+                return Ok(json!({ "termination_requested": true }));
+            }
+            Request::Receipt { id } => {
+                return Ok(self.session.input_receipt(&id)?.unwrap_or(Value::Null));
+            }
+            request => request,
+        };
         ensure!(self.paused.is_none(), "worker is paused: {:?}", self.paused);
         ensure!(!self.exited && !self.eof, "process has ended");
         match request {
@@ -1419,17 +1414,17 @@ impl ManagedChild {
         if let Some(group) =
             foreground.filter(|group| *group > 0 && *group != self.original_group.as_raw())
         {
-            match killpg(Pid::from_raw(group), Signal::SIGKILL) {
-                Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
-                Err(error) => return Err(error.into()),
-            }
+            kill_group(Pid::from_raw(group))?;
         }
         // The original group remains a target even after its leader exited.
-        match killpg(self.original_group, Signal::SIGKILL) {
-            Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(())
+        kill_group(self.original_group)
+    }
+}
+
+fn kill_group(group: Pid) -> Result<()> {
+    match killpg(group, Signal::SIGKILL) {
+        Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 impl Drop for ManagedChild {

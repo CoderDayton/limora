@@ -8,7 +8,7 @@ use super::{
     editor::EditorTheme,
     file_view::{Place, editor_theme},
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
-    input::{close_pane, cycle_pane, pane_command, zoom_command},
+    input::pane_shortcut,
     settings::Settings,
     theme::{self, color, icon, size},
     workspace::Badge,
@@ -280,16 +280,7 @@ impl DiffView {
     /// Workspace shortcuts, as a file tab takes them.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let command = if let Some(close) = close_pane(key, cx) {
-            Some(close)
-        } else if key.modifiers.control && key.modifiers.shift {
-            pane_command(&key.key)
-        } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
-            Some(PaneCommand::CycleTab(1))
-        } else {
-            cycle_pane(key).or_else(|| zoom_command(key))
-        };
-        if let Some(command) = command {
+        if let Some(command) = pane_shortcut(key, cx) {
             cx.emit(command);
             cx.stop_propagation();
         }
@@ -727,18 +718,27 @@ fn styled(line: &Line, theme: &EditorTheme, font: Font) -> (SharedString, Vec<Te
     let lit = tint(line.kind, true);
     let mut text = String::with_capacity(source.len());
     let mut runs = Vec::new();
+    let (mut colour, mut word) = (0, 0);
     for pair in cuts.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let piece = source[a..b].replace('\t', TAB);
+        let raw = &source[a..b];
+        let piece = if raw.contains('\t') {
+            std::borrow::Cow::Owned(raw.replace('\t', TAB))
+        } else {
+            std::borrow::Cow::Borrowed(raw)
+        };
+        while colour < line.colours.len() && line.colours[colour].bytes.end <= a {
+            colour += 1;
+        }
         let token = line
             .colours
-            .iter()
-            .find(|run| run.bytes.start <= a && a < run.bytes.end)
+            .get(colour)
+            .filter(|run| run.bytes.start <= a)
             .map(|run| run.token);
-        let changed = line
-            .words
-            .iter()
-            .any(|word| word.start <= a && a < word.end);
+        while word < line.words.len() && line.words[word].end <= a {
+            word += 1;
+        }
+        let changed = line.words.get(word).is_some_and(|word| word.start <= a);
         runs.push(TextRun {
             len: piece.len(),
             font: crate::desktop::editor::token_font(&font, token),

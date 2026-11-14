@@ -204,14 +204,7 @@ impl Render for Shell {
                             let shell = cx.entity().downgrade();
                             dismiss_layer("menu-backdrop", move |_, cx| {
                                 let _ = shell.update(cx, |this, cx| {
-                                    this.space_menu = None;
-                                    this.tab_menu = None;
-                                    this.session_menu = None;
-                                    this.usage_open = false;
-                                    this.server_open = false;
-                                    this.help_menu = false;
-                                    this.files_menu = false;
-                                    this.sidebar_menu = false;
+                                    this.close_menus();
                                     cx.notify();
                                 });
                             })

@@ -29,12 +29,6 @@ pub fn byte_to_scalar(text: &Rope, byte: usize) -> Position {
     let (start, line) = line(text, row);
     Position::new(row as u32, line.byte_to_char_idx(byte - start) as u32)
 }
-pub fn range_to_scalar(text: &Rope, range: Range) -> Range {
-    Range::new(
-        utf16_to_scalar(text, range.start),
-        utf16_to_scalar(text, range.end),
-    )
-}
 /// UTF-16 LSP position to a clamped UTF-8 byte offset; surrogate interiors bias left.
 pub fn utf16_to_byte(text: &Rope, pos: Position) -> usize {
     if pos.line as usize >= text.len_lines(LineType::LF) {

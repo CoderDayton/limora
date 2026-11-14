@@ -73,53 +73,29 @@ icons!(
     "square",
 );
 
-/// Drawn for the app rather than taken from Hugeicons: a ring with a turning
-/// arc, a pushpin, a slashed circle, and straight chevrons.
-const DRAWN: &[(&str, &[u8])] = &[
-    (
-        "ui/chevron-right.svg",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ui/chevron-right.svg"
-        )),
-    ),
-    (
-        "ui/chevron-down.svg",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ui/chevron-down.svg"
-        )),
-    ),
-    (
-        "ui/chevron-up.svg",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ui/chevron-up.svg"
-        )),
-    ),
-    (
-        "ui/spinner.svg",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ui/spinner.svg"
-        )),
-    ),
-    (
-        "ui/pin.svg",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/pin.svg")),
-    ),
-    (
-        "ui/detach.svg",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/detach.svg")),
-    ),
-    (
-        "ui/zoom-in.svg",
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ui/zoom-in.svg"
-        )),
-    ),
-];
+macro_rules! drawn {
+    ($($name:literal),* $(,)?) => {
+        const DRAWN: &[(&str, &[u8])] = &[$((
+            concat!("ui/", $name, ".svg"),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/assets/ui/",
+                $name,
+                ".svg"
+            )),
+        )),*];
+    };
+}
+
+drawn!(
+    "chevron-right",
+    "chevron-down",
+    "chevron-up",
+    "spinner",
+    "pin",
+    "detach",
+    "zoom-in",
+);
 
 pub(super) struct Assets;
 

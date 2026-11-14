@@ -65,13 +65,7 @@ impl Shell {
                     item("session-rename", icon::PENCIL, "Rename", false).on_click(cx.listener(
                         move |this, _, window: &mut Window, cx| {
                             this.session_menu = None;
-                            let session = this
-                                .snapshot
-                                .session(&selector)
-                                .map(|(_, session)| session.clone());
-                            if let Some(session) = session {
-                                this.start_rename(&session, window, cx);
-                            }
+                            this.rename_selector(&selector, window, cx);
                             cx.notify();
                         },
                     )),

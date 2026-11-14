@@ -20,6 +20,17 @@ use serde::Serialize;
 use crate::storage::{Compaction, Store};
 use crate::terminal::{Engine, Event, Live, Size, TerminalView};
 
+pub(crate) const DATABASE: &str = "session.db";
+#[cfg(unix)]
+pub(crate) const WORKER_SOCKET: &str = "worker.sock";
+#[cfg(unix)]
+pub(crate) const CORE_SOCKET: &str = "core.sock";
+
+#[cfg(unix)]
+pub(crate) fn default_shell() -> String {
+    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+}
+
 /// An in-process session owner. Never publishes uncommitted terminal mutations.
 pub struct Session {
     store: Store,

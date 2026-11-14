@@ -1,6 +1,6 @@
 //! The commit history of a folder's repository, newest first along the
 //! first parents, and the files each commit changed. Read off the UI thread.
-use super::workspace::Badge;
+use super::{git_diff::describe, workspace::Badge};
 use git2::{Delta, Oid, Repository};
 use std::{
     path::{Path, PathBuf},
@@ -35,18 +35,16 @@ pub fn log(cwd: &Path) -> Vec<Commit> {
     walk.flatten()
         .filter_map(|oid| repo.find_commit(oid).ok())
         .take(MAX_COMMITS)
-        .map(|commit| Commit {
-            id: commit.id().to_string(),
-            summary: commit
-                .summary()
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-                .to_owned(),
-            author: commit.author().name().unwrap_or_default().to_owned(),
-            time: SystemTime::UNIX_EPOCH
-                + Duration::from_secs(commit.time().seconds().max(0) as u64),
-            merge: commit.parent_count() > 1,
+        .map(|commit| {
+            let (summary, author) = describe(&commit);
+            Commit {
+                id: commit.id().to_string(),
+                summary,
+                author,
+                time: SystemTime::UNIX_EPOCH
+                    + Duration::from_secs(commit.time().seconds().max(0) as u64),
+                merge: commit.parent_count() > 1,
+            }
         })
         .collect()
 }

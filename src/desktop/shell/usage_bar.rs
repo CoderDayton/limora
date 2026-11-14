@@ -1,6 +1,6 @@
 //! Plan usage at the right end of the status bar, and the popover it opens
 //! with each signed-in provider's limits.
-use super::Shell;
+use super::{Shell, status_bar::status_button};
 use crate::desktop::{
     components::{glyph, line, menu_separator, meta, meter, zpx},
     programs,
@@ -158,17 +158,8 @@ impl Shell {
                 .items_center()
                 .gap(zpx(2.))
                 .child(
-                    div()
-                        .id("usage")
-                        .h(zpx(26.))
-                        .px(zpx(8.))
-                        .flex()
-                        .items_center()
+                    status_button("usage", self.usage_open)
                         .gap(zpx(14.))
-                        .rounded(zpx(size::CONTROL_RADIUS - 2.))
-                        .cursor_pointer()
-                        .when(self.usage_open, |meter| meter.bg(color(theme::RAISED)))
-                        .hover(|meter| meter.bg(color(theme::RAISED)))
                         .children(entries)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_usage(window, cx))),
                 )
