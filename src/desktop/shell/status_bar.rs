@@ -87,19 +87,11 @@ impl Shell {
         let agents = self.agents(cx);
         let summary = AgentSummary::of(agents.iter().map(|(_, agent)| agent));
         let mark = self.agent_marks.get(0, summary.mood(), cx);
-        let urgent: Vec<&str> = agents
+        let targets: Vec<&str> = agents
             .iter()
             .filter(|(_, agent)| agent.wants_you())
             .map(|(session, _)| session.selector.as_str())
             .collect();
-        let targets: Vec<&str> = if urgent.is_empty() {
-            agents
-                .iter()
-                .map(|(session, _)| session.selector.as_str())
-                .collect()
-        } else {
-            urgent
-        };
         let target = next_agent(&targets, &self.focus).map(str::to_owned);
         let hint = target
             .as_ref()
