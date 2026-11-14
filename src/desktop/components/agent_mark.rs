@@ -8,17 +8,14 @@ use gpui::{
     Transformation, Window, div, point, px, radians, relative, svg,
 };
 use std::{
-    f32::consts::{PI, TAU},
+    f32::consts::PI,
     time::{Duration, Instant},
 };
 
 const SWEEP: Duration = Duration::from_millis(1500);
-const SHINE: Duration = Duration::from_millis(700);
-const BREATHE: Duration = Duration::from_millis(2200);
 const NUDGE_EVERY: Duration = Duration::from_millis(2600);
 const NUDGE: Duration = Duration::from_millis(520);
 const SHAKE: Duration = Duration::from_millis(480);
-const FLASH: Duration = Duration::from_millis(600);
 const BAND: f32 = 0.35;
 const HEIGHT: f32 = 26.;
 
@@ -44,9 +41,8 @@ impl Mood {
 
     fn settles_after(self) -> Option<Duration> {
         match self {
-            Mood::Quiet => Some(Duration::ZERO),
-            Mood::Fresh => Some(SHINE),
-            Mood::Failed => Some(SHAKE.max(FLASH)),
+            Mood::Quiet | Mood::Fresh => Some(Duration::ZERO),
+            Mood::Failed => Some(SHAKE),
             Mood::Working | Mood::Waiting => None,
         }
     }
@@ -158,36 +154,17 @@ impl AgentMark {
         }
     }
 
-    fn fill(&self, elapsed: Duration) -> f32 {
-        match self.mood {
-            Mood::Waiting => 0.06 + 0.1 * (0.5 - 0.5 * (phase(elapsed, BREATHE) * TAU).cos()),
-            Mood::Failed => once(elapsed, FLASH).map_or(0., |progress| 0.3 * (1. - progress)),
-            _ => 0.,
-        }
-    }
-
-    fn motion(&self, elapsed: Duration) -> Option<Div> {
-        let tint = self.mood.tint();
-        match self.mood {
-            Mood::Working => Some(
-                div()
-                    .absolute()
-                    .left(zpx(6.))
-                    .right(zpx(6.))
-                    .bottom_0()
-                    .h(zpx(2.))
-                    .overflow_hidden()
-                    .child(band(phase(elapsed, SWEEP), tint, 0.9)),
-            ),
-            Mood::Fresh => once(elapsed, SHINE).map(|progress| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .child(band(progress, tint, 0.35))
-            }),
-            _ => None,
-        }
+    fn underline(&self, elapsed: Duration) -> Option<Div> {
+        (self.mood == Mood::Working).then(|| {
+            div()
+                .absolute()
+                .left(zpx(6.))
+                .right(zpx(6.))
+                .bottom_0()
+                .h(zpx(2.))
+                .overflow_hidden()
+                .child(band(phase(elapsed, SWEEP), self.mood.tint(), 0.9))
+        })
     }
 }
 
@@ -204,10 +181,7 @@ impl Render for AgentMark {
             .items_center()
             .gap(zpx(6.))
             .px(zpx(6.))
-            .overflow_hidden()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(tint.opacity(self.fill(elapsed)))
-            .children(self.motion(elapsed))
+            .children(self.underline(elapsed))
             .child(
                 svg()
                     .path(icon::AGENT)
@@ -235,7 +209,7 @@ mod tests {
     #[test]
     fn only_lasting_moods_keep_animating() {
         assert_eq!(Mood::Quiet.settles_after(), Some(Duration::ZERO));
-        assert!(Mood::Fresh.settles_after().is_some());
+        assert_eq!(Mood::Fresh.settles_after(), Some(Duration::ZERO));
         assert!(Mood::Failed.settles_after().is_some());
         for mood in [Mood::Working, Mood::Waiting] {
             assert_eq!(mood.settles_after(), None);
@@ -248,7 +222,7 @@ mod tests {
         assert!(wobble(1., 3.).abs() < 1e-6);
         assert!(crossing(0.).abs() < 1e-6 && crossing(1.).abs() < 1e-6);
         assert_eq!(once(NUDGE, NUDGE), None);
-        assert!((phase(BREATHE + BREATHE / 2, BREATHE) - 0.5).abs() < 1e-3);
+        assert!((phase(SWEEP + SWEEP / 2, SWEEP) - 0.5).abs() < 1e-3);
     }
 
     #[test]

@@ -149,7 +149,7 @@ fn session_badge(session: &Session, open: bool) -> Div {
 
 impl Shell {
     /// The fill under a row, easing in while the pointer is over it.
-    pub(super) fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
+    fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
         self.glows.get(
             crate::desktop::components::key("row-glow", key),
             (tint, size::CONTROL_RADIUS),

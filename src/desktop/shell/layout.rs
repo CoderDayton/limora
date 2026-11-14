@@ -194,7 +194,7 @@ impl Render for Shell {
                     || self.tab_menu.is_some()
                     || self.session_menu.is_some()
                     || self.usage_open
-                    || self.server_menu.is_some()
+                    || self.server_open
                     || self.help_menu
                     || self.files_menu
                     || self.sidebar_menu,
@@ -208,7 +208,7 @@ impl Render for Shell {
                                     this.tab_menu = None;
                                     this.session_menu = None;
                                     this.usage_open = false;
-                                    this.server_menu = None;
+                                    this.server_open = false;
                                     this.help_menu = false;
                                     this.files_menu = false;
                                     this.sidebar_menu = false;
@@ -254,16 +254,10 @@ impl Render for Shell {
                     .with_priority(2),
                 )
             })
-            .when_some(self.server_menu_at(), |shell, at| {
+            .when(self.server_open, |shell| {
                 shell.children(self.server_menu_popup(cx).map(|popup| {
-                    deferred(
-                        gpui::anchored()
-                            .position(at)
-                            .anchor(gpui::Anchor::BottomRight)
-                            .snap_to_window_with_margin(gpui::px(8.))
-                            .child(popup),
-                    )
-                    .with_priority(2)
+                    deferred(super::status_bar::above(&self.server_at, popup, window))
+                        .with_priority(2)
                 }))
             })
             .when(self.usage_open, |shell| {

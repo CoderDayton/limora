@@ -97,7 +97,9 @@ impl Shell {
     }
 
     pub(super) fn toggle_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.usage_open = !self.usage_open;
+        let open = !self.usage_open;
+        self.close_status_menus();
+        self.usage_open = open;
         if self.usage_open {
             self.space_menu = None;
             window.focus(&self.usage_focus, cx);

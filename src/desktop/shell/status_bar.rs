@@ -1,39 +1,52 @@
 //! The window-wide status bar, fixed along the bottom edge under every card.
-use super::{
-    Shell,
-    agents::{Agent, AgentSummary},
-};
+use super::{Shell, agents::AgentSummary};
 use crate::desktop::{
-    components::{Glow, Tooltip, copy_chip, dot, glyph, line, mix, status_item, zpx},
+    components::{Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
     paths::{shorten, tilde},
     theme::{self, color, icon, size},
 };
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    AnyElement, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
+use std::{cell::Cell, rc::Rc};
 
 /// The directory shows at most this many characters.
 const PATH_CHARS: usize = 32;
-const LISTED_AGENTS: usize = 8;
 
-fn agents_list<'a>(agents: impl Iterator<Item = (String, &'a Agent)>) -> Option<SharedString> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut more = 0;
-    for (name, agent) in agents {
-        if lines.len() < LISTED_AGENTS {
-            lines.push(format!("{name} · {}", agent.line()));
-        } else {
-            more += 1;
-        }
-    }
-    if more > 0 {
-        lines.push(format!("+{more} more"));
-    }
-    (!lines.is_empty()).then(|| lines.join("\n").into())
+pub(super) type Spot = Rc<Cell<Bounds<Pixels>>>;
+
+pub(super) fn measure(spot: &Spot) -> impl IntoElement {
+    let spot = spot.clone();
+    canvas(move |area, _, _| spot.set(area), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+pub(super) fn above(spot: &Spot, popup: impl IntoElement, window: &Window) -> AnyElement {
+    let right = (window.viewport_size().width - spot.get().right()).max(gpui::px(8.));
+    div()
+        .absolute()
+        .right(right)
+        .bottom(zpx(size::FOOTER + 4.))
+        .child(popup)
+        .into_any_element()
+}
+
+fn next_agent<'a>(targets: &[&'a str], focus: &str) -> Option<&'a str> {
+    let after = targets
+        .iter()
+        .position(|target| *target == focus)
+        .map_or(0, |at| at + 1);
+    targets.get(after % targets.len().max(1)).copied()
 }
 
 impl Shell {
+    pub(super) fn close_status_menus(&mut self) {
+        self.usage_open = false;
+        self.server_open = false;
+    }
+
     /// The open space's git state as one group, all from the same diff the
     /// sidebar shows: the branch, then the tracked files edited and the
     /// lines added and removed in them.
@@ -74,32 +87,36 @@ impl Shell {
         let agents = self.agents(cx);
         let summary = AgentSummary::of(agents.iter().map(|(_, agent)| agent));
         let mark = self.agent_marks.get(0, summary.mood(), cx);
-        let target = agents.first().map(|(session, _)| session.selector.clone());
-        let details = agents_list(
+        let urgent: Vec<&str> = agents
+            .iter()
+            .filter(|(_, agent)| agent.wants_you())
+            .map(|(session, _)| session.selector.as_str())
+            .collect();
+        let targets: Vec<&str> = if urgent.is_empty() {
             agents
                 .iter()
-                .map(|(session, agent)| (self.pane_title(&session.selector), agent)),
-        );
-        let hover = mix(color(theme::PANE), color(theme::RAISED), 0.62);
-        let glow = self.hover_glow("agents", hover, cx);
-        let item = div()
+                .map(|(session, _)| session.selector.as_str())
+                .collect()
+        } else {
+            urgent
+        };
+        let target = next_agent(&targets, &self.focus).map(str::to_owned);
+        let hint = target
+            .as_ref()
+            .map(|_| "Click to go to the next one".into());
+        div()
             .id("agents")
-            .relative()
             .flex_none()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .tooltip(Tooltip::build(summary.describe().into(), details))
-            .on_hover(Glow::hover(&glow))
-            .child(glow)
-            .child(mark);
-        match target {
-            Some(target) => item
-                .cursor_pointer()
-                .on_click(
+            .rounded(zpx(size::CONTROL_RADIUS - 2.))
+            .hover(|item| item.bg(color(theme::RAISED)))
+            .tooltip(Tooltip::build(summary.describe().into(), hint))
+            .child(mark)
+            .when_some(target, |item, target| {
+                item.cursor_pointer().on_click(
                     cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
                 )
-                .into_any_element(),
-            None => item.into_any_element(),
-        }
+            })
+            .into_any_element()
     }
 
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -107,6 +124,7 @@ impl Shell {
         let notice = self.error.clone().or_else(|| self.status.notice.clone());
         let show = |key| self.settings.flag(key);
         let compact = self.settings.text("status.size") == "compact";
+        let agents = show("status.agents").then(|| self.agents_item(cx));
         let directory = self.cwd().filter(|_| show("status.folder")).map(|cwd| {
             let full = tilde(&cwd);
             copy_chip(
@@ -135,6 +153,7 @@ impl Shell {
             .font_family(theme::MONO)
             .text_size(zpx(if compact { size::LABEL } else { size::META }))
             .text_color(color(theme::MUTED))
+            .when_some(agents, |bar, agents| bar.child(agents).child(divider(18.)))
             .children(directory)
             .when(self.snapshot.core_error.is_some(), |bar| {
                 bar.child(
@@ -152,10 +171,23 @@ impl Shell {
                     .text_color(color(theme::SUBTLE))
                     .children(notice),
             )
-            .when(show("status.agents"), |bar| bar.child(self.agents_item(cx)))
             .children(self.server_item(cx))
             .when(show("status.usage"), |bar| {
                 bar.children(self.usage_meter(cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicking_the_agents_walks_through_them() {
+        let targets = ["a", "b", "c"];
+        assert_eq!(next_agent(&targets, "x"), Some("a"));
+        assert_eq!(next_agent(&targets, "a"), Some("b"));
+        assert_eq!(next_agent(&targets, "c"), Some("a"));
+        assert_eq!(next_agent(&[], "a"), None);
     }
 }

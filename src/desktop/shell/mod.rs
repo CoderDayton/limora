@@ -262,7 +262,8 @@ pub(super) struct Shell {
     usage_loading: bool,
     usage_open: bool,
     /// Where the language server menu opened, while it is open.
-    server_menu: Option<gpui::Point<gpui::Pixels>>,
+    server_open: bool,
+    server_at: status_bar::Spot,
     /// The sidebar's help menu is open.
     help_menu: bool,
     /// The Files panel's ⋯ menu is open.
@@ -460,7 +461,8 @@ impl Shell {
             usage: Vec::new(),
             usage_loading: false,
             usage_open: false,
-            server_menu: None,
+            server_open: false,
+            server_at: Default::default(),
             help_menu: false,
             files_menu: false,
             sidebar_menu: false,

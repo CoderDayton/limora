@@ -1,6 +1,6 @@
 //! The focused file's language server in the status bar, and its menu:
 //! what is running and for which project, with restart and stop.
-use super::Shell;
+use super::{Shell, status_bar::measure};
 use crate::desktop::{
     components::{dot, menu, menu_item, menu_separator, meta, status_item, zpx},
     editor::{ServerInfo, ServerStatus},
@@ -10,8 +10,8 @@ use crate::desktop::{
     theme::{self, color, icon, size},
 };
 use gpui::{
-    ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    Context, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder,
 };
 
 const MENU_WIDTH: f32 = 320.;
@@ -44,6 +44,7 @@ impl Shell {
         Some(
             div()
                 .id("language-server")
+                .relative()
                 .h(zpx(26.))
                 .px(zpx(8.))
                 .flex()
@@ -51,10 +52,9 @@ impl Shell {
                 .items_center()
                 .rounded(zpx(size::CONTROL_RADIUS - 2.))
                 .cursor_pointer()
-                .when(self.server_menu.is_some(), |item| {
-                    item.bg(color(theme::RAISED))
-                })
+                .when(self.server_open, |item| item.bg(color(theme::RAISED)))
                 .hover(|item| item.bg(color(theme::RAISED)))
+                .child(measure(&self.server_at))
                 .child(
                     status_item(theme::MUTED)
                         .gap(zpx(6.))
@@ -62,11 +62,10 @@ impl Shell {
                         .child(info.name)
                         .children(word.map(|word| div().text_color(color(tint)).child(word))),
                 )
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    this.server_menu = match this.server_menu {
-                        Some(_) => None,
-                        None => Some(event.position()),
-                    };
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let open = !this.server_open;
+                    this.close_status_menus();
+                    this.server_open = open;
                     cx.notify();
                 })),
         )
@@ -74,7 +73,7 @@ impl Shell {
 
     /// Restart or stop the server for every open file that shares it.
     fn control_server(&mut self, restart: bool, cx: &mut Context<Self>) {
-        self.server_menu = None;
+        self.server_open = false;
         let Some((_, info)) = self.focused_server(cx) else {
             return;
         };
@@ -93,11 +92,6 @@ impl Shell {
             view.update(cx, |view, cx| view.control_server(restart, cx));
         }
         cx.notify();
-    }
-
-    /// Where the server's menu opens.
-    pub(super) fn server_menu_at(&self) -> Option<Point<Pixels>> {
-        self.server_menu
     }
 
     /// The menu over the status bar's server entry.
@@ -201,7 +195,7 @@ impl Shell {
                         menu_item("server-log", icon::COPY, "Copy log", false).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(log.clone()));
-                                this.server_menu = None;
+                                this.server_open = false;
                                 cx.notify();
                             }),
                         ),

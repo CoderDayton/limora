@@ -152,9 +152,9 @@ impl AgentSummary {
         .map(|(count, what)| format!("{count} {what}"))
         .collect();
         if parts.is_empty() {
-            "No agents running".into()
+            "none running".into()
         } else {
-            format!("Agents · {}", parts.join(" · "))
+            parts.join(" · ")
         }
     }
 }
@@ -373,12 +373,12 @@ mod tests {
         ];
         let summary = AgentSummary::of(&agents);
         assert_eq!(summary.mood(), (Mood::Fresh, 1));
-        assert_eq!(summary.describe(), "Agents · 1 new · 2 working · 1 idle");
+        assert_eq!(summary.describe(), "1 new · 2 working · 1 idle");
         let blocked = [agent(State::Error, true), agent(State::Blocked, false)];
         assert_eq!(AgentSummary::of(&blocked).mood(), (Mood::Waiting, 1));
         let idle = [agent(State::Idle, false), agent(State::Done, false)];
         assert_eq!(AgentSummary::of(&idle).mood(), (Mood::Quiet, 2));
-        assert_eq!(AgentSummary::of(&[]).describe(), "No agents running");
+        assert_eq!(AgentSummary::of(&[]).describe(), "none running");
     }
 
     #[test]
