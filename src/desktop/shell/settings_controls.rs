@@ -2,7 +2,8 @@
 use super::Shell;
 use crate::desktop::{
     components::{
-        SNAPPY, Steps, glyph, line, mix, outlined, outlined_button, segment, slider as track, zpx,
+        SNAPPY, Steps, glyph, line, mix, outlined, outlined_button, pill, segmented,
+        slider as track, zpx,
     },
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
     theme::{self, color, icon, size},
@@ -182,7 +183,7 @@ impl Shell {
             .gap(zpx(6.))
             .children(options.iter().map(|option| {
                 let chosen = current.as_str() == Some(option);
-                pill(id(item.key, option), option, chosen).on_click(cx.listener(
+                pill(id(item.key, option), *option, chosen).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.settings_ui.open_select = None;
                         this.change_pref(item, Some((*option).into()), window, cx);
@@ -437,18 +438,6 @@ fn band() -> Div {
         .px(zpx(20.))
 }
 
-/// One choice of a segmented control or a dropdown.
-fn pill(id: SharedString, label: &'static str, chosen: bool) -> Stateful<Div> {
-    segment(id)
-        .px(zpx(12.))
-        .text_color(color(if chosen { theme::TEXT } else { theme::MUTED }))
-        .when(chosen, |pill| pill.bg(color(theme::RAISED)))
-        .when(!chosen, |pill| {
-            pill.hover(|pill| pill.text_color(color(theme::TEXT)))
-        })
-        .child(label)
-}
-
 pub(super) fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement {
     let (off_fill, on_fill) = (color(theme::RAISED), color(theme::ACCENT));
     let (off_knob, on_knob) = (color(theme::MUTED), color(theme::APP));
@@ -489,10 +478,7 @@ pub(super) fn choice(
     options: &'static [(&'static str, &'static str)],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    outlined(size::CONTROL_RADIUS, theme::CHROME)
-        .p(zpx(2.))
-        .flex()
-        .gap(zpx(2.))
+    segmented()
         .children(options.iter().map(|&(saved, label)| {
             pill(id(item.key, saved), label, value == saved).on_click(cx.listener(
                 move |this, _, window, cx| this.change_pref(item, Some(saved.into()), window, cx),

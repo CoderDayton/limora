@@ -44,7 +44,7 @@ pub(super) use meter::meter;
 pub(super) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, modal_title};
 pub(super) use motion::{Glow, Glows, SNAPPY, Spinner, Spinners, WORKING, chevron, lit, mix};
 pub(super) use outlined::{outlined, outlined_button};
-pub(super) use segment::segment;
+pub(super) use segment::{pill, segmented};
 pub(super) use slider::{Steps, slider};
 pub(super) use status_item::status_item;
 pub(super) use tooltip::{Tooltip, tip};

@@ -219,6 +219,7 @@ impl Shell {
             .gap(zpx(if narrow { 0. } else { 4. }))
             .child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()

@@ -6,17 +6,16 @@ use super::Shell;
 use crate::desktop::{
     OpenFile,
     components::{
-        Changed, Input, InputState, SNAPPY, chevron, glyph, icon_button, list_row, lit, meta, mix,
-        search_option_key, search_toggles, segment, tip, zpx,
+        Changed, Input, InputState, chevron, glyph, icon_button, list_row, meta, pill,
+        search_option_key, search_toggles, segmented, tip, zpx,
     },
     editor::core::search::{Matcher, SearchOptions},
     file_search::{self, Hit, MAX_HITS, Mode, Query},
     theme::{self, color, icon, size},
 };
 use gpui::{
-    AnimationExt, AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, SharedString, SpringAnimation,
-    StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AnyElement, AppContext, Context, Div, Entity, Hsla, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -216,38 +215,6 @@ impl Shell {
             })
     }
 
-    /// A small toggle chip.
-    fn chip(
-        &self,
-        id: &'static str,
-        text: &'static str,
-        tooltip: &'static str,
-        on: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        tip(
-            segment(id)
-                .px(zpx(10.))
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(zpx(size::META))
-                .hover(|chip| chip.bg(color(theme::RAISED)))
-                .child(text),
-            tooltip,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
-        // Switching fades the fill and the text between lit and quiet.
-        .with_spring(
-            SharedString::from(format!("{id}-on")),
-            SpringAnimation::new(SNAPPY).to(on),
-            |chip, phase| {
-                chip.bg(mix(color(theme::PANE), lit(), phase.0))
-                    .text_color(mix(color(theme::MUTED), color(theme::TEXT), phase.0))
-            },
-        )
-    }
-
     /// The search box.
     pub(super) fn find_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -266,27 +233,34 @@ impl Shell {
 
     /// The Names/Contents switch.
     pub(super) fn find_modes(&self, cx: &mut Context<Self>) -> Div {
-        let mode = self.find.query.mode;
-        div()
-            .flex()
-            .items_center()
-            .gap(zpx(2.))
-            .child(self.chip(
+        let current = self.find.query.mode;
+        let modes = [
+            (
+                Mode::Names,
                 "mode-names",
                 "Names",
                 "Match file and folder names",
-                mode == Mode::Names,
-                cx,
-                |this, cx| this.set_find_mode(Mode::Names, cx),
-            ))
-            .child(self.chip(
+            ),
+            (
+                Mode::Contents,
                 "mode-contents",
                 "Contents",
                 "Match text inside files",
-                mode == Mode::Contents,
-                cx,
-                |this, cx| this.set_find_mode(Mode::Contents, cx),
-            ))
+            ),
+        ];
+        segmented()
+            .flex_none()
+            .children(modes.map(|(mode, id, label, tooltip)| {
+                tip(
+                    pill(id, label, mode == current)
+                        .flex_none()
+                        .px(zpx(10.))
+                        .text_size(zpx(size::META))
+                        .whitespace_nowrap(),
+                    tooltip,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.set_find_mode(mode, cx)))
+            }))
     }
 
     /// The button that shows or hides the include and exclude boxes.
