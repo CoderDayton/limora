@@ -122,7 +122,7 @@ pub struct CodeEditor {
     pub(crate) completion_index: usize,
     pub(crate) completion_revision: u64,
     pub(crate) completion_start: usize,
-    pub(crate) hover: Option<String>,
+    pub(crate) hover: Option<super::hover::Content>,
     pub(crate) hover_byte: Option<usize>,
     pub(crate) link: Option<Range<usize>>,
     link_finder: Option<LinkFinder>,
@@ -671,34 +671,70 @@ impl CodeEditor {
             self.caret_bounds()?
         };
         let theme = &self.options.theme;
-        let mut panel = div()
-            .id("editor-popup")
-            .flex()
-            .flex_col()
-            .min_w(px(200.))
-            .max_w(px(580.))
-            .p_1()
-            .bg(theme.popup)
-            .text_color(theme.foreground)
-            .text_size(px(13.))
-            .border_1()
-            .border_color(theme.muted)
-            .rounded_md()
-            .shadow_lg();
-        if !self.completions.is_empty() {
+        let look = super::hover::Look {
+            theme,
+            code_font: self.options.font_family.clone().into(),
+            font_size: self.options.font_size,
+        };
+        let unit = self.options.font_size / 17.;
+        let gap = px(4. * unit);
+        let panel = if self.completions.is_empty() {
+            super::hover::panel(self.hover.as_ref()?, &look)
+        } else {
+            let mut list = div()
+                .id("editor-completions")
+                .occlude()
+                .flex()
+                .flex_col()
+                .min_w(px(240. * unit))
+                .max_w(px(520. * unit))
+                .p(px(4. * unit))
+                .gap(px(1.))
+                .bg(theme.popup)
+                .border_1()
+                .border_color(theme.popup_border)
+                .rounded(px(10. * unit))
+                .shadow_lg()
+                .font_family(self.options.font_family.clone())
+                .text_size(px((self.options.font_size * 0.88).max(11.)));
             let start = self.completion_index.saturating_sub(5);
             for (index, item) in self.completions.iter().enumerate().skip(start).take(12) {
-                panel = panel.child(
+                let selected = index == self.completion_index;
+                let detail = item
+                    .detail
+                    .as_deref()
+                    .map(|detail| detail.chars().take(80).collect::<String>());
+                list = list.child(
                     div()
                         .id(("item", index))
-                        .px_2()
-                        .py_1()
-                        .bg(if index == self.completion_index {
-                            theme.popup_selected
+                        .flex()
+                        .items_center()
+                        .gap(px(12. * unit))
+                        .px(px(8. * unit))
+                        .py(px(3. * unit))
+                        .rounded(px(6. * unit))
+                        .cursor_pointer()
+                        .text_color(if selected {
+                            theme.foreground
                         } else {
-                            theme.popup
+                            theme.popup_text
                         })
-                        .child(item.label.chars().take(256).collect::<String>())
+                        .when(selected, |row| row.bg(theme.popup_selected))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(item.label.chars().take(256).collect::<String>()),
+                        )
+                        .children(detail.map(|detail| {
+                            div()
+                                .flex_none()
+                                .max_w(px(220. * unit))
+                                .truncate()
+                                .text_color(theme.muted)
+                                .child(detail)
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
@@ -709,13 +745,12 @@ impl CodeEditor {
                         ),
                 );
             }
-        } else {
-            panel = panel.child(self.hover.as_ref()?.chars().take(8192).collect::<String>());
-        }
+            list
+        };
         Some(
             deferred(
                 anchored()
-                    .position(point(anchor.left(), anchor.bottom()))
+                    .position(point(anchor.left(), anchor.bottom() + gap))
                     .snap_to_window_with_margin(px(8.))
                     .child(panel),
             )

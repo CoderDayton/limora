@@ -668,13 +668,12 @@ impl CodeEditor {
         self.hover = None;
         let diagnostics = self.diagnostics.query(byte..byte.saturating_add(1));
         if !diagnostics.is_empty() {
-            self.hover = Some(
+            self.hover = Some(super::hover::Content::Problems(
                 diagnostics
                     .iter()
-                    .map(|d| d.message.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+                    .map(|d| (d.severity, d.message.clone()))
+                    .collect(),
+            ));
             cx.notify();
             return;
         }
@@ -683,6 +682,7 @@ impl CodeEditor {
         };
         let revision = self.revision();
         let position = byte_to_utf16(self.text(), byte);
+        let language = self.options.language.clone();
         self.hover_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
@@ -705,12 +705,15 @@ impl CodeEditor {
                 let hover = serde_json::from_value::<Option<lsp_types::Hover>>(value)
                     .ok()
                     .flatten();
-                let text = hover.map(|h| match h.contents {
-                    lsp_types::HoverContents::Markup(m) => m.value,
-                    lsp_types::HoverContents::Scalar(s) => marked(s),
-                    lsp_types::HoverContents::Array(a) => {
-                        a.into_iter().map(marked).collect::<Vec<_>>().join("\n")
-                    }
+                let text = hover.and_then(|h| match h.contents {
+                    lsp_types::HoverContents::Markup(m) => match m.kind {
+                        lsp_types::MarkupKind::Markdown => super::hover::docs(&m.value, &language),
+                        lsp_types::MarkupKind::PlainText => super::hover::plain(&m.value),
+                    },
+                    lsp_types::HoverContents::Scalar(s) => marked(s, &language),
+                    lsp_types::HoverContents::Array(a) => super::hover::joined(
+                        a.into_iter().filter_map(|s| marked(s, &language)).collect(),
+                    ),
                 });
                 let _ = this.update(cx, |this, cx| {
                     if this.revision() == revision && this.hover_byte == Some(byte) {
@@ -767,10 +770,11 @@ fn link(l: lsp_types::Location) -> lsp_types::LocationLink {
         target_selection_range: l.range,
     }
 }
-fn marked(s: lsp_types::MarkedString) -> String {
+fn marked(s: lsp_types::MarkedString, language: &str) -> Option<super::hover::Content> {
     match s {
-        lsp_types::MarkedString::String(s) => s,
-        lsp_types::MarkedString::LanguageString(s) => s.value,
+        lsp_types::MarkedString::String(s) => super::hover::docs(&s, language),
+        lsp_types::MarkedString::LanguageString(s) => (!s.value.trim().is_empty())
+            .then(|| super::hover::code(s.value.trim_end(), &s.language)),
     }
 }
 
