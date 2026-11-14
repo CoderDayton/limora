@@ -10,10 +10,16 @@ use limora_core::api::{Recording, RecordingState};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{LazyLock, Mutex, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
+
+type LineTotals = ((usize, usize), (usize, usize));
+
+static LINE_TOTALS: LazyLock<Mutex<HashMap<PathBuf, (u64, LineTotals)>>> =
+    LazyLock::new(Default::default);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -106,7 +112,11 @@ pub struct Git {
     pub modified: usize,
     pub untracked: usize,
     pub conflicted: usize,
+    pub staged_lines: (usize, usize),
+    pub unstaged_lines: (usize, usize),
     badges: HashMap<PathBuf, Badge>,
+    staged_badges: HashMap<PathBuf, Badge>,
+    unstaged_badges: HashMap<PathBuf, Badge>,
     ignored: Vec<PathBuf>,
 }
 
@@ -241,8 +251,8 @@ pub struct Query {
     pub space: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
     pub cwds: std::sync::Arc<std::sync::Mutex<Cwds>>,
-    /// Read the commit history too; only the Changes view shows it.
     pub commits: bool,
+    pub lines: bool,
 }
 
 /// Show each live session's settled folder rather than where it is passing.
@@ -304,7 +314,7 @@ pub fn gather(request: Query) -> Snapshot {
                 _ => space_git(&top),
             });
     if let Some(cwd) = snapshot.cwd.clone().filter(|cwd| cwd.is_dir()) {
-        snapshot.git = git(&cwd);
+        snapshot.git = git(&cwd, request.lines);
         snapshot.files = files(&cwd, &snapshot.git, &request.expanded);
         if request.commits && snapshot.git.repository {
             snapshot.commits = super::git_log::log(&cwd);
@@ -497,7 +507,7 @@ fn toplevel(cwd: &Path) -> Option<PathBuf> {
     workdir(&repository(cwd)?)
 }
 
-fn git(cwd: &Path) -> Git {
+fn git(cwd: &Path, lines: bool) -> Git {
     let Some(repo) = repository(cwd) else {
         return Git::default();
     };
@@ -520,9 +530,21 @@ fn git(cwd: &Path) -> Git {
     let Ok(statuses) = repo.statuses(Some(&mut options)) else {
         return git;
     };
+    let mut state = DefaultHasher::new();
     for entry in statuses.iter() {
         let path = top.join(String::from_utf8_lossy(entry.path_bytes()).trim_end_matches('/'));
+        if lines && !entry.status().is_ignored() {
+            (entry.path_bytes(), entry.status().bits()).hash(&mut state);
+            stamp(&path).hash(&mut state);
+        }
         git.count(entry.status());
+        let (staged, unstaged) = split_badges(entry.status());
+        if let Some(badge) = staged {
+            git.staged_badges.insert(path.clone(), badge);
+        }
+        if let Some(badge) = unstaged {
+            git.unstaged_badges.insert(path.clone(), badge);
+        }
         match status_badge(entry.status()) {
             Some(badge) => {
                 git.changed += 1;
@@ -531,7 +553,87 @@ fn git(cwd: &Path) -> Git {
             None => git.ignored.push(path),
         }
     }
+    if lines {
+        let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+        head.as_ref().map(|tree| tree.id()).hash(&mut state);
+        stamp(&repo.path().join("index")).hash(&mut state);
+        let state = state.finish();
+        let cached = LINE_TOTALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&top)
+            .filter(|(seen, _)| *seen == state)
+            .map(|(_, totals)| *totals);
+        let totals = cached.unwrap_or_else(|| {
+            let mut untracked = DiffOptions::new();
+            untracked
+                .include_untracked(true)
+                .recurse_untracked_dirs(false)
+                .show_untracked_content(true);
+            let totals = (
+                line_counts(repo.diff_tree_to_index(head.as_ref(), None, None)),
+                line_counts(repo.diff_index_to_workdir(None, Some(&mut untracked))),
+            );
+            LINE_TOTALS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(top.clone(), (state, totals));
+            totals
+        });
+        (git.staged_lines, git.unstaged_lines) = totals;
+    }
     git
+}
+
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+fn line_counts(diff: Result<git2::Diff<'_>, git2::Error>) -> (usize, usize) {
+    diff.ok()
+        .and_then(|diff| diff.stats().ok())
+        .map(|stats| (stats.insertions(), stats.deletions()))
+        .unwrap_or_default()
+}
+
+fn sorted(badges: &HashMap<PathBuf, Badge>) -> Vec<(PathBuf, Badge)> {
+    let mut changes: Vec<_> = badges
+        .iter()
+        .map(|(path, badge)| (path.clone(), *badge))
+        .collect();
+    changes.sort_by(|a, b| a.0.cmp(&b.0));
+    changes
+}
+
+fn split_badges(status: Status) -> (Option<Badge>, Option<Badge>) {
+    if status.is_ignored() {
+        return (None, None);
+    }
+    if status.is_conflicted() {
+        return (None, Some(Badge::Conflicted));
+    }
+    let staged = if status.is_index_new() {
+        Some(Badge::Added)
+    } else if status.is_index_deleted() {
+        Some(Badge::Deleted)
+    } else if status
+        .intersects(Status::INDEX_MODIFIED | Status::INDEX_RENAMED | Status::INDEX_TYPECHANGE)
+    {
+        Some(Badge::Modified)
+    } else {
+        None
+    };
+    let unstaged = if status.is_wt_new() {
+        Some(Badge::Untracked)
+    } else if status.is_wt_deleted() {
+        Some(Badge::Deleted)
+    } else if status.intersects(Status::WT_MODIFIED | Status::WT_RENAMED | Status::WT_TYPECHANGE) {
+        Some(Badge::Modified)
+    } else {
+        None
+    };
+    (staged, unstaged)
 }
 
 /// A changed file's badge, or `None` when git ignores it.
@@ -636,14 +738,12 @@ impl Git {
     }
 
     /// The changed files and their badges, in path order.
-    pub fn changes(&self) -> Vec<(PathBuf, Badge)> {
-        let mut changes: Vec<_> = self
-            .badges
-            .iter()
-            .map(|(path, badge)| (path.clone(), *badge))
-            .collect();
-        changes.sort_by(|a, b| a.0.cmp(&b.0));
-        changes
+    pub fn staged_changes(&self) -> Vec<(PathBuf, Badge)> {
+        sorted(&self.staged_badges)
+    }
+
+    pub fn unstaged_changes(&self) -> Vec<(PathBuf, Badge)> {
+        sorted(&self.unstaged_badges)
     }
 
     fn badge(&self, path: &Path, directory: bool) -> Option<Badge> {
@@ -807,7 +907,7 @@ mod tests {
         index.add_path(Path::new("c.rs"))?;
         index.write()?;
 
-        let git = git(&top.join("src"));
+        let git = git(&top.join("src"), false);
         assert!(git.repository);
         assert_eq!(git.changed, 3);
         assert_eq!(
@@ -893,7 +993,7 @@ mod tests {
 
         let space = space_git(&top).expect("a repository");
         assert_eq!((space.stashes, space.ahead, space.behind), (2, 1, 0));
-        let status = git(&top);
+        let status = git(&top, false);
         assert_eq!(
             (
                 status.conflicted,
@@ -907,10 +1007,54 @@ mod tests {
     }
 
     #[test]
+    fn changes_split_into_staged_and_unstaged_with_their_lines() -> anyhow::Result<()> {
+        let (_dir, top) = repo_with("main", &[("a.txt", "1\n2\n"), ("b.txt", "b\n")])?;
+        let repo = git2::Repository::open(&top)?;
+        write(&top.join("a.txt"), "1\nchanged\nmore\n")?;
+        write(&top.join("c.txt"), "c\n")?;
+        let mut index = repo.index()?;
+        index.add_path(Path::new("a.txt"))?;
+        index.add_path(Path::new("c.txt"))?;
+        index.write()?;
+        write(&top.join("a.txt"), "1\nchanged\n")?;
+        std::fs::remove_file(top.join("b.txt"))?;
+        write(&top.join("new.txt"), "n\n")?;
+
+        let status = git(&top, true);
+        let names = |changes: Vec<(PathBuf, Badge)>| -> Vec<(String, Badge)> {
+            changes
+                .into_iter()
+                .map(|(path, badge)| (path.file_name().unwrap().to_string_lossy().into(), badge))
+                .collect()
+        };
+        assert_eq!(
+            names(status.staged_changes()),
+            [
+                ("a.txt".into(), Badge::Modified),
+                ("c.txt".into(), Badge::Added)
+            ]
+        );
+        assert_eq!(
+            names(status.unstaged_changes()),
+            [
+                ("a.txt".into(), Badge::Modified),
+                ("b.txt".into(), Badge::Deleted),
+                ("new.txt".into(), Badge::Untracked)
+            ]
+        );
+        assert_eq!(status.staged_lines, (3, 1));
+        assert_eq!(status.unstaged_lines, (1, 2));
+        assert_eq!(git(&top, false).staged_lines, (0, 0));
+        write(&top.join("new.txt"), "n\nm\n")?;
+        assert_eq!(git(&top, true).unstaged_lines, (2, 2));
+        Ok(())
+    }
+
+    #[test]
     fn folders_outside_git_have_no_git_state() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         assert!(space_git(dir.path()).is_none());
-        assert!(!git(dir.path()).repository);
+        assert!(!git(dir.path(), false).repository);
         Ok(())
     }
 

@@ -196,8 +196,8 @@ impl Render for Shell {
                     || self.usage_open
                     || self.server_open
                     || self.help_menu
-                    || self.files_menu
-                    || self.sidebar_menu,
+                    || self.sidebar_menu
+                    || self.files_menu,
                 |shell| {
                     shell.child(
                         deferred({

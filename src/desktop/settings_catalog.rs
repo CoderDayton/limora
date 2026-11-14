@@ -1038,7 +1038,11 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "Default tab",
                         "",
                         "files",
-                        &[("files", "Files"), ("changes", "Changes")],
+                        &[
+                            ("files", "Files"),
+                            ("changes", "Changes"),
+                            ("history", "History"),
+                        ],
                     ),
                 ],
             ),

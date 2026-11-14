@@ -173,7 +173,8 @@ impl Shell {
             space: self.space_path.clone(),
             expanded: self.expanded.clone(),
             cwds: self.cwds.clone(),
-            commits: self.files_view == super::files::FilesView::Changes,
+            commits: self.files_view == super::files::FilesView::History,
+            lines: self.files_view == super::files::FilesView::Changes,
         };
         cx.spawn(async move |this, cx| {
             let snapshot = cx

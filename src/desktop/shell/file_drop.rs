@@ -22,6 +22,7 @@ impl Shell {
             path: path.to_owned(),
             directory: false,
             diff: self.cwd().map(|cwd| diff_view::key(&cwd, &source)),
+            commit: None,
         }
     }
 
@@ -166,8 +167,9 @@ impl Shell {
             let existed = self.editors.contains_key(&key);
             self.mount(&key, window, cx);
             self.open(key.clone(), window, cx);
-            if let (Some(_), Some(file_tabs::Doc::Diff(view))) = (
+            if let (Some(_), None, Some(file_tabs::Doc::Diff(view))) = (
                 dragged.diff.as_ref(),
+                dragged.commit.as_ref(),
                 self.editors.get(&key).map(|tab| &tab.view),
             ) {
                 // A diff already open shows the tree as it is now.

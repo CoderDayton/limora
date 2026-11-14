@@ -73,11 +73,11 @@ impl Shell {
 
     pub(super) fn close_menus(&mut self) {
         self.space_menu = None;
+        self.files_menu = false;
         self.tab_menu = None;
         self.session_menu = None;
         self.close_status_menus();
         self.help_menu = false;
-        self.files_menu = false;
         self.sidebar_menu = false;
     }
 

@@ -2,9 +2,11 @@
 //! box with optional addons before and after it, a clear button, and an
 //! invalid state that shows the caller's validation.
 mod element;
+mod search_box;
 mod state;
 mod toggle;
 
+pub(crate) use search_box::SearchBox;
 pub(crate) use state::{Changed, InputState};
 pub(crate) use toggle::{search_option_key, search_toggles};
 

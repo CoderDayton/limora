@@ -156,6 +156,7 @@ fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Sn
         expanded: Default::default(),
         cwds,
         commits: false,
+        lines: false,
     })
 }
 

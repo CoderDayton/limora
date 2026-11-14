@@ -1064,7 +1064,7 @@ impl Render for TerminalView {
             // Files dropped from the Files panel or the desktop type their paths.
             .on_drop(
                 cx.listener(|this, file: &file_drag::DraggedFile, window, cx| {
-                    this.drop_paths(file_drag::typed([file.path.as_path()]), window, cx)
+                    this.drop_paths(file.typed(), window, cx)
                 }),
             )
             .on_drop(

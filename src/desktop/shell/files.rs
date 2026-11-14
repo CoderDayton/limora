@@ -2,24 +2,25 @@
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{
-        SNAPPY, card_header, chevron, glyph, icon_button, line, menu, menu_item, meta, mix, panel,
-        tip, zpx,
+        InputState, SNAPPY, SearchBox, card_header, chevron, file_glyph, glyph, icon_button, line,
+        menu, menu_item, menu_separator, meta, mix, panel, zpx,
     },
     file_drag::DraggedFile,
     git_diff::Source,
+    settings_catalog as catalog,
     theme::{self, color, icon, size},
     workspace::{Badge, Entry},
 };
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SpringAnimation, StatefulInteractiveElement, Styled, Window, deferred, div,
-    prelude::FluentBuilder,
+    AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, SharedString, SpringAnimation, StatefulInteractiveElement, Styled,
+    Window, deferred, div, prelude::FluentBuilder,
 };
+use std::path::PathBuf;
 
-/// Narrower than this, the Files toolbar's buttons fold into a ⋯ menu.
-const TOOLS_INLINE: f32 = 300.;
-/// The ⋯ menu's width.
-const MENU_WIDTH: f32 = 240.;
+const MENU_WIDTH: f32 = 268.;
+
+type MenuAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// The colour of a file's git letter.
 pub(in crate::desktop) fn badge_tint(badge: Badge) -> u32 {
@@ -30,6 +31,54 @@ pub(in crate::desktop) fn badge_tint(badge: Badge) -> u32 {
     }
 }
 
+type FilesTab = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<usize>,
+    FilesView,
+);
+
+pub(super) fn group_header(label: impl Into<SharedString>, right: Option<AnyElement>) -> Div {
+    let label: SharedString = label.into();
+    div()
+        .mx(zpx(6.))
+        .px(zpx(10.))
+        .pt(zpx(10.))
+        .pb(zpx(4.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .font_family(theme::MONO)
+        .text_size(zpx(size::LABEL - 1.))
+        .text_color(color(theme::FAINT))
+        .child(label.to_uppercase())
+        .children(right)
+}
+
+pub(super) fn line_totals(added: usize, removed: usize) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .gap(zpx(6.))
+        .font_family(theme::MONO)
+        .text_size(zpx(size::LABEL - 0.5))
+        .when(added > 0, |totals| {
+            totals.child(
+                div()
+                    .text_color(color(theme::OK))
+                    .child(format!("+{added}")),
+            )
+        })
+        .when(removed > 0, |totals| {
+            totals.child(
+                div()
+                    .text_color(color(theme::DANGER))
+                    .child(format!("−{removed}")),
+            )
+        })
+}
+
 /// What the Files card lists.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum FilesView {
@@ -38,6 +87,7 @@ pub(super) enum FilesView {
     Files,
     /// The files git reports as changed.
     Changes,
+    History,
 }
 
 impl Shell {
@@ -79,9 +129,9 @@ impl Shell {
 
     pub(super) fn files_card(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Files);
-        let changes = self.files_view == FilesView::Changes;
-        let searching = !changes && self.find.active();
-        let tree = !changes && !searching;
+        let view = self.files_view;
+        let searching = view == FilesView::Files && self.find.active();
+        let tree = view == FilesView::Files && !searching;
         if tree {
             let rem = window.rem_size();
             self.files_rem.set(rem);
@@ -96,12 +146,11 @@ impl Shell {
                     .set_offset(gpui::point(gpui::px(0.), -y));
             }
         }
-        let rows: Vec<AnyElement> = if changes {
-            self.uncommitted(cx)
-        } else if searching {
-            self.find_results(cx)
-        } else {
-            Vec::new()
+        let rows: Vec<AnyElement> = match view {
+            FilesView::Changes => self.change_rows(cx),
+            FilesView::History => self.commit_list(cx),
+            FilesView::Files if searching => self.find_results(cx),
+            FilesView::Files => Vec::new(),
         };
         let shown = if tree { self.shown_files() } else { Vec::new() };
         let count = shown.len();
@@ -130,28 +179,13 @@ impl Shell {
         let body = panel()
             .child(self.files_header(window, cx))
             .child(self.files_tabs(cx))
-            .when(!changes, |body| {
-                // The search, then what acts on it, then the list: each
-                // group a step apart so none crowds the next.
-                body.child(
-                    div()
-                        .px(zpx(14.))
-                        .pt(zpx(14.))
-                        .pb(zpx(10.))
-                        .flex()
-                        .flex_col()
-                        .gap(zpx(12.))
-                        .child(self.find_box(cx))
-                        .child(self.files_toolbar(cx))
-                        .children(self.find_details(cx)),
-                )
-            })
-            .when(changes, |body| body.child(div().h(zpx(8.)).flex_none()))
+            .child(self.files_heading(cx))
             .child(
                 div()
                     .id("file-tree")
                     .flex_1()
                     .min_h_0()
+                    .pt(zpx(6.))
                     .when(!tree, |list| {
                         list.pb(zpx(10.)).overflow_y_scroll().children(rows)
                     })
@@ -164,37 +198,16 @@ impl Shell {
                     .when(tree && self.snapshot.files.is_empty(), |tree| {
                         tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
                     }),
-            )
-            .when(changes, |body| body.child(self.commits_panel(cx)));
+            );
         body.w(zpx(self.files_width)).flex_none()
     }
 
-    /// The top row: the folder, which is only context here so it sits small
-    /// and quiet, then the panel and window buttons.
     fn files_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
         card_header()
             .pl(zpx(16.))
             .pr(zpx(8.))
             .gap(zpx(2.))
-            .child(drag_region(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(8.))
-                    .child(glyph(icon::FOLDER, size::ICON_SMALL, color(theme::FAINT)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(zpx(size::SMALL))
-                            .text_color(color(theme::MUTED))
-                            .child(title),
-                    ),
-            ))
+            .child(drag_region(div().flex_1().h_full()))
             .child(self.action_button(
                 "hide-files",
                 icon::SIDEBAR,
@@ -208,89 +221,200 @@ impl Shell {
             .children(self.window_controls(window, cx))
     }
 
-    /// The row of tools under the search: what to match on the left, the
-    /// buttons that act on the list on the right. A panel too narrow for
-    /// both folds the buttons into a ⋯ menu.
-    fn files_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = self.files_width < TOOLS_INLINE;
+    fn files_heading(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.files_view;
         let row = div()
+            .h(zpx(32.))
             .flex()
             .items_center()
-            .gap(zpx(if narrow { 0. } else { 4. }))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(self.find_modes(cx)),
-            );
-        if narrow {
-            return row.child(self.files_more(cx));
-        }
-        row.child(self.filters_button(cx))
-            .child(self.action_button(
-                "collapse-files",
-                icon::COLLAPSE,
-                "Collapse all folders",
-                cx,
-                |this, _, cx| this.collapse_all(cx),
-            ))
-            .child(self.action_button(
-                "refresh-files",
-                icon::REFRESH,
-                "Reload the file list",
-                cx,
-                |this, _, cx| this.refresh(cx),
-            ))
+            .gap(zpx(2.))
+            .child(self.files_title())
+            .when(view == FilesView::Files, |row| {
+                row.child(self.action_button(
+                    "collapse-files",
+                    icon::COLLAPSE,
+                    "Collapse all folders",
+                    cx,
+                    |this, _, cx| this.collapse_all(cx),
+                ))
+            })
+            .when(view == FilesView::History, |row| {
+                row.child(
+                    icon_button("history-search", icon::SEARCH)
+                        .tooltip("Find commits")
+                        .toggled(self.history_search)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.history_search = !this.history_search;
+                            if this.history_search {
+                                InputState::focus(&this.history_input, window, cx);
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(view != FilesView::History, |row| {
+                row.child(self.action_button(
+                    "refresh-files",
+                    icon::REFRESH,
+                    "Reload",
+                    cx,
+                    |this, _, cx| this.refresh(cx),
+                ))
+            })
+            .child(self.files_more(cx));
+        div()
+            .flex_none()
+            .px(zpx(12.))
+            .pt(zpx(10.))
+            .pb(zpx(12.))
+            .flex()
+            .flex_col()
+            .gap(zpx(8.))
+            .border_b(line())
+            .border_color(color(theme::BORDER))
+            .child(row)
+            .when(view == FilesView::Files, |heading| {
+                heading
+                    .child(self.find_box(cx))
+                    .children(self.find_details(cx))
+            })
+            .when(
+                view == FilesView::History && self.history_search,
+                |heading| heading.child(self.history_box(cx)),
+            )
     }
 
-    /// The ⋯ button holding the toolbar's buttons, and its menu while open.
+    fn history_box(&self, cx: &mut Context<Self>) -> SearchBox {
+        let view = cx.entity().downgrade();
+        SearchBox::new(&self.history_input).on_key_down(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let _ = view.update(cx, |this, cx| {
+                let input = this.history_input.clone();
+                if input.read(cx).is_empty() {
+                    this.history_search = false;
+                    this.focus_pane(window, cx);
+                } else {
+                    input.update(cx, |input, cx| input.clear(cx));
+                }
+                cx.stop_propagation();
+                cx.notify();
+            });
+        })
+    }
+
+    fn files_title(&self) -> Div {
+        let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
+        let git = self.snapshot.cwd_git.as_ref();
+        let branch = git.and_then(|git| git.branch.clone());
+        let ahead = git.map_or(0, |git| git.ahead);
+        let mono = |text: String| {
+            div()
+                .font_family(theme::MONO)
+                .text_size(zpx(size::LABEL - 0.5))
+                .text_color(color(theme::MUTED))
+                .child(text)
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(zpx(8.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(zpx(size::SMALL - 1.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(theme::TEXT))
+                    .child(title),
+            )
+            .children(branch.map(|branch| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(zpx(5.))
+                    .child(glyph(
+                        icon::BRANCH,
+                        size::ICON_SMALL - 4.,
+                        color(theme::MUTED),
+                    ))
+                    .child(mono(branch))
+            }))
+            .when(
+                self.files_view == FilesView::Changes && ahead > 0,
+                |title| title.child(mono(format!("⇡{ahead}")).flex_none()),
+            )
+    }
+
     fn files_more(&self, cx: &mut Context<Self>) -> Div {
         let open = self.files_menu;
-        let item = |id: &'static str,
-                    glyph_path: &'static str,
-                    text: &'static str,
-                    action: fn(&mut Self, &mut Context<Self>)| {
-            menu_item(id, glyph_path, text, false).on_click(cx.listener(move |this, _, _, cx| {
-                this.files_menu = false;
-                action(this, cx);
-                cx.notify();
-            }))
-        };
-        let filters = if self.find.details {
-            "Hide filters"
-        } else {
-            "Filter files"
-        };
+        let hidden = self.settings.flag("files.hidden");
+        let dim = self.settings.flag("files.dim_ignored");
+        let folder = self.cwd();
+        let item =
+            |id: &'static str, glyph_path: &'static str, text: &'static str, action: MenuAction| {
+                menu_item(id, glyph_path, text, false).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.files_menu = false;
+                        action(this, window, cx);
+                        cx.notify();
+                    },
+                ))
+            };
+        let copy = folder.clone();
         let popup = menu("files-menu", MENU_WIDTH)
             .child(item(
-                "files-menu-filters",
-                icon::FILTER,
-                filters,
-                |this, _| {
-                    this.find.details = !this.find.details;
+                "files-menu-hidden",
+                if hidden { icon::HIDE } else { icon::SHOW },
+                if hidden {
+                    "Hide dotfiles"
+                } else {
+                    "Show dotfiles"
                 },
+                Box::new(|this, window, cx| this.flip_flag("files.hidden", window, cx)),
             ))
             .child(item(
-                "files-menu-collapse",
-                icon::COLLAPSE,
-                "Collapse all folders",
-                |this, cx| this.collapse_all(cx),
+                "files-menu-dim",
+                icon::HIDE,
+                if dim {
+                    "Stop dimming ignored files"
+                } else {
+                    "Dim ignored files"
+                },
+                Box::new(|this, window, cx| this.flip_flag("files.dim_ignored", window, cx)),
+            ))
+            .child(menu_separator())
+            .child(item(
+                "files-menu-copy",
+                icon::COPY,
+                "Copy folder path",
+                Box::new(move |_, _, cx| {
+                    if let Some(folder) = &copy {
+                        let text = folder.display().to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                }),
             ))
             .child(item(
-                "files-menu-refresh",
-                icon::REFRESH,
-                "Reload the file list",
-                |this, cx| this.refresh(cx),
+                "files-menu-reveal",
+                icon::REVEAL,
+                "Open in file manager",
+                Box::new(move |_, _, cx| {
+                    if let Some(folder) = &folder {
+                        cx.open_with_system(folder);
+                    }
+                }),
             ));
         div()
             .relative()
-            .flex_none()
             .child(
                 icon_button("files-more", icon::MORE)
                     .when(!open, |button| button.tooltip("More"))
-                    .toggled(open || self.find.details)
+                    .toggled(open)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.files_menu = !this.files_menu;
                         cx.notify();
@@ -298,115 +422,125 @@ impl Shell {
             )
             .when(open, |more| {
                 more.child(
-                    deferred(div().absolute().top(zpx(32.)).right_0().child(popup))
+                    deferred(div().absolute().top(zpx(34.)).right_0().child(popup))
                         .with_priority(2),
                 )
             })
     }
 
-    /// The tabs that switch the card between the tree and the changes.
+    fn flip_flag(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = catalog::item(key) {
+            let on = self.settings.flag(key);
+            self.change_pref(item, Some(serde_json::Value::Bool(!on)), window, cx);
+        }
+    }
+
     fn files_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let changed = self.snapshot.git.changed;
-        let tab = |id: &'static str,
-                   glyph_path: &'static str,
-                   text: &'static str,
-                   tooltip: &'static str,
-                   count: Option<usize>,
-                   view: FilesView,
-                   cx: &mut Context<Self>| {
-            let on = self.files_view == view;
-            let tint = color(if on { theme::TEXT } else { theme::MUTED });
-            tip(
+        let tabs = [
+            ("files-tab", icon::FILE, "Files", None, FilesView::Files),
+            (
+                "changes-tab",
+                icon::BRANCH,
+                "Changes",
+                Some(changed),
+                FilesView::Changes,
+            ),
+            (
+                "history-tab",
+                icon::HISTORY,
+                "History",
+                None,
+                FilesView::History,
+            ),
+        ];
+        div()
+            .h(zpx(44.))
+            .flex_none()
+            .px(zpx(6.))
+            .flex()
+            .items_center()
+            .border_b(line())
+            .border_color(color(theme::BORDER))
+            .children(tabs.map(|tab| self.files_tab(tab, cx)))
+    }
+
+    fn files_tab(
+        &self,
+        (id, glyph_path, text, count, view): FilesTab,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.files_view == view;
+        let tint = color(if on { theme::TEXT } else { theme::MUTED });
+        div()
+            .id(id)
+            .h_full()
+            .px(zpx(11.))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(zpx(7.))
+            .cursor_pointer()
+            .text_size(zpx(size::SMALL - 1.5))
+            .text_color(tint)
+            .child(glyph(glyph_path, size::ICON_SMALL + 2., tint))
+            .child(text)
+            .children(count.filter(|count| *count > 0).map(|count| {
                 div()
-                    .id(id)
-                    .h_full()
-                    .px(zpx(12.))
-                    .relative()
+                    .h(zpx(18.))
+                    .px(zpx(6.))
                     .flex()
                     .items_center()
-                    .gap(zpx(8.))
-                    .cursor_pointer()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(tint)
-                    .child(glyph(glyph_path, size::ICON_SMALL + 2., tint))
-                    .child(text)
-                    .children(count.filter(|count| *count > 0).map(|count| {
-                        div()
-                            .px(zpx(7.))
-                            .rounded(zpx(10.))
-                            .bg(color(theme::RAISED))
-                            .font_family(theme::MONO)
-                            .text_size(zpx(size::META))
-                            .text_color(color(theme::MUTED))
-                            .child(count.to_string())
-                    }))
-                    // The underline grows out from the middle as the tab opens.
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(zpx(-1.))
-                            .h(zpx(2.))
-                            .rounded(zpx(1.))
-                            .bg(color(theme::TEXT))
-                            .with_spring(
-                                crate::desktop::components::keyed(id, "underline"),
-                                SpringAnimation::new(SNAPPY).to(on),
-                                |line, phase| {
-                                    let inset = 12. + 28. * (1. - phase.0.clamp(0., 1.));
-                                    line.left(zpx(inset))
-                                        .right(zpx(inset))
-                                        .opacity(phase.0.clamp(0., 1.))
-                                },
-                            ),
+                    .rounded(zpx(9.))
+                    .bg(mix(color(theme::PANE), color(theme::WARM), 0.1))
+                    .font_family(theme::MONO)
+                    .text_size(zpx(size::LABEL - 1.))
+                    .text_color(color(theme::WARM))
+                    .child(count.to_string())
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .bottom(zpx(-1.))
+                    .h(zpx(2.))
+                    .rounded(zpx(1.))
+                    .bg(color(theme::TEXT))
+                    .with_spring(
+                        crate::desktop::components::keyed(id, "underline"),
+                        SpringAnimation::new(SNAPPY).to(on),
+                        |line, phase| {
+                            let inset = 11. + 28. * (1. - phase.0.clamp(0., 1.));
+                            line.left(zpx(inset))
+                                .right(zpx(inset))
+                                .opacity(phase.0.clamp(0., 1.))
+                        },
                     ),
-                tooltip,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.files_view = view;
-                // Commits are read only while Changes shows them.
                 this.refresh(cx);
                 cx.notify();
             }))
-            // The label warms up as its tab opens.
             .with_spring(
                 crate::desktop::components::keyed(id, "label"),
                 SpringAnimation::new(SNAPPY).to(on),
                 |tab, phase| tab.text_color(mix(color(theme::MUTED), color(theme::TEXT), phase.0)),
             )
-        };
-        div()
-            .h(zpx(44.))
-            .flex_none()
-            .px(zpx(4.))
-            .flex()
-            .items_center()
-            .border_b(line())
-            .border_color(color(theme::BORDER))
-            .child(tab(
-                "files-tab",
-                icon::FILE,
-                "Files",
-                "Browse and search the folder",
-                None,
-                FilesView::Files,
-                cx,
-            ))
-            .child(tab(
-                "changes-tab",
-                icon::BRANCH,
-                "Changes",
-                "Files git sees as changed",
-                Some(changed),
-                FilesView::Changes,
-                cx,
-            ))
+            .into_any_element()
     }
 
-    /// The changed files, as paths from the folder shown; each opens the
-    /// uncommitted diff at itself.
     pub(super) fn change_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let changes = self.snapshot.git.changes();
-        if changes.is_empty() {
+        let git = &self.snapshot.git;
+        let groups = [
+            ("Staged", "staged", git.staged_changes(), git.staged_lines),
+            (
+                "Unstaged",
+                "unstaged",
+                git.unstaged_changes(),
+                git.unstaged_lines,
+            ),
+        ];
+        if groups.iter().all(|(_, _, changes, _)| changes.is_empty()) {
             return vec![
                 div()
                     .px(zpx(16.))
@@ -414,61 +548,92 @@ impl Shell {
                     .into_any_element(),
             ];
         }
+        let mut rows = Vec::new();
+        for (label, key, changes, (added, removed)) in groups {
+            if changes.is_empty() {
+                continue;
+            }
+            let totals = line_totals(added, removed).into_any_element();
+            rows.push(
+                group_header(format!("{label} · {}", changes.len()), Some(totals))
+                    .into_any_element(),
+            );
+            rows.extend(
+                changes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (path, badge))| self.change_row((key, index), path, badge, cx)),
+            );
+        }
+        rows
+    }
+
+    fn change_row(
+        &self,
+        id: (&'static str, usize),
+        path: PathBuf,
+        badge: Badge,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let base = self.cwd().unwrap_or_default();
-        changes
-            .into_iter()
-            .enumerate()
-            .map(|(index, (path, badge))| {
-                let shown = path.strip_prefix(&base).unwrap_or(&path);
-                let name = shown
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let folder = shown
-                    .parent()
-                    .map(|folder| folder.to_string_lossy().into_owned())
-                    .filter(|folder| !folder.is_empty());
-                let tint = badge_tint(badge);
-                let open = path.clone();
-                let drag = self.diff_drag(&path, Source::Uncommitted);
+        let shown = path.strip_prefix(&base).unwrap_or(&path);
+        let name = shown
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = shown
+            .parent()
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .filter(|folder| !folder.is_empty());
+        let tint = color(badge_tint(badge));
+        let drag = self.diff_drag(&path, Source::Uncommitted);
+        let glyph = file_glyph(&path, size::ICON_SMALL - 1., false);
+        div()
+            .id(id)
+            .cursor_pointer()
+            .on_drag(drag, |file, _, _, cx| {
+                gpui::AppContext::new(cx, |_| file.clone())
+            })
+            .mx(zpx(6.))
+            .px(zpx(10.))
+            .h(zpx(size::ROW - 2.))
+            .flex()
+            .items_center()
+            .gap(zpx(8.))
+            .rounded(zpx(size::CONTROL_RADIUS - 1.))
+            .text_size(zpx(size::SMALL - 1.))
+            .hover(|row| row.bg(color(theme::RAISED)))
+            .child(glyph)
+            .child(
                 div()
-                    .id(("change", index))
-                    .cursor_pointer()
-                    // Dropped beside a pane, it opens its diff there.
-                    .on_drag(drag, |file, _, _, cx| {
-                        gpui::AppContext::new(cx, |_| file.clone())
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_diff(Source::Uncommitted, Some(open.clone()), window, cx)
-                    }))
-                    .mx(zpx(6.))
-                    .px(zpx(10.))
-                    .h(zpx(size::ROW))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(zpx(6.))
-                    .rounded(zpx(size::CONTROL_RADIUS))
-                    .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::SUBTLE))
-                    .hover(|row| row.bg(color(theme::RAISED)))
-                    .child(crate::desktop::components::file_glyph(
-                        &path,
-                        size::ICON,
-                        false,
-                    ))
-                    .child(div().flex_none().child(name))
-                    .child(
+                    .child(div().flex_none().text_color(tint).child(name))
+                    .children(folder.map(|folder| {
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_color(color(theme::FAINT))
-                            .children(folder),
-                    )
-                    .child(meta(badge.letter()).flex_none().text_color(color(tint)))
-                    .into_any_element()
-            })
-            .collect()
+                            .child(folder)
+                    })),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(zpx(16.))
+                    .font_family(theme::MONO)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(zpx(size::LABEL - 1.))
+                    .text_color(tint)
+                    .child(badge.letter()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_diff(Source::Uncommitted, Some(path.clone()), window, cx)
+            }))
+            .into_any_element()
     }
 
     fn shown_files(&self) -> Vec<usize> {
@@ -499,15 +664,15 @@ impl Shell {
         });
         let row = div()
             .id(("file", index))
-            .h(zpx(size::ROW))
+            .h(zpx(size::ROW - 2.))
             .w_full()
             .pl(zpx(10. + entry.depth as f32 * size::INDENT))
             .pr(zpx(10.))
             .flex()
             .items_center()
             .gap(zpx(6.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .text_size(zpx(size::SMALL))
+            .rounded(zpx(size::CONTROL_RADIUS - 1.))
+            .text_size(zpx(size::SMALL - 1.))
             .text_color(tint)
             .hover(|row| row.bg(color(theme::RAISED)))
             .child(
@@ -551,6 +716,7 @@ impl Shell {
                 path: entry.path.clone(),
                 directory: entry.directory,
                 diff: None,
+                commit: None,
             },
             |file, _, _, cx| gpui::AppContext::new(cx, |_| file.clone()),
         );

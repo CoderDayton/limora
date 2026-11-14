@@ -41,6 +41,7 @@ mod usage_bar;
 mod window_chrome;
 mod zoom;
 
+use super::components::InputState;
 use super::{
     PaneCommand, Status, TerminalView,
     monitors::Probe,
@@ -202,6 +203,10 @@ pub(super) struct Shell {
     dialog_focus: FocusHandle,
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
+    files_menu: bool,
+    history_input: Entity<InputState>,
+    _history_changes: Subscription,
+    history_search: bool,
     /// The tab whose right-click menu is open.
     tab_menu: Option<tab_menu::TabMenu>,
     /// The session whose right-click menu is open.
@@ -219,7 +224,6 @@ pub(super) struct Shell {
     files_view: files::FilesView,
     /// The Files card's search.
     find: find::Find,
-    history: history::History,
     find_inputs: find::FindInputs,
     _rename_blur: Subscription,
     settings: Settings,
@@ -266,8 +270,6 @@ pub(super) struct Shell {
     server_at: status_bar::Spot,
     /// The sidebar's help menu is open.
     help_menu: bool,
-    /// The Files panel's ⋯ menu is open.
-    files_menu: bool,
     sidebar_menu: bool,
     /// The sidebar row under the pointer, by element id, for its fill.
     row_hover: Option<SharedString>,
@@ -362,6 +364,7 @@ impl Shell {
             focus.clone(),
             Pane::new(terminal.clone(), subscriptions, cx),
         )]);
+        let (history_input, history_changes) = history::history_input(window, cx);
         let mut shell = Self {
             root,
             focus,
@@ -416,6 +419,10 @@ impl Shell {
             dialog: None,
             dialog_focus: cx.focus_handle(),
             space_menu: None,
+            files_menu: false,
+            history_input,
+            _history_changes: history_changes,
+            history_search: false,
             tab_menu: None,
             session_menu: None,
             tab_drop: None,
@@ -423,13 +430,12 @@ impl Shell {
             space_git: HashMap::new(),
             renaming: None,
             rename_focus,
-            files_view: if settings.text("files.tab") == "changes" {
-                files::FilesView::Changes
-            } else {
-                files::FilesView::default()
+            files_view: match settings.text("files.tab").as_str() {
+                "changes" => files::FilesView::Changes,
+                "history" => files::FilesView::History,
+                _ => files::FilesView::default(),
             },
             find: find::Find::default(),
-            history: history::History::default(),
             find_inputs: find::find_inputs(window, cx),
             _rename_blur: rename_blur,
             settings,
@@ -464,7 +470,6 @@ impl Shell {
             server_open: false,
             server_at: Default::default(),
             help_menu: false,
-            files_menu: false,
             sidebar_menu: false,
             row_hover: None,
             space_edit: None,

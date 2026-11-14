@@ -279,6 +279,9 @@ pub mod icon {
     pub const FILE: &str = "hugeicons/file-01.svg";
     pub const BRANCH: &str = "hugeicons/git-branch.svg";
     pub const STASH: &str = "hugeicons/archive-02.svg";
+    pub const HISTORY: &str = "hugeicons/clock-04.svg";
+    pub const SHOW: &str = "hugeicons/view.svg";
+    pub const HIDE: &str = "hugeicons/view-off-slash.svg";
     pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
     pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
     pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
@@ -299,8 +302,6 @@ pub mod icon {
     pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
     pub const SEARCH: &str = "hugeicons/search-01.svg";
     pub const FILTER: &str = "hugeicons/filter-horizontal.svg";
-    /// The funnel: marks a field that narrows a list.
-    pub const FUNNEL: &str = "hugeicons/filter.svg";
     /// Changed files, as a count.
     /// Open something elsewhere: in the editor, or a tab.
     pub const OPEN: &str = "hugeicons/link-square-02.svg";
@@ -340,8 +341,11 @@ mod tests {
             icon::MAXIMIZE,
             icon::RESTORE,
             icon::WINDOW_RESTORE,
-            icon::FUNNEL,
+            icon::SEARCH,
             icon::STASH,
+            icon::HISTORY,
+            icon::SHOW,
+            icon::HIDE,
             icon::OPEN,
             icon::REVEAL,
             icon::FOLDER_OPEN,

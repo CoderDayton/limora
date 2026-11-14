@@ -6,7 +6,10 @@ use crate::desktop::{
     workspace::{Session, State},
 };
 use gpui::{Div, Hsla, ParentElement, Styled, div, img};
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 pub(super) fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -68,6 +71,37 @@ fn parse_offset(text: &str) -> Option<i64> {
     Some(sign * (hours * 3600 + minutes * 60))
 }
 
+pub(super) fn day_groups(
+    times: impl IntoIterator<Item = SystemTime>,
+    now: SystemTime,
+) -> Vec<&'static str> {
+    let day = |at: SystemTime| {
+        let seconds = at
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        (seconds as i64 + offset_at(seconds)).div_euclid(86_400)
+    };
+    let today = day(now);
+    let mut oldest = i64::MIN;
+    times
+        .into_iter()
+        .map(|time| {
+            oldest = oldest.max(today - day(time));
+            day_label(oldest)
+        })
+        .collect()
+}
+
+fn day_label(days_ago: i64) -> &'static str {
+    match days_ago {
+        ..=0 => "Today",
+        1 => "Yesterday",
+        2..=6 => "This week",
+        7..=30 => "This month",
+        _ => "Earlier",
+    }
+}
+
 pub(super) fn short_age(age: Duration) -> String {
     match age.as_secs() / 60 {
         0 => "now".into(),
@@ -124,6 +158,34 @@ mod tests {
             let expected = super::parse_offset(String::from_utf8_lossy(&date.stdout).trim());
             assert_eq!(Some(super::offset_at(at)), expected, "at {at}");
         }
+    }
+
+    #[test]
+    fn day_groups_never_go_back_to_a_newer_day() {
+        let now = UNIX_EPOCH + Duration::from_secs(400 * 86_400);
+        let ago = |days: u64| now - Duration::from_secs(days * 86_400);
+        assert_eq!(
+            day_groups([ago(0), ago(1), ago(0), ago(3), ago(1)], now),
+            ["Today", "Yesterday", "Yesterday", "This week", "This week"]
+        );
+    }
+
+    #[test]
+    fn day_labels_group_by_calendar_distance() {
+        let labels: Vec<_> = [-1, 0, 1, 2, 6, 7, 30, 31].map(day_label).into();
+        assert_eq!(
+            labels,
+            [
+                "Today",
+                "Today",
+                "Yesterday",
+                "This week",
+                "This week",
+                "This month",
+                "This month",
+                "Earlier"
+            ]
+        );
     }
 
     #[test]

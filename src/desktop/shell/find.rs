@@ -6,8 +6,8 @@ use super::Shell;
 use crate::desktop::{
     OpenFile,
     components::{
-        Changed, Input, InputState, chevron, glyph, icon_button, list_row, meta, pill,
-        search_option_key, search_toggles, segmented, tip, zpx,
+        Changed, Input, InputState, SearchBox, chevron, icon_button, list_row, meta,
+        search_option_key, search_toggles, zpx,
     },
     editor::core::search::{Matcher, SearchOptions},
     file_search::{self, Hit, MAX_HITS, Mode, Query},
@@ -16,6 +16,7 @@ use crate::desktop::{
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, Hsla, IntoElement, KeyDownEvent, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder,
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -92,8 +93,8 @@ pub(super) fn find_inputs(window: &mut Window, cx: &mut Context<Shell>) -> FindI
 
 fn placeholder(mode: Mode) -> &'static str {
     match mode {
-        Mode::Names => "Find files by name",
-        Mode::Contents => "Find text in files",
+        Mode::Names => "Find files",
+        Mode::Contents => "Find text",
     }
 }
 
@@ -215,7 +216,6 @@ impl Shell {
             })
     }
 
-    /// The search box.
     pub(super) fn find_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let toggles = search_toggles(
@@ -225,48 +225,37 @@ impl Shell {
                 let _ = view.update(cx, |this, cx| this.set_find_options(options, cx));
             },
         );
-        self.text_field(Field::Text, cx)
+        let modes = vec!["Names", "Contents"];
+        let selected = usize::from(self.find.query.mode == Mode::Contents);
+        let (select, keys) = (cx.entity().downgrade(), cx.entity().downgrade());
+        SearchBox::new(&self.find_inputs.0[Field::Text as usize])
+            .modes(modes, selected, move |index, _, cx| {
+                let mode = if index == 0 {
+                    Mode::Names
+                } else {
+                    Mode::Contents
+                };
+                let _ = select.update(cx, |this, cx| this.set_find_mode(mode, cx));
+            })
             .invalid(self.find.error.is_some())
-            .prefix(glyph(icon::FUNNEL, size::ICON_SMALL, color(theme::MUTED)))
-            .suffix(toggles)
-    }
-
-    /// The Names/Contents switch.
-    pub(super) fn find_modes(&self, cx: &mut Context<Self>) -> Div {
-        let current = self.find.query.mode;
-        let modes = [
-            (
-                Mode::Names,
-                "mode-names",
-                "Names",
-                "Match file and folder names",
-            ),
-            (
-                Mode::Contents,
-                "mode-contents",
-                "Contents",
-                "Match text inside files",
-            ),
-        ];
-        segmented()
-            .flex_none()
-            .children(modes.map(|(mode, id, label, tooltip)| {
-                tip(
-                    pill(id, label, mode == current)
-                        .flex_none()
-                        .px(zpx(10.))
-                        .text_size(zpx(size::META))
-                        .whitespace_nowrap(),
-                    tooltip,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.set_find_mode(mode, cx)))
-            }))
+            .on_key_down(move |event, window, cx| {
+                let _ = keys.update(cx, |this, cx| this.find_key(Field::Text, event, window, cx));
+            })
+            .trailing(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(zpx(4.))
+                    .when(self.find.active(), |trailing| trailing.child(toggles))
+                    .child(self.filters_button(cx)),
+            )
     }
 
     /// The button that shows or hides the include and exclude boxes.
     pub(super) fn filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.find.details;
         icon_button("find-filters", icon::FILTER)
+            .compact()
             .tooltip("Limit the search to some files")
             .toggled(shown)
             .on_click(cx.listener(|this, _, _, cx| {

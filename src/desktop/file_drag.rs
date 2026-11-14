@@ -15,18 +15,32 @@ pub(crate) struct DraggedFile {
     pub(crate) path: PathBuf,
     pub(crate) directory: bool,
     pub(crate) diff: Option<String>,
+    pub(crate) commit: Option<(String, String)>,
+}
+
+impl DraggedFile {
+    pub(crate) fn typed(&self) -> String {
+        match &self.commit {
+            Some((id, _)) => format!("{id} "),
+            None => typed([self.path.as_path()]),
+        }
+    }
 }
 
 impl Render for DraggedFile {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let name = self
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = match &self.commit {
+            Some((_, summary)) => summary.clone(),
+            None => self
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
         div()
             .h(zpx(size::ROW + 8.))
             .min_w(zpx(220.))
+            .max_w(zpx(420.))
             .px(zpx(16.))
             .flex()
             .items_center()
@@ -39,12 +53,14 @@ impl Render for DraggedFile {
             .font_family(theme::look::font())
             .text_size(zpx(size::BODY))
             .text_color(color(theme::TEXT))
-            .child(if self.directory {
+            .child(if self.commit.is_some() {
+                glyph(icon::HISTORY, size::ICON, color(theme::ACCENT))
+            } else if self.directory {
                 glyph(icon::FOLDER, size::ICON, color(theme::MUTED))
             } else {
                 super::components::file_glyph(&self.path, size::ICON, false)
             })
-            .child(name)
+            .child(div().min_w_0().truncate().child(name))
     }
 }
 
