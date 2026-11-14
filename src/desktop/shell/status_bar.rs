@@ -47,13 +47,10 @@ impl Shell {
         self.server_open = false;
     }
 
-    /// The open space's git state as one group, all from the same diff the
-    /// sidebar shows: the branch, then the tracked files edited and the
-    /// lines added and removed in them.
     fn git_status(&self) -> Option<Div> {
         let show = |key| self.settings.flag(key);
-        let space = self.current_space()?;
-        let git = self.space_git.get(&space.path)?.as_ref()?;
+        let git = self.snapshot.cwd_git.as_ref()?;
+        let files = &self.snapshot.git;
         let count = |text: String, tint| div().text_color(color(tint)).child(text);
         let group = status_item(theme::MUTED)
             .gap(zpx(12.))
@@ -64,13 +61,46 @@ impl Shell {
                         .child(glyph(icon::BRANCH, size::ICON_SMALL, color(theme::MUTED)))
                         .child(git.branch.clone().unwrap_or_else(|| "HEAD".into())),
                 )
+            });
+        if !show("status.changed") {
+            return Some(group);
+        }
+        let mark = |symbol: &'static str, n: usize, tint: u32| {
+            (n > 0).then(|| {
+                status_item(tint)
+                    .gap(zpx(1.))
+                    .child(symbol)
+                    .child(n.to_string())
             })
-            .when(git.files > 0 && show("status.changed"), |group| {
+        };
+        let upstream = [
+            mark("⇡", git.ahead, theme::MUTED),
+            mark("⇣", git.behind, theme::MUTED),
+        ];
+        if self.settings.text("status.git_style") != "detailed" {
+            let marks = [
+                mark("=", files.conflicted, theme::DANGER),
+                mark("+", files.staged, theme::OK),
+                mark("!", files.modified, theme::WARM),
+                mark("?", files.untracked, theme::MUTED),
+                mark("$", git.stashes, theme::MUTED),
+            ];
+            return Some(
+                group.child(
+                    status_item(theme::MUTED)
+                        .gap(zpx(8.))
+                        .children(upstream.into_iter().chain(marks).flatten()),
+                ),
+            );
+        }
+        let group = group
+            .children(upstream.into_iter().flatten())
+            .when(git.files > 0, |group| {
                 group
                     .child(
                         status_item(theme::WARM)
                             .gap(zpx(4.))
-                            .child(glyph(icon::CHANGES, size::ICON_SMALL, color(theme::WARM)))
+                            .child("~")
                             .child(git.files.to_string()),
                     )
                     .child(
@@ -79,6 +109,22 @@ impl Shell {
                             .child(count(format!("+{}", git.added), theme::OK))
                             .child(count(format!("−{}", git.removed), theme::DANGER)),
                     )
+            })
+            .when(files.conflicted > 0, |group| {
+                group.child(
+                    status_item(theme::DANGER)
+                        .gap(zpx(4.))
+                        .child(div().font_weight(gpui::FontWeight::BOLD).child("!"))
+                        .child(files.conflicted.to_string()),
+                )
+            })
+            .when(git.stashes > 0, |group| {
+                group.child(
+                    status_item(theme::MUTED)
+                        .gap(zpx(5.))
+                        .child(glyph(icon::STASH, size::ICON_SMALL, color(theme::MUTED)))
+                        .child(git.stashes.to_string()),
+                )
             });
         Some(group)
     }

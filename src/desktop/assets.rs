@@ -19,6 +19,7 @@ macro_rules! icons {
 }
 
 icons!(
+    "archive-02",
     "home-01",
     "rocket-01",
     "source-code",
@@ -56,7 +57,6 @@ icons!(
     "arrow-expand-01",
     "arrow-shrink-01",
     "change-screen-mode",
-    "plus-minus",
     "filter",
     "link-square-02",
     "folder-02",

@@ -102,6 +102,10 @@ pub struct Entry {
 pub struct Git {
     pub repository: bool,
     pub changed: usize,
+    pub staged: usize,
+    pub modified: usize,
+    pub untracked: usize,
+    pub conflicted: usize,
     badges: HashMap<PathBuf, Badge>,
     ignored: Vec<PathBuf>,
 }
@@ -115,6 +119,9 @@ pub struct SpaceGit {
     pub files: usize,
     pub added: usize,
     pub removed: usize,
+    pub stashes: usize,
+    pub ahead: usize,
+    pub behind: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,6 +130,7 @@ pub struct Snapshot {
     /// The open space's folder and its git state, `None` outside a
     /// repository. Only the open space is read, each refresh.
     pub space_git: Option<(PathBuf, Option<SpaceGit>)>,
+    pub cwd_git: Option<SpaceGit>,
     pub core_error: Option<String>,
     /// The focused session's current directory.
     pub cwd: Option<PathBuf>,
@@ -290,6 +298,15 @@ pub fn gather(request: Query) -> Snapshot {
         Some(session) => request.reported.or(Some(session.cwd.clone())),
         None => request.reported.or(request.space),
     };
+    snapshot.cwd_git =
+        snapshot
+            .cwd
+            .as_deref()
+            .and_then(toplevel)
+            .and_then(|top| match &snapshot.space_git {
+                Some((path, git)) if *path == top => git.clone(),
+                _ => space_git(&top),
+            });
     if let Some(cwd) = snapshot.cwd.clone().filter(|cwd| cwd.is_dir()) {
         snapshot.git = git(&cwd);
         snapshot.files = files(&cwd, &snapshot.git, &request.expanded);
@@ -509,6 +526,7 @@ fn git(cwd: &Path) -> Git {
     };
     for entry in statuses.iter() {
         let path = top.join(String::from_utf8_lossy(entry.path_bytes()).trim_end_matches('/'));
+        git.count(entry.status());
         match status_badge(entry.status()) {
             Some(badge) => {
                 git.changed += 1;
@@ -558,7 +576,13 @@ fn branch(repo: &Repository) -> Option<String> {
 /// The branch and the changes since the last commit inside `path`, which
 /// may be a folder within a larger repository.
 fn space_git(path: &Path) -> Option<SpaceGit> {
-    let repo = repository(path)?;
+    let mut repo = repository(path)?;
+    let mut stashes = 0;
+    let _ = repo.stash_foreach(|_, _, _| {
+        stashes += 1;
+        true
+    });
+    let (ahead, behind) = ahead_behind(&repo).unwrap_or((0, 0));
     let top = workdir(&repo)?;
     let mut options = DiffOptions::new();
     if let Ok(inside) = path.strip_prefix(&top)
@@ -570,6 +594,9 @@ fn space_git(path: &Path) -> Option<SpaceGit> {
     let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
     let mut git = SpaceGit {
         branch: branch(&repo),
+        stashes,
+        ahead,
+        behind,
         ..SpaceGit::default()
     };
     let Ok(diff) = repo.diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options)) else {
@@ -582,7 +609,36 @@ fn space_git(path: &Path) -> Option<SpaceGit> {
     Some(git)
 }
 
+fn ahead_behind(repo: &Repository) -> Option<(usize, usize)> {
+    let head = repo.head().ok().filter(git2::Reference::is_branch)?;
+    let local = repo
+        .find_branch(head.shorthand().ok()?, git2::BranchType::Local)
+        .ok()?;
+    let upstream = local.upstream().ok()?.get().target()?;
+    repo.graph_ahead_behind(head.target()?, upstream).ok()
+}
+
 impl Git {
+    fn count(&mut self, status: Status) {
+        if status.is_ignored() {
+            return;
+        }
+        if status.is_conflicted() {
+            self.conflicted += 1;
+            return;
+        }
+        let staged = Status::INDEX_NEW
+            | Status::INDEX_MODIFIED
+            | Status::INDEX_DELETED
+            | Status::INDEX_RENAMED
+            | Status::INDEX_TYPECHANGE;
+        let modified =
+            Status::WT_MODIFIED | Status::WT_DELETED | Status::WT_RENAMED | Status::WT_TYPECHANGE;
+        self.staged += usize::from(status.intersects(staged));
+        self.modified += usize::from(status.intersects(modified));
+        self.untracked += usize::from(status.is_wt_new());
+    }
+
     /// The changed files and their badges, in path order.
     pub fn changes(&self) -> Vec<(PathBuf, Badge)> {
         let mut changes: Vec<_> = self
@@ -801,6 +857,56 @@ mod tests {
         assert_eq!(git.branch.as_deref(), Some("trunk"));
         assert_eq!((git.added, git.removed), (0, 0));
         assert_eq!(git.files, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_bar_counts_are_read() -> anyhow::Result<()> {
+        let (_dir, top) = repo_with("main", &[("a.txt", "1\n"), ("b.txt", "2\n")])?;
+        let mut repo = git2::Repository::open(&top)?;
+        let me = git2::Signature::now("test", "test@example.com")?;
+        for text in ["x\n", "y\n"] {
+            write(&top.join("a.txt"), text)?;
+            repo.stash_save(&me, "wip", None)?;
+        }
+        let mut index = repo.index()?;
+        let entry = index.get_path(Path::new("b.txt"), 0).expect("b.txt");
+        index.remove(Path::new("b.txt"), 0)?;
+        for stage in 1..=3u16 {
+            let staged = git2::IndexEntry {
+                flags: (entry.flags & !0x3000) | (stage << 12),
+                path: entry.path.clone(),
+                ..entry
+            };
+            index.add(&staged)?;
+        }
+        index.write()?;
+        drop(index);
+        let head = repo.head()?.peel_to_commit()?;
+        repo.branch("base", &head, false)?;
+        repo.find_branch("main", git2::BranchType::Local)?
+            .set_upstream(Some("base"))?;
+        let tree = head.tree()?;
+        repo.commit(Some("HEAD"), &me, &me, "two", &tree, &[&head])?;
+        write(&top.join("new.txt"), "n\n")?;
+        write(&top.join("c.txt"), "c\n")?;
+        let mut index = repo.index()?;
+        index.add_path(Path::new("c.txt"))?;
+        index.write()?;
+        write(&top.join("c.txt"), "c2\n")?;
+
+        let space = space_git(&top).expect("a repository");
+        assert_eq!((space.stashes, space.ahead, space.behind), (2, 1, 0));
+        let status = git(&top);
+        assert_eq!(
+            (
+                status.conflicted,
+                status.staged,
+                status.modified,
+                status.untracked
+            ),
+            (1, 1, 1, 1)
+        );
         Ok(())
     }
 

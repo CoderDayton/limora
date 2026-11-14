@@ -278,6 +278,7 @@ pub mod icon {
     pub const FOLDER: &str = "hugeicons/folder-01.svg";
     pub const FILE: &str = "hugeicons/file-01.svg";
     pub const BRANCH: &str = "hugeicons/git-branch.svg";
+    pub const STASH: &str = "hugeicons/archive-02.svg";
     pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
     pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
     pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
@@ -301,7 +302,6 @@ pub mod icon {
     /// The funnel: marks a field that narrows a list.
     pub const FUNNEL: &str = "hugeicons/filter.svg";
     /// Changed files, as a count.
-    pub const CHANGES: &str = "hugeicons/plus-minus.svg";
     /// Open something elsewhere: in the editor, or a tab.
     pub const OPEN: &str = "hugeicons/link-square-02.svg";
     /// Show something in the file manager.
@@ -341,7 +341,7 @@ mod tests {
             icon::RESTORE,
             icon::WINDOW_RESTORE,
             icon::FUNNEL,
-            icon::CHANGES,
+            icon::STASH,
             icon::OPEN,
             icon::REVEAL,
             icon::FOLDER_OPEN,
