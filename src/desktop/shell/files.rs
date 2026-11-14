@@ -14,7 +14,7 @@ use crate::desktop::{
 use gpui::{
     AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveElement,
     IntoElement, ParentElement, SharedString, SpringAnimation, StatefulInteractiveElement, Styled,
-    Window, deferred, div, prelude::FluentBuilder,
+    Window, deferred, div, prelude::FluentBuilder, relative,
 };
 use std::path::PathBuf;
 
@@ -319,12 +319,14 @@ impl Shell {
         div()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(zpx(8.))
             .child(
                 div()
-                    .min_w_0()
+                    .flex_none()
+                    .max_w(relative(0.6))
                     .truncate()
                     .text_size(zpx(size::SMALL - 1.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -333,7 +335,7 @@ impl Shell {
             )
             .children(branch.map(|branch| {
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(zpx(5.))
@@ -342,7 +344,7 @@ impl Shell {
                         size::ICON_SMALL - 4.,
                         color(theme::MUTED),
                     ))
-                    .child(mono(branch))
+                    .child(mono(branch).min_w_0().truncate())
             }))
             .when(
                 self.files_view == FilesView::Changes && ahead > 0,
@@ -460,6 +462,7 @@ impl Shell {
             .px(zpx(6.))
             .flex()
             .items_center()
+            .overflow_hidden()
             .border_b(line())
             .border_color(color(theme::BORDER))
             .children(tabs.map(|tab| self.files_tab(tab, cx)))
@@ -475,7 +478,8 @@ impl Shell {
         div()
             .id(id)
             .h_full()
-            .px(zpx(11.))
+            .flex_none()
+            .px(zpx(8.))
             .relative()
             .flex()
             .items_center()
@@ -496,7 +500,11 @@ impl Shell {
                     .font_family(theme::MONO)
                     .text_size(zpx(size::LABEL - 1.))
                     .text_color(color(theme::WARM))
-                    .child(count.to_string())
+                    .child(if count > 99 {
+                        "99+".to_owned()
+                    } else {
+                        count.to_string()
+                    })
             }))
             .child(
                 div()
@@ -509,7 +517,7 @@ impl Shell {
                         crate::desktop::components::keyed(id, "underline"),
                         SpringAnimation::new(SNAPPY).to(on),
                         |line, phase| {
-                            let inset = 11. + 28. * (1. - phase.0.clamp(0., 1.));
+                            let inset = 8. + 28. * (1. - phase.0.clamp(0., 1.));
                             line.left(zpx(inset))
                                 .right(zpx(inset))
                                 .opacity(phase.0.clamp(0., 1.))

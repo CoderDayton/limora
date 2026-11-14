@@ -7,6 +7,7 @@ mod hover;
 mod input;
 mod language_server;
 mod overview;
+pub(crate) use overview::{Extent, SCROLLBAR_WIDTH, THUMB_ACTIVE, THUMB_REST};
 mod theme;
 mod view;
 mod wrap;

@@ -4,7 +4,7 @@ use super::{
     format::{day_groups, short_age},
 };
 use crate::desktop::{
-    components::{Changed, InputState, meta, zpx},
+    components::{Changed, InputState, meta, skeleton, zpx},
     file_drag::DraggedFile,
     git_diff::Source,
     git_log::{Commit, Ref, RefKind},
@@ -27,6 +27,19 @@ pub(super) fn history_input(
 
 impl Shell {
     pub(super) fn commit_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.snapshot.commits_read {
+            return vec![
+                div()
+                    .px(zpx(16.))
+                    .pt(zpx(14.))
+                    .child(skeleton(
+                        "history-loading",
+                        &[0.3, 0.9, 0.75, 0.85, 0.6, 0.8, 0.7],
+                        size::META,
+                    ))
+                    .into_any_element(),
+            ];
+        }
         let wanted = self
             .history_search
             .then(|| self.history_input.read(cx).text().trim().to_lowercase());

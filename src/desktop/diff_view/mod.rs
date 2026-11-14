@@ -4,8 +4,13 @@ mod rows;
 
 use super::{
     OpenFile, PaneCommand,
-    components::{chevron, empty, glyph, icon_button, line, meta, zpx},
-    editor::EditorTheme,
+    components::{
+        chevron, dismiss_layer, empty, glyph, icon_button, line, menu, menu_item, meta, skeleton,
+        zpx,
+    },
+    editor::{
+        EditorTheme, Extent, Picture, SCROLLBAR_WIDTH, THUMB_ACTIVE, THUMB_REST, coloured_runs,
+    },
     file_view::{Place, editor_theme},
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
     input::pane_shortcut,
@@ -25,6 +30,25 @@ use std::{
 const OVERDRAW: f32 = 400.;
 /// Spaces a tab shows as.
 const TAB: &str = "    ";
+const TOOLBAR_RESERVED: f32 = 420.;
+const TOOLBAR_GAP: f32 = 8.;
+const MORE_WIDTH: f32 = 40.;
+
+struct ViewAction {
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    item: &'static str,
+    on: bool,
+    width: f32,
+    run: fn(&mut DiffView, &mut Context<DiffView>),
+}
+
+#[derive(Clone, Copy)]
+struct ThumbDrag {
+    pointer: f32,
+    from: f32,
+}
 
 pub(super) struct DiffView {
     cwd: PathBuf,
@@ -34,6 +58,9 @@ pub(super) struct DiffView {
     split: bool,
     wrap: bool,
     ignore_whitespace: bool,
+    menu: bool,
+    thumb_drag: Option<ThumbDrag>,
+    thumb_hover: bool,
     /// Files folded to their header, and folds opened, by file name so they
     /// survive a reload.
     folded: HashSet<String>,
@@ -75,6 +102,9 @@ impl DiffView {
             split: false,
             wrap: false,
             ignore_whitespace: false,
+            menu: false,
+            thumb_drag: None,
+            thumb_hover: false,
             folded: HashSet::new(),
             opened: HashSet::new(),
             rows: Vec::new(),
@@ -142,8 +172,9 @@ impl DiffView {
         self._read = Some(cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { git_diff::read(&cwd, &source, blind) })
+                .spawn(async move { git_diff::read_plain(&cwd, &source, blind) })
                 .await;
+            let plain = read.as_ref().ok().cloned();
             let _ = this.update(cx, |this, cx| {
                 if let Ok(changes) = &read {
                     (this.widest, this.digits) = measure(changes);
@@ -164,7 +195,81 @@ impl DiffView {
                 // A file the diff lacks is not waited for past this read.
                 this.reveal = None;
             });
+            let Some(mut changes) = plain else {
+                return;
+            };
+            let coloured = cx
+                .background_executor()
+                .spawn(async move {
+                    git_diff::colour(&mut changes);
+                    changes
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.changes = Some(Ok(Arc::new(coloured)));
+                cx.notify();
+            });
         }));
+    }
+
+    pub(super) fn picture(&self) -> Option<Picture> {
+        let bounds = self.list.viewport_bounds();
+        if bounds.size.height <= px(0.) {
+            return None;
+        }
+        let files = self.files();
+        let look = &self.theme;
+        let height = self.font.2;
+        let first = self.list.logical_scroll_top().item_ix;
+        let shown = (f32::from(bounds.size.height) / height).ceil() as usize;
+        let line = |file: usize, at: usize| -> Vec<(String, Hsla)> {
+            let Body::Lines(lines) = &files[file].body else {
+                return Vec::new();
+            };
+            let line = &lines[at];
+            let (sign, tint) = match line.kind {
+                Kind::Added => ("+ ", color(theme::OK)),
+                Kind::Removed => ("- ", color(theme::DANGER)),
+                Kind::Same => ("  ", look.muted),
+            };
+            let number = line
+                .new
+                .or(line.old)
+                .map_or(String::new(), |n| n.to_string());
+            let mut runs = vec![
+                (
+                    format!("{number:>width$} ", width = self.digits),
+                    look.muted,
+                ),
+                (sign.to_owned(), tint),
+            ];
+            runs.extend(coloured_runs(&line.text, &line.colours, look, TAB));
+            runs
+        };
+        let rows = self
+            .rows
+            .iter()
+            .skip(first)
+            .take(shown)
+            .map(|row| match *row {
+                Row::File(file) => vec![(files[file].name.clone(), look.foreground)],
+                Row::Note(_) => Vec::new(),
+                Row::Fold { start, end, .. } => {
+                    vec![(format!("⋯ {} unchanged lines", end - start), look.muted)]
+                }
+                Row::Line { file, line: at } => line(file, at),
+                Row::Pair { file, left, right } => {
+                    right.or(left).map_or_else(Vec::new, |at| line(file, at))
+                }
+            })
+            .collect();
+        Some(Picture {
+            size: bounds.size,
+            rows,
+            font_size: self.font.1,
+            line_height: height,
+            background: color(theme::PANE),
+        })
     }
 
     fn files(&self) -> &[FileDiff] {
@@ -343,13 +448,15 @@ impl DiffView {
             .when(added + removed > 0, |bar| bar.child(counts(added, removed)))
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let files = self.files();
         let all_folded =
             !files.is_empty() && files.iter().all(|file| self.folded.contains(&file.name));
         div()
             .h(zpx(size::HEADER))
             .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .px(zpx(12.))
             .flex()
             .items_center()
@@ -358,37 +465,7 @@ impl DiffView {
             .border_color(color(theme::BORDER))
             .text_size(zpx(size::SMALL))
             .child(self.summary())
-            .child(
-                pill(
-                    "diff-fold-all",
-                    if all_folded {
-                        "Expand all"
-                    } else {
-                        "Collapse all"
-                    },
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.fold_all(cx))),
-            )
-            .child(
-                pill(
-                    "diff-split",
-                    if self.split { "Inline" } else { "Side by side" },
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.set_split(!this.split, cx))),
-            )
-            .child(
-                pill("diff-wrap", "Wrap", self.wrap)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx))),
-            )
-            .child(
-                pill("diff-whitespace", "Hide whitespace", self.ignore_whitespace).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.set_ignore_whitespace(!this.ignore_whitespace, cx)
-                    }),
-                ),
-            )
+            .children(self.view_actions(all_folded, window, cx))
             .child({
                 let view = cx.entity().downgrade();
                 icon_button("diff-reload", icon::REFRESH)
@@ -397,6 +474,234 @@ impl DiffView {
                         let _ = view.update(cx, |this, cx| this.reload(cx));
                     })
             })
+    }
+
+    fn view_action_list(&self, all_folded: bool) -> [ViewAction; 4] {
+        [
+            ViewAction {
+                id: "diff-split",
+                icon: if self.split {
+                    icon::SPLIT_DOWN
+                } else {
+                    icon::SPLIT_RIGHT
+                },
+                label: if self.split { "Inline" } else { "Side by side" },
+                item: if self.split { "Inline" } else { "Side by side" },
+                on: false,
+                width: 124.,
+                run: |this, cx| this.set_split(!this.split, cx),
+            },
+            ViewAction {
+                id: "diff-wrap",
+                icon: icon::CODE,
+                label: "Wrap",
+                item: if self.wrap {
+                    "Stop wrapping lines"
+                } else {
+                    "Wrap long lines"
+                },
+                on: self.wrap,
+                width: 70.,
+                run: |this, cx| this.set_wrap(!this.wrap, cx),
+            },
+            ViewAction {
+                id: "diff-whitespace",
+                icon: if self.ignore_whitespace {
+                    icon::SHOW
+                } else {
+                    icon::HIDE
+                },
+                label: "Hide whitespace",
+                item: if self.ignore_whitespace {
+                    "Show whitespace changes"
+                } else {
+                    "Hide whitespace changes"
+                },
+                on: self.ignore_whitespace,
+                width: 160.,
+                run: |this, cx| this.set_ignore_whitespace(!this.ignore_whitespace, cx),
+            },
+            ViewAction {
+                id: "diff-fold-all",
+                icon: icon::COLLAPSE,
+                label: if all_folded {
+                    "Expand all"
+                } else {
+                    "Collapse all"
+                },
+                item: if all_folded {
+                    "Expand all files"
+                } else {
+                    "Collapse all files"
+                },
+                on: false,
+                width: 124.,
+                run: |this, cx| this.fold_all(cx),
+            },
+        ]
+    }
+
+    fn view_actions(
+        &self,
+        all_folded: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let actions = self.view_action_list(all_folded);
+        let design = f32::from(zpx(1.).to_pixels(window.rem_size()));
+        let mut room =
+            f32::from(self.list.viewport_bounds().size.width) / design - TOOLBAR_RESERVED;
+        let total: f32 = actions
+            .iter()
+            .map(|action| action.width + TOOLBAR_GAP)
+            .sum();
+        if total <= room + MORE_WIDTH {
+            room += MORE_WIDTH;
+        }
+        let mut elements = Vec::new();
+        let mut hidden = Vec::new();
+        for action in actions {
+            let width = action.width + TOOLBAR_GAP;
+            if hidden.is_empty() && width <= room {
+                room -= width;
+                let run = action.run;
+                elements.push(
+                    pill(action.id, action.label, action.on)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            run(this, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            } else {
+                hidden.push(action);
+            }
+        }
+        if !hidden.is_empty() {
+            elements.push(self.more(hidden, cx).into_any_element());
+        }
+        elements
+    }
+
+    fn more(&self, actions: Vec<ViewAction>, cx: &mut Context<Self>) -> Div {
+        let popup = menu("diff-menu", 268.)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                cx.notify();
+            }))
+            .children(actions.into_iter().map(|action| {
+                let run = action.run;
+                menu_item(action.id, action.icon, action.item, false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.menu = false;
+                        run(this, cx);
+                        cx.notify();
+                    },
+                ))
+            }));
+        div()
+            .relative()
+            .child(
+                icon_button("diff-more", icon::MORE)
+                    .when(!self.menu, |button| button.tooltip("More"))
+                    .toggled(self.menu)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu = !this.menu;
+                        cx.notify();
+                    })),
+            )
+            .when(self.menu, |more| {
+                more.child(
+                    deferred(div().absolute().top(zpx(34.)).right_0().child(popup))
+                        .with_priority(2),
+                )
+            })
+    }
+
+    fn scrollbar(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let extent = self.extent();
+        let (top, length) = extent.thumb()?;
+        let active = self.thumb_hover || self.thumb_drag.is_some();
+        let width = if active { THUMB_ACTIVE } else { THUMB_REST };
+        Some(
+            div()
+                .id("diff-scrollbar")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(SCROLLBAR_WIDTH))
+                .on_hover(cx.listener(|this, hover: &bool, _, cx| {
+                    this.thumb_hover = *hover;
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let y = f32::from(event.position.y - this.list.viewport_bounds().top());
+                        let from = if (top..=top + length).contains(&y) {
+                            extent.scroll
+                        } else {
+                            extent.thumb_jump(y)
+                        };
+                        this.scroll_to_offset(from);
+                        this.thumb_drag = Some(ThumbDrag {
+                            pointer: f32::from(event.position.y),
+                            from,
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(2.))
+                        .top(px(top))
+                        .w(px(width))
+                        .h(px(length))
+                        .rounded(px(width / 2.))
+                        .bg(self.theme.muted.opacity(if active { 0.8 } else { 0.5 })),
+                ),
+        )
+    }
+
+    fn drag_thumb(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.thumb_drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.end_thumb_drag(cx);
+            return;
+        }
+        let moved = f32::from(event.position.y) - drag.pointer;
+        self.scroll_to_offset(self.extent().thumb_drag(drag.from, moved));
+        cx.notify();
+    }
+
+    fn extent(&self) -> Extent {
+        let top = self.list.logical_scroll_top();
+        Extent {
+            rows: self.rows.len(),
+            row_height: self.font.2,
+            viewport: f32::from(self.list.viewport_bounds().size.height),
+            scroll: top.item_ix as f32 * self.font.2 + f32::from(top.offset_in_item),
+        }
+    }
+
+    fn scroll_to_offset(&self, offset: f32) {
+        let row = self.font.2.max(1.);
+        let item_ix = (offset / row).floor() as usize;
+        self.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(offset - item_ix as f32 * row),
+        });
+    }
+
+    fn end_thumb_drag(&mut self, cx: &mut Context<Self>) {
+        if self.thumb_drag.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// The commit's summary, or what the uncommitted diff covers.
@@ -437,7 +742,16 @@ impl DiffView {
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.changes {
-            None => div().flex_1().into_any_element(),
+            None => div()
+                .flex_1()
+                .px(zpx(16.))
+                .pt(zpx(14.))
+                .child(skeleton(
+                    "diff-loading",
+                    &[0.32, 0.86, 0.7, 0.92, 0.55, 0.8, 0.4, 0.74, 0.63, 0.88],
+                    size::META,
+                ))
+                .into_any_element(),
             Some(Err(error)) => {
                 empty(icon::BRANCH, "Cannot read the diff", error.clone()).into_any_element()
             }
@@ -446,6 +760,7 @@ impl DiffView {
             }
             Some(Ok(_)) => div()
                 .id("diff-body")
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .on_scroll(cx.listener(Self::scroll_sideways))
@@ -456,6 +771,7 @@ impl DiffView {
                     )
                     .size_full(),
                 )
+                .children(self.scrollbar(cx))
                 .into_any_element(),
         }
     }
@@ -672,12 +988,36 @@ impl Focusable for DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .key_context("DiffView")
+            .on_mouse_move(cx.listener(Self::drag_thumb))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_thumb_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_thumb_drag(cx)),
+            )
+            .when(self.menu, |view| {
+                view.child(
+                    deferred({
+                        let view = cx.entity().downgrade();
+                        dismiss_layer("diff-menu-backdrop", move |_, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.menu = false;
+                                cx.notify();
+                            });
+                        })
+                    })
+                    .with_priority(1),
+                )
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(|this, _, window, cx| {
@@ -685,7 +1025,7 @@ impl Render for DiffView {
                 cx.emit(PaneCommand::Activate);
             }))
             .bg(color(theme::PANE))
-            .child(self.toolbar(cx))
+            .child(self.toolbar(window, cx))
             .children(self.title())
             .child(
                 div()

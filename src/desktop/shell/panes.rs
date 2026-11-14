@@ -174,16 +174,14 @@ impl Lifted {
         })
     }
 
-    /// A file pane's editor, as [`Lifted::of`] does a terminal.
-    fn of_file(view: &crate::desktop::file_view::FileView, cx: &gpui::App) -> Option<Self> {
-        let picture = view.editor()?.read(cx).picture()?;
-        Some(Self {
+    fn of_picture(picture: crate::desktop::editor::Picture) -> Self {
+        Self {
             size: picture.size,
             rows: picture.rows,
             font_size: picture.font_size,
             line_height: picture.line_height,
             background: picture.background,
-        })
+        }
     }
 }
 
@@ -193,6 +191,38 @@ pub(super) struct DraggedPane {
     selector: String,
     title: String,
     lifted: Option<Lifted>,
+    drag: usize,
+    grab_x: Pixels,
+}
+
+const LIFTED_SCALE: f32 = 0.7;
+
+static DRAGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn lifted_body(lifted: &Lifted, scale: f32) -> Div {
+    let line_height = lifted.line_height * scale;
+    div()
+        .w(lifted.size.width * scale)
+        .h(lifted.size.height * scale)
+        .flex_none()
+        .overflow_hidden()
+        .bg(lifted.background)
+        .font_family(theme::TERMINAL)
+        .text_size(px(lifted.font_size * scale))
+        .line_height(px(line_height))
+        .children(lifted.rows.iter().map(|row| {
+            div()
+                .h(px(line_height))
+                .flex_none()
+                .flex()
+                .children(row.iter().map(|(text, tint)| {
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(*tint)
+                        .child(text.clone())
+                }))
+        }))
 }
 
 impl Render for DraggedPane {
@@ -219,32 +249,22 @@ impl Render for DraggedPane {
             .text_size(zpx(size::LABEL))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(self.title.clone());
-        let Some(lifted) = &self.lifted else {
-            return card.px(zpx(2.)).child(head);
+        let Some(lifted) = self.lifted.clone() else {
+            return card.px(zpx(2.)).child(head).into_any_element();
         };
-        let body = div()
-            .w(lifted.size.width)
-            .h(lifted.size.height)
-            .flex_none()
-            .overflow_hidden()
-            .bg(lifted.background)
-            .font_family(theme::TERMINAL)
-            .text_size(px(lifted.font_size))
-            .line_height(px(lifted.line_height))
-            .children(lifted.rows.iter().map(|row| {
-                div()
-                    .h(px(lifted.line_height))
-                    .flex_none()
-                    .flex()
-                    .children(row.iter().map(|(text, tint)| {
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_color(*tint)
-                            .child(text.clone())
-                    }))
-            }));
-        card.w(lifted.size.width).child(head).child(body)
+        let grab_x = self.grab_x;
+        card.child(head)
+            .with_spring(
+                ("pane-lift", self.drag),
+                SpringAnimation::new(SNAPPY).to(true).from(false),
+                move |card, phase| {
+                    let scale = 1. - (1. - LIFTED_SCALE) * phase.0;
+                    card.ml(grab_x * (1. - scale))
+                        .w(lifted.size.width * scale)
+                        .child(lifted_body(&lifted, scale))
+                },
+            )
+            .into_any_element()
     }
 }
 
@@ -552,12 +572,11 @@ impl Shell {
             selector: selector.to_owned(),
             title: title.clone(),
             lifted: None,
+            drag: 0,
+            grab_x: px(0.),
         };
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
-        let file = self
-            .editors
-            .get(selector)
-            .and_then(|tab| tab.view.file().cloned());
+        let doc = self.editors.get(selector).map(|tab| tab.view.clone());
         let working = session
             .and_then(|session| self.agent(session, cx))
             .is_some_and(|agent| agent.working());
@@ -663,12 +682,14 @@ impl Shell {
             })
             .on_click(cx.listener(move |this, _, window, cx| this.open(open.clone(), window, cx)))
             .when(self.renaming.is_none(), |head| {
-                head.on_drag(dragged, move |dragged, _, _, cx| {
+                head.on_drag(dragged, move |dragged, grab, _, cx| {
                     let mut dragged = dragged.clone();
+                    dragged.grab_x = grab.x;
+                    dragged.drag = DRAGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if lift {
-                        dragged.lifted = match (&view, &file) {
+                        dragged.lifted = match (&view, &doc) {
                             (Some(view), _) => Lifted::of(view.read(cx)),
-                            (None, Some(file)) => Lifted::of_file(file.read(cx), cx),
+                            (None, Some(doc)) => doc.picture(cx).map(Lifted::of_picture),
                             (None, None) => None,
                         };
                     }

@@ -78,6 +78,14 @@ impl Doc {
         }
     }
 
+    pub(super) fn picture(&self, cx: &App) -> Option<crate::desktop::editor::Picture> {
+        match self {
+            Doc::File(view) => view.read(cx).editor()?.read(cx).picture(),
+            Doc::Diff(view) => view.read(cx).picture(),
+            Doc::Image(_) => None,
+        }
+    }
+
     /// Where the tab is now: caret and scroll. An image has none.
     pub(super) fn place(&self, cx: &App) -> Option<Place> {
         match self {

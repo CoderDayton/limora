@@ -22,6 +22,7 @@ mod modal;
 mod motion;
 mod outlined;
 mod segment;
+mod skeleton;
 mod slider;
 mod status_item;
 mod tooltip;
@@ -49,6 +50,7 @@ pub(super) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, moda
 pub(super) use motion::{Glow, Glows, SNAPPY, Spinner, Spinners, WORKING, chevron, lit, mix};
 pub(super) use outlined::{outlined, outlined_button};
 pub(super) use segment::{pill, segmented};
+pub(super) use skeleton::skeleton;
 pub(super) use slider::{Steps, slider};
 pub(super) use status_item::status_item;
 pub(super) use tooltip::{Tooltip, tip};

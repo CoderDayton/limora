@@ -3,7 +3,7 @@ use super::{
         LineType, Rope,
         annotations::Diagnostics,
         buffer::{Buffer, Change, Selection},
-        syntax::{Limits, SyntaxService},
+        syntax::{Limits, Run, SyntaxService},
     },
     element::{EditorElement, RowLayout},
     hover::{self, Look},
@@ -90,6 +90,33 @@ impl Default for EditorOptions {
         }
     }
 }
+pub fn coloured_runs<'a>(
+    line: &str,
+    syntax: impl IntoIterator<Item = &'a Run>,
+    theme: &EditorTheme,
+    tab: &str,
+) -> Vec<(String, Hsla)> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for run in syntax {
+        let (start, end) = (
+            run.bytes.start.min(line.len()),
+            run.bytes.end.min(line.len()),
+        );
+        if start > at && line.is_char_boundary(at) && line.is_char_boundary(start) {
+            runs.push((line[at..start].replace('\t', tab), theme.foreground));
+        }
+        if end > start && line.is_char_boundary(start) && line.is_char_boundary(end) {
+            runs.push((line[start..end].replace('\t', tab), theme.token(run.token)));
+            at = end;
+        }
+    }
+    if at < line.len() && line.is_char_boundary(at) {
+        runs.push((line[at..].replace('\t', tab), theme.foreground));
+    }
+    runs
+}
+
 /// What [`CodeEditor::picture`] returns.
 pub struct Picture {
     pub size: Size<Pixels>,
@@ -480,29 +507,13 @@ impl CodeEditor {
             .map(|row| {
                 let mut runs = vec![(format!("{:>digits$}  ", row + 1), theme.muted)];
                 let line = self.text().line(row, LineType::LF).to_string();
-                let line = line.trim_end_matches(['\n', '\r']);
                 let syntax = self.syntax.colours(row);
-                let mut at = 0;
-                for run in syntax.iter().flat_map(|runs| runs.iter()) {
-                    let (start, end) = (
-                        run.bytes.start.min(line.len()),
-                        run.bytes.end.min(line.len()),
-                    );
-                    if start > at && line.is_char_boundary(at) && line.is_char_boundary(start) {
-                        runs.push((line[at..start].to_owned(), theme.foreground));
-                    }
-                    if end > start && line.is_char_boundary(start) && line.is_char_boundary(end) {
-                        runs.push((line[start..end].to_owned(), theme.token(run.token)));
-                        at = end;
-                    }
-                }
-                if at < line.len() && line.is_char_boundary(at) {
-                    runs.push((line[at..].to_owned(), theme.foreground));
-                }
-                let tab = " ".repeat(self.options.tab_size);
-                for (text, _) in &mut runs {
-                    *text = text.replace('\t', &tab);
-                }
+                runs.extend(coloured_runs(
+                    line.trim_end_matches(['\n', '\r']),
+                    syntax.iter().flat_map(|runs| runs.iter()),
+                    theme,
+                    &" ".repeat(self.options.tab_size),
+                ));
                 runs
             })
             .collect();

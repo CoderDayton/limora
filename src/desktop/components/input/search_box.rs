@@ -1,6 +1,6 @@
 use super::{InputState, KeyHandler, element::TextElement, state};
 use crate::desktop::{
-    components::{SNAPPY, glyph, icon_button, line, mix, zpx},
+    components::{glyph, icon_button, line, mix, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{prelude::*, *};
@@ -113,7 +113,6 @@ impl SearchBox {
 impl RenderOnce for SearchBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.read(cx);
-        let focused = state.focused(window);
         let typed = !state.is_empty();
         let focus = state.focus.clone();
         let id = ElementId::from(("search-box", self.state.entity_id().as_u64() as usize));
@@ -164,18 +163,12 @@ impl RenderOnce for SearchBox {
             .rounded(zpx(size::CONTROL_RADIUS + 2.))
             .bg(color(theme::CHROME))
             .border(line())
+            .border_color(color(if invalid {
+                theme::DANGER
+            } else {
+                theme::BORDER
+            }))
             .children(lid)
             .child(field)
-            .with_spring(
-                (id, "ring"),
-                SpringAnimation::new(SNAPPY).to(focused),
-                move |frame, phase| {
-                    frame.border_color(if invalid {
-                        color(theme::DANGER)
-                    } else {
-                        mix(color(theme::BORDER), color(theme::ACCENT), 0.45 * phase.0)
-                    })
-                },
-            )
     }
 }

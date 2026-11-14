@@ -31,7 +31,7 @@ pub enum Source {
 }
 
 /// One diff: its files and, for a commit, what it says about itself.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Changes {
     pub commit: Option<CommitInfo>,
     pub files: Vec<FileDiff>,
@@ -39,14 +39,14 @@ pub struct Changes {
     pub more: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CommitInfo {
     pub short: String,
     pub summary: String,
     pub author: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FileDiff {
     pub path: PathBuf,
     /// The path from the repository's top, and the old one for a rename.
@@ -58,7 +58,7 @@ pub struct FileDiff {
     pub body: Body,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Body {
     Lines(Vec<Line>),
     Binary,
@@ -72,7 +72,7 @@ pub enum Kind {
     Removed,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub kind: Kind,
     /// 1-based numbers on each side; the side a line is missing from has none.
@@ -107,7 +107,37 @@ pub fn in_history(cwd: &Path, id: &str) -> bool {
         .any(|tip| tip == oid || repo.graph_descendant_of(tip, oid).unwrap_or(false))
 }
 
+#[cfg(test)]
 pub fn read(cwd: &Path, source: &Source, ignore_whitespace: bool) -> Result<Changes, String> {
+    let mut changes = read_plain(cwd, source, ignore_whitespace)?;
+    colour(&mut changes);
+    Ok(changes)
+}
+
+pub fn colour(changes: &mut Changes) {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().min(8))
+        .min(changes.files.len());
+    let queue = std::sync::Mutex::new(changes.files.iter_mut());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| colour_files(&queue));
+        }
+    });
+}
+
+fn colour_files<'a>(queue: &std::sync::Mutex<std::slice::IterMut<'a, FileDiff>>) {
+    loop {
+        let Some(file) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else {
+            return;
+        };
+        if let Body::Lines(lines) = &mut file.body {
+            colour_lines(lines, &file.path);
+        }
+    }
+}
+
+pub fn read_plain(cwd: &Path, source: &Source, ignore_whitespace: bool) -> Result<Changes, String> {
     let repo = Repository::discover(cwd).map_err(|_| "Not in a git repository".to_owned())?;
     let top = repo
         .workdir()
@@ -186,7 +216,10 @@ fn file(diff: &Diff, index: usize, top: &Path) -> Option<FileDiff> {
         .map_or((0, 0), |(_, added, removed)| (added, removed));
     let body = match patch {
         Some(patch) if !delta.flags().is_binary() => {
-            lines(&patch).map_or(Body::TooLarge, |lines| Body::Lines(finish(lines, shown)))
+            lines(&patch).map_or(Body::TooLarge, |mut lines| {
+                pair_words(&mut lines);
+                Body::Lines(lines)
+            })
         }
         _ => Body::Binary,
     };
@@ -232,9 +265,7 @@ fn lines(patch: &Patch) -> Option<Vec<Line>> {
     Some(lines)
 }
 
-/// Mark changed words and colour the syntax.
-fn finish(mut lines: Vec<Line>, path: &Path) -> Vec<Line> {
-    pair_words(&mut lines);
+fn colour_lines(lines: &mut [Line], path: &Path) {
     let language = super::file_view::language(path);
     for side in [Kind::Removed, Kind::Added] {
         // Each side read as its own file; unchanged lines take the new side's.
@@ -260,7 +291,6 @@ fn finish(mut lines: Vec<Line>, path: &Path) -> Vec<Line> {
             }
         }
     }
-    lines
 }
 
 /// Pair each run of removed lines with the added run right after it, line

@@ -150,7 +150,7 @@ const MIN_SIDE: f32 = 320.;
 /// The range a side panel is dragged within, in design pixels.
 pub(super) const MIN_PANEL: f32 = 200.;
 /// The files panel needs a little more for its toolbar.
-pub(super) const MIN_FILES: f32 = 210.;
+pub(super) const MIN_FILES: f32 = crate::desktop::theme::size::FILES;
 pub(super) const MAX_PANEL: f32 = 640.;
 
 /// `width` kept from `min` to the panel maximum; `default` when it is not a

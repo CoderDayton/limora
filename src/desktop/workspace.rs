@@ -148,6 +148,7 @@ pub struct Snapshot {
     pub files: Vec<Entry>,
     /// The directory's commit history, newest first.
     pub commits: Vec<super::git_log::Commit>,
+    pub commits_read: bool,
 }
 
 impl Session {
@@ -319,6 +320,7 @@ pub fn gather(request: Query) -> Snapshot {
         if request.commits && snapshot.git.repository {
             snapshot.commits = super::git_log::log(&cwd);
         }
+        snapshot.commits_read = request.commits;
     }
     snapshot
 }
