@@ -1,14 +1,37 @@
 //! The window-wide status bar, fixed along the bottom edge under every card.
-use super::Shell;
+use super::{
+    Shell,
+    agents::{Agent, AgentSummary},
+};
 use crate::desktop::{
-    components::{copy_chip, dot, glyph, line, status_item, zpx},
+    components::{Glow, Tooltip, copy_chip, dot, glyph, line, mix, status_item, zpx},
     paths::{shorten, tilde},
     theme::{self, color, icon, size},
 };
-use gpui::{Context, Div, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+};
 
 /// The directory shows at most this many characters.
 const PATH_CHARS: usize = 32;
+const LISTED_AGENTS: usize = 8;
+
+fn agents_list<'a>(agents: impl Iterator<Item = (String, &'a Agent)>) -> Option<SharedString> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut more = 0;
+    for (name, agent) in agents {
+        if lines.len() < LISTED_AGENTS {
+            lines.push(format!("{name} · {}", agent.line()));
+        } else {
+            more += 1;
+        }
+    }
+    if more > 0 {
+        lines.push(format!("+{more} more"));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n").into())
+}
 
 impl Shell {
     /// The open space's git state as one group, all from the same diff the
@@ -45,6 +68,38 @@ impl Shell {
                     )
             });
         Some(group)
+    }
+
+    fn agents_item(&self, cx: &mut Context<Self>) -> AnyElement {
+        let agents = self.agents(cx);
+        let summary = AgentSummary::of(agents.iter().map(|(_, agent)| agent));
+        let mark = self.agent_marks.get(0, summary.mood(), cx);
+        let target = agents.first().map(|(session, _)| session.selector.clone());
+        let details = agents_list(
+            agents
+                .iter()
+                .map(|(session, agent)| (self.pane_title(&session.selector), agent)),
+        );
+        let hover = mix(color(theme::PANE), color(theme::RAISED), 0.62);
+        let glow = self.hover_glow("agents", hover, cx);
+        let item = div()
+            .id("agents")
+            .relative()
+            .flex_none()
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .tooltip(Tooltip::build(summary.describe().into(), details))
+            .on_hover(Glow::hover(&glow))
+            .child(glow)
+            .child(mark);
+        match target {
+            Some(target) => item
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
+                )
+                .into_any_element(),
+            None => item.into_any_element(),
+        }
     }
 
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -97,6 +152,7 @@ impl Shell {
                     .text_color(color(theme::SUBTLE))
                     .children(notice),
             )
+            .when(show("status.agents"), |bar| bar.child(self.agents_item(cx)))
             .children(self.server_item(cx))
             .when(show("status.usage"), |bar| {
                 bar.children(self.usage_meter(cx))

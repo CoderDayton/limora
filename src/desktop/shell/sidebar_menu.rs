@@ -76,14 +76,7 @@ impl Shell {
                 .child("Sidebar options"),
         );
         let sections: [(&str, &[&str]); 3] = [
-            (
-                "Show",
-                &[
-                    "sidebar.session_detail",
-                    "sidebar.git_stats",
-                    "sidebar.agents_row",
-                ],
-            ),
+            ("Show", &["sidebar.session_detail", "sidebar.git_stats"]),
             ("Order", &["sidebar.sort"]),
             ("Filters", &FILTERS),
         ];

@@ -4,23 +4,23 @@ use super::{
 };
 use crate::desktop::theme::{self, color, icon, size};
 use gpui::{
-    Context, EntityId, FontWeight, Hsla, IntoElement, ParentElement, Render, Styled,
-    Transformation, Window, div, point, prelude::FluentBuilder as _, px, radians, svg,
+    Context, Div, EntityId, FontWeight, Hsla, IntoElement, ParentElement, Render, Styled,
+    Transformation, Window, div, point, px, radians, relative, svg,
 };
 use std::{
     f32::consts::{PI, TAU},
     time::{Duration, Instant},
 };
 
-const SIDE: f32 = 32.;
-const BADGE: f32 = 16.;
-const TURN: Duration = Duration::from_millis(1400);
-const PULSE: Duration = Duration::from_millis(1600);
+const SWEEP: Duration = Duration::from_millis(1500);
+const SHINE: Duration = Duration::from_millis(700);
+const BREATHE: Duration = Duration::from_millis(2200);
 const NUDGE_EVERY: Duration = Duration::from_millis(2600);
 const NUDGE: Duration = Duration::from_millis(520);
 const SHAKE: Duration = Duration::from_millis(480);
-const BURST: Duration = Duration::from_millis(520);
-const BREATHE: Duration = Duration::from_millis(2600);
+const FLASH: Duration = Duration::from_millis(600);
+const BAND: f32 = 0.35;
+const HEIGHT: f32 = 26.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mood {
@@ -45,8 +45,22 @@ impl Mood {
     fn settles_after(self) -> Option<Duration> {
         match self {
             Mood::Quiet => Some(Duration::ZERO),
-            Mood::Failed => Some(SHAKE.max(BURST)),
-            Mood::Working | Mood::Fresh | Mood::Waiting => None,
+            Mood::Fresh => Some(SHINE),
+            Mood::Failed => Some(SHAKE.max(FLASH)),
+            Mood::Working | Mood::Waiting => None,
+        }
+    }
+
+    fn label(self, count: usize) -> String {
+        match (self, count) {
+            (Mood::Waiting, 1) => "Needs you".into(),
+            (Mood::Waiting, n) => format!("{n} need you"),
+            (Mood::Failed, 1) => "Failed".into(),
+            (Mood::Failed, n) => format!("{n} failed"),
+            (Mood::Fresh, n) => format!("{n} new"),
+            (Mood::Working, n) => format!("{n} working"),
+            (Mood::Quiet, 0) => "No agents".into(),
+            (Mood::Quiet, n) => format!("{n} idle"),
         }
     }
 }
@@ -101,9 +115,18 @@ fn wobble(progress: f32, swings: f32) -> f32 {
     (progress * swings * PI).sin() * (1. - progress)
 }
 
-struct Halo {
-    grow: f32,
-    opacity: f32,
+fn crossing(progress: f32) -> f32 {
+    (progress * PI).sin()
+}
+
+fn band(progress: f32, tint: Hsla, opacity: f32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(relative(BAND))
+        .left(relative(-BAND + (1. + BAND) * progress))
+        .bg(tint.opacity(opacity * crossing(progress)))
 }
 
 impl AgentMark {
@@ -135,69 +158,36 @@ impl AgentMark {
         }
     }
 
-    fn halo(&self, elapsed: Duration) -> Option<Halo> {
-        let burst = |progress: f32| Halo {
-            grow: 0.75 * progress,
-            opacity: 0.55 * (1. - progress),
-        };
+    fn fill(&self, elapsed: Duration) -> f32 {
         match self.mood {
-            Mood::Waiting => Some(burst(phase(elapsed, PULSE))),
-            Mood::Failed => once(elapsed, BURST).map(burst),
-            Mood::Fresh => Some(once(elapsed, BURST).map_or_else(
-                || Halo {
-                    grow: 0.3,
-                    opacity: 0.14 + 0.12 * (phase(elapsed, BREATHE) * TAU).sin(),
-                },
-                burst,
-            )),
-            Mood::Quiet | Mood::Working => None,
+            Mood::Waiting => 0.06 + 0.1 * (0.5 - 0.5 * (phase(elapsed, BREATHE) * TAU).cos()),
+            Mood::Failed => once(elapsed, FLASH).map_or(0., |progress| 0.3 * (1. - progress)),
+            _ => 0.,
         }
     }
 
-    fn badge(&self, elapsed: Duration) -> impl IntoElement {
-        let quiet = self.mood == Mood::Quiet;
+    fn motion(&self, elapsed: Duration) -> Option<Div> {
         let tint = self.mood.tint();
-        let label = if self.count > 99 {
-            "99+".to_owned()
-        } else {
-            self.count.to_string()
-        };
-        let spread = |halo: &Halo| zpx(-BADGE * halo.grow / 2.);
-        div()
-            .absolute()
-            .top(zpx(-1.))
-            .right(zpx(-7.))
-            .when_some(self.halo(elapsed), |at, halo| {
-                at.child(
-                    div()
-                        .absolute()
-                        .top(spread(&halo))
-                        .bottom(spread(&halo))
-                        .left(spread(&halo))
-                        .right(spread(&halo))
-                        .rounded_full()
-                        .bg(tint.opacity(halo.opacity)),
-                )
-            })
-            .child(
+        match self.mood {
+            Mood::Working => Some(
                 div()
-                    .relative()
-                    .h(zpx(BADGE))
-                    .min_w(zpx(BADGE))
-                    .px(zpx(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border(zpx(2.))
-                    .border_color(color(theme::CHROME))
-                    .bg(if quiet { color(theme::RAISED) } else { tint })
-                    .text_color(color(if quiet { theme::MUTED } else { theme::APP }))
-                    .text_size(zpx(10.5))
-                    .line_height(zpx(BADGE - 4.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(label),
-            )
+                    .absolute()
+                    .left(zpx(6.))
+                    .right(zpx(6.))
+                    .bottom_0()
+                    .h(zpx(2.))
+                    .overflow_hidden()
+                    .child(band(phase(elapsed, SWEEP), tint, 0.9)),
+            ),
+            Mood::Fresh => once(elapsed, SHINE).map(|progress| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(band(progress, tint, 0.35))
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -207,38 +197,34 @@ impl Render for AgentMark {
         self.keep_animating(elapsed, cx);
         painted();
         let tint = self.mood.tint();
-        let glyph = color(if self.mood == Mood::Quiet {
-            theme::MUTED
-        } else {
-            theme::SUBTLE
-        });
         div()
             .relative()
-            .size(zpx(SIDE))
+            .h(zpx(HEIGHT))
             .flex()
             .items_center()
-            .justify_center()
-            .when(self.mood == Mood::Working, |mark| {
-                let turn = phase(elapsed, TURN) * TAU;
-                mark.child(
-                    div().absolute().inset_0().child(
-                        svg()
-                            .path(icon::ORBIT)
-                            .size(zpx(SIDE))
-                            .text_color(tint)
-                            .with_transformation(Transformation::rotate(radians(turn))),
-                    ),
-                )
-            })
+            .gap(zpx(6.))
+            .px(zpx(6.))
+            .overflow_hidden()
+            .rounded(zpx(size::CONTROL_RADIUS))
+            .bg(tint.opacity(self.fill(elapsed)))
+            .children(self.motion(elapsed))
             .child(
                 svg()
                     .path(icon::AGENT)
                     .size(zpx(size::ICON))
                     .flex_none()
-                    .text_color(glyph)
+                    .text_color(tint)
                     .with_transformation(self.icon_motion(elapsed)),
             )
-            .when(self.count > 0, |mark| mark.child(self.badge(elapsed)))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .font_family(theme::SANS)
+                    .text_size(zpx(size::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tint)
+                    .child(self.mood.label(self.count)),
+            )
     }
 }
 
@@ -249,8 +235,9 @@ mod tests {
     #[test]
     fn only_lasting_moods_keep_animating() {
         assert_eq!(Mood::Quiet.settles_after(), Some(Duration::ZERO));
+        assert!(Mood::Fresh.settles_after().is_some());
         assert!(Mood::Failed.settles_after().is_some());
-        for mood in [Mood::Working, Mood::Fresh, Mood::Waiting] {
+        for mood in [Mood::Working, Mood::Waiting] {
             assert_eq!(mood.settles_after(), None);
         }
     }
@@ -259,7 +246,19 @@ mod tests {
     fn motions_start_and_end_at_rest() {
         assert!(wobble(0., 3.).abs() < 1e-6);
         assert!(wobble(1., 3.).abs() < 1e-6);
+        assert!(crossing(0.).abs() < 1e-6 && crossing(1.).abs() < 1e-6);
         assert_eq!(once(NUDGE, NUDGE), None);
-        assert!((phase(PULSE + PULSE / 2, PULSE) - 0.5).abs() < 1e-3);
+        assert!((phase(BREATHE + BREATHE / 2, BREATHE) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn labels_stay_short() {
+        assert_eq!(Mood::Waiting.label(1), "Needs you");
+        assert_eq!(Mood::Waiting.label(2), "2 need you");
+        assert_eq!(Mood::Failed.label(1), "Failed");
+        assert_eq!(Mood::Fresh.label(3), "3 new");
+        assert_eq!(Mood::Working.label(2), "2 working");
+        assert_eq!(Mood::Quiet.label(0), "No agents");
+        assert_eq!(Mood::Quiet.label(4), "4 idle");
     }
 }

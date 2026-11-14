@@ -1,9 +1,6 @@
-//! The sidebar card: brand, agents, and spaces with their sessions. The open
-//! space is a card with its branch, sessions, and a new-session row; the rest
-//! are one-line rows.
 use super::{
     Shell,
-    agents::{Agent, AgentSummary},
+    agents::Agent,
     format::{age_text, program_badge, state_tint},
     running::busy_with,
     space_drag::DraggedSpace,
@@ -11,8 +8,8 @@ use super::{
 };
 use crate::desktop::{
     components::{
-        Glow, SNAPPY, Tooltip, card_header, chevron, dot, glyph, hover_button, keep_focus, line,
-        meta, mix, panel, zpx,
+        Glow, SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta,
+        panel, zpx,
     },
     paths, programs,
     theme::{self, color, icon, size},
@@ -65,12 +62,6 @@ pub(super) fn space_badge(name: &str, icon: Option<&str>, tile: f32) -> impl Int
             Some(path) => badge.child(glyph(path, tile * 0.62, tint)),
             None => badge.child(initial),
         })
-}
-
-/// What a row under the pointer turns: a step up from the panel, short of
-/// the lit fill the selected row uses.
-fn row_tint() -> Hsla {
-    mix(color(theme::CHROME), color(theme::RAISED), 0.62)
 }
 
 /// Marks the row `key` as under the pointer, so its fill can ease in.
@@ -158,38 +149,12 @@ fn session_badge(session: &Session, open: bool) -> Div {
 
 impl Shell {
     /// The fill under a row, easing in while the pointer is over it.
-    fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
+    pub(super) fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
         self.glows.get(
             crate::desktop::components::key("row-glow", key),
             (tint, size::CONTROL_RADIUS),
             cx,
         )
-    }
-
-    pub(super) fn agents_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let agents = self.agents(cx);
-        let summary = AgentSummary::of(agents.iter().map(|(_, agent)| agent));
-        let mark = self.agent_marks.get(0, summary.mood(), cx);
-        let target = agents.first().map(|(session, _)| session.selector.clone());
-        let button = div()
-            .id("agents")
-            .relative()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .tooltip(Tooltip::build(summary.describe().into(), None))
-            .map(|button| {
-                let glow = self.hover_glow("agents", row_tint(), cx);
-                button.on_hover(Glow::hover(&glow)).child(glow)
-            })
-            .child(mark);
-        match target {
-            Some(target) => button
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
-                )
-                .into_any_element(),
-            None => button.into_any_element(),
-        }
     }
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {

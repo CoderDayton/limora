@@ -105,10 +105,6 @@ const DRAWN: &[(&str, &[u8])] = &[
         )),
     ),
     (
-        "ui/orbit.svg",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/orbit.svg")),
-    ),
-    (
         "ui/pin.svg",
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ui/pin.svg")),
     ),

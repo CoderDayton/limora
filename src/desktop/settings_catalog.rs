@@ -963,7 +963,7 @@ pub(super) const CATEGORIES: &[Category] = &[
     },
     Category {
         name: "Sidebar & files",
-        blurb: "The space list, the Agents button and the files panel.",
+        blurb: "The space list and the files panel.",
         icon: icon::SIDEBAR,
         groups: &[
             group(
@@ -977,7 +977,6 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "left",
                         &[("left", "Left"), ("right", "Right")],
                     ),
-                    toggle("sidebar.agents_row", "Show the Agents button", "", true),
                     toggle(
                         "sidebar.git_stats",
                         "Show branch and changed lines",
@@ -1291,6 +1290,12 @@ pub(super) const CATEGORIES: &[Category] = &[
                 toggle("status.folder", "Folder", "", true),
                 toggle("status.branch", "Git branch", "", true),
                 toggle("status.changed", "Changed files", "", true),
+                toggle(
+                    "status.agents",
+                    "Agents",
+                    "The most urgent agent state; hover for every agent.",
+                    true,
+                ),
                 toggle(
                     "status.usage",
                     "Agent usage meters",
