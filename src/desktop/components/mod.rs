@@ -1,5 +1,6 @@
 //! Reusable chrome components, one per file. Each returns a styled element
 //! that callers extend with their own sizing, children, and handlers.
+mod agent_mark;
 mod card;
 mod card_header;
 mod copy_chip;
@@ -25,6 +26,7 @@ mod status_item;
 mod tooltip;
 mod units;
 
+pub(super) use agent_mark::{AgentMarks, Mood};
 pub(super) use card::panel;
 pub(super) use card_header::card_header;
 pub(super) use copy_chip::copy_chip;

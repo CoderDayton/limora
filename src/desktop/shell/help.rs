@@ -7,7 +7,10 @@ use crate::desktop::{
     settings_catalog::CATEGORIES,
     theme::{self, color, icon},
 };
-use gpui::{Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div};
+use gpui::{
+    Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder as _,
+};
 
 const MENU_WIDTH: f32 = 236.;
 /// The footer row's height, which the help menu sits above.
@@ -43,6 +46,9 @@ impl Shell {
                         cx.notify();
                     })),
             )
+            .when(self.settings.flag("sidebar.agents_row"), |footer| {
+                footer.child(div().flex_1()).child(self.agents_button(cx))
+            })
     }
 
     pub(super) fn help_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {

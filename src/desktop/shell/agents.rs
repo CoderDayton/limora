@@ -3,6 +3,7 @@
 use super::Shell;
 use crate::desktop::sound::{self, Sound};
 use crate::desktop::{
+    components::Mood,
     theme::{self, color},
     workspace::Session,
 };
@@ -39,7 +40,6 @@ impl Agent {
             .max_by_key(|agent| (agent.rank(), agent.at))
     }
 
-    /// Order for the Agents row: needs you, unread results, working, the rest.
     pub fn rank(&self) -> u8 {
         match (self.state, self.unread) {
             (State::Blocked, _) => 4,
@@ -96,6 +96,65 @@ impl Agent {
         match &self.msg {
             Some(msg) => format!("{} · {msg}", self.label()),
             None => self.label(),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct AgentSummary {
+    waiting: usize,
+    failed: usize,
+    fresh: usize,
+    working: usize,
+    total: usize,
+}
+
+impl AgentSummary {
+    pub fn of<'a>(agents: impl IntoIterator<Item = &'a Agent>) -> Self {
+        let mut summary = Self::default();
+        for agent in agents {
+            summary.total += 1;
+            let tally = match (agent.state, agent.unread) {
+                (State::Blocked, _) => &mut summary.waiting,
+                (State::Error, true) => &mut summary.failed,
+                (_, true) => &mut summary.fresh,
+                (State::Working, _) => &mut summary.working,
+                _ => continue,
+            };
+            *tally += 1;
+        }
+        summary
+    }
+
+    pub fn mood(&self) -> (Mood, usize) {
+        [
+            (Mood::Waiting, self.waiting),
+            (Mood::Failed, self.failed),
+            (Mood::Fresh, self.fresh),
+            (Mood::Working, self.working),
+        ]
+        .into_iter()
+        .find(|(_, count)| *count > 0)
+        .unwrap_or((Mood::Quiet, self.total))
+    }
+
+    pub fn describe(&self) -> String {
+        let idle = self.total - self.waiting - self.failed - self.fresh - self.working;
+        let parts: Vec<String> = [
+            (self.waiting, "waiting"),
+            (self.failed, "failed"),
+            (self.fresh, "new"),
+            (self.working, "working"),
+            (idle, "idle"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect();
+        if parts.is_empty() {
+            "No agents running".into()
+        } else {
+            format!("Agents · {}", parts.join(" · "))
         }
     }
 }
@@ -292,6 +351,35 @@ impl Shell {
 mod tests {
     use super::*;
     use crate::terminal::status::{Record, Report};
+
+    fn agent(state: State, unread: bool) -> Agent {
+        Agent {
+            state,
+            kind: None,
+            progress: None,
+            msg: None,
+            unread,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn the_button_shows_the_most_urgent_kind_and_its_count() {
+        let agents = [
+            agent(State::Working, false),
+            agent(State::Working, false),
+            agent(State::Done, true),
+            agent(State::Idle, false),
+        ];
+        let summary = AgentSummary::of(&agents);
+        assert_eq!(summary.mood(), (Mood::Fresh, 1));
+        assert_eq!(summary.describe(), "Agents · 1 new · 2 working · 1 idle");
+        let blocked = [agent(State::Error, true), agent(State::Blocked, false)];
+        assert_eq!(AgentSummary::of(&blocked).mood(), (Mood::Waiting, 1));
+        let idle = [agent(State::Idle, false), agent(State::Done, false)];
+        assert_eq!(AgentSummary::of(&idle).mood(), (Mood::Quiet, 2));
+        assert_eq!(AgentSummary::of(&[]).describe(), "No agents running");
+    }
 
     #[test]
     fn one_moment_notifies_once_whichever_source_comes_first() {

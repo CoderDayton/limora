@@ -67,7 +67,7 @@ Spaces are folders saved in `ROOT/spaces.json`, listed in the order they were ad
 - Hovering a space shows `⋯` (right-click works too) for Rename, Copy path, Open in file manager, Move up, Move down and Remove space. Double-clicking a space also renames it (a second click that lands on another row after the list moves does nothing); an empty name restores the folder's.
 - Removing asks first, ends the space's running sessions and leaves the folder on disk. Sessions that started before the removal never bring the space back.
 - Fields in `spaces.json` this build does not know are kept, so newer per-space settings survive an older build.
-- The Agents row counts sessions whose agent reports status (see [Agent status](#agent-status)). Clicking it opens the agent that most needs you.
+- The Agents button, at the right of the sidebar's footer, shows the sessions whose agent reports status (see [Agent status](#agent-status)). Clicking it opens the agent that most needs you.
 - The options button beside the space count holds the sidebar's settings: the session subtitle (folder and age, state, or none, which makes rows one line), sorting sessions by tab order or by agent activity, and filters that hide idle sessions and spaces with nothing running. The focused session and space always show. The button stays lit while a filter is on, and the same settings are in the settings window.
 
 ## Tabs
@@ -212,7 +212,7 @@ The window shows each session's most urgent record beside it in the sidebar and 
 
 **Settings → Agents → Attention** sets when the window alerts you: when an agent needs you, finishes, both (the default) or never. An alert, or a notification another program sends, is skipped for the pane you are looking at (the focused pane, with the window active) unless **Notify while Limora is focused** is on. **Play a sound** (on) plays one chime when an agent finishes and another when it needs you; **Sound volume** (0 to 100%, default 100%) also sets the terminal bell's chime. When an agent reports and also rings the bell or sends its own notification within 3 seconds for the same pane, you get one alert, not two.
 
-The Agents row counts reporting sessions, shows how many are waiting on you (or, with none, how many results are new), and opens the one that most needs you.
+The Agents button's badge shows the most urgent kind and how many: waiting on you (amber, pulsing, the icon nudging every few seconds), failed (red, one shake), new results (accent, one burst then a soft glow), working (green, with a ring turning around the icon), or otherwise every reporting session in grey, with no motion. Its tooltip lists all of them, for example `Agents · 1 waiting · 3 working`. It only redraws while it moves, at most 30 times a second.
 
 The title a program sets (Claude Code's and Codex's conversation titles) is saved with its session as `process.title`, so the sidebar and tabs keep it for sessions not open in the window and across restarts. A name you give a tab still wins.
 

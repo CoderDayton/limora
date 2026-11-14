@@ -149,6 +149,7 @@ impl Render for Shell {
         }
         self.spinners.begin();
         self.glows.begin();
+        self.agent_marks.begin();
         let shell = div()
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
@@ -283,6 +284,7 @@ impl Render for Shell {
             );
         self.spinners.end();
         self.glows.end();
+        self.agent_marks.end();
         shell
     }
 }

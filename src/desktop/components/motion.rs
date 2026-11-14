@@ -57,7 +57,7 @@ const SPIN_STEPS: u32 = 27;
 const SPIN_IDLE_PROBE: u32 = 15;
 
 thread_local! {
-    static SPINNING: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
+    static ANIMATED: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
 }
 static STEP: AtomicU32 = AtomicU32::new(0);
 static TICKING: AtomicBool = AtomicBool::new(false);
@@ -71,8 +71,8 @@ fn tick(cx: &mut App) {
         let mut unseen = 0;
         loop {
             cx.background_executor().timer(SPIN_TURN / SPIN_STEPS).await;
-            let spinning = SPINNING.with_borrow(|spinning| spinning.clone());
-            if spinning.is_empty() {
+            let animated = ANIMATED.with_borrow(|animated| animated.clone());
+            if animated.is_empty() {
                 break;
             }
             if PAINTED.swap(false, Ordering::Relaxed) {
@@ -88,14 +88,31 @@ fn tick(cx: &mut App) {
                 Ordering::Relaxed,
             );
             cx.update(|cx| {
-                for spinner in spinning {
-                    cx.notify(spinner);
+                for view in animated {
+                    cx.notify(view);
                 }
             });
         }
         TICKING.store(false, Ordering::Relaxed);
     })
     .detach();
+}
+
+pub(crate) fn animate(view: EntityId, cx: &mut App) {
+    ANIMATED.with_borrow_mut(|animated| {
+        if !animated.contains(&view) {
+            animated.push(view);
+        }
+    });
+    tick(cx);
+}
+
+pub(crate) fn stop_animating(view: EntityId) {
+    let _ = ANIMATED.try_with(|animated| animated.borrow_mut().retain(|id| *id != view));
+}
+
+pub(crate) fn painted() {
+    PAINTED.store(true, Ordering::Relaxed);
 }
 
 pub(crate) struct Spinner {
@@ -107,8 +124,7 @@ pub(crate) struct Spinner {
 impl Spinner {
     pub(crate) fn new(side: f32, tint: Hsla, cx: &mut Context<Self>) -> Self {
         let id = cx.entity_id();
-        SPINNING.with_borrow_mut(|spinning| spinning.push(id));
-        tick(cx);
+        animate(id, cx);
         Self { id, side, tint }
     }
 }
@@ -181,14 +197,14 @@ impl Render for Glow {
 
 impl Drop for Spinner {
     fn drop(&mut self) {
-        let _ = SPINNING.try_with(|spinning| spinning.borrow_mut().retain(|id| *id != self.id));
+        stop_animating(self.id);
     }
 }
 
 impl Render for Spinner {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Spinner);
-        PAINTED.store(true, Ordering::Relaxed);
+        painted();
         let step = STEP.load(Ordering::Relaxed);
         let turn = step as f32 / SPIN_STEPS as f32;
         svg()

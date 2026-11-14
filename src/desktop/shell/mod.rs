@@ -162,6 +162,7 @@ pub(super) struct Shell {
     files_rem: std::cell::Cell<gpui::Pixels>,
     spinners: crate::desktop::components::Spinners,
     glows: crate::desktop::components::Glows,
+    agent_marks: crate::desktop::components::AgentMarks,
     /// Spaces shown as open cards besides the focused one, and the focused
     /// space when folded; any number can be open at once.
     unfolded: HashSet<PathBuf>,
@@ -383,6 +384,7 @@ impl Shell {
             files_rem: std::cell::Cell::new(gpui::px(theme::zoom::BASE)),
             spinners: Default::default(),
             glows: Default::default(),
+            agent_marks: Default::default(),
             sidebar: saved.sidebar,
             // "Open on launch" off starts with the panel closed.
             files: saved.files && settings.flag("files.open"),

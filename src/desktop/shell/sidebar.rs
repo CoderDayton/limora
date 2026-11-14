@@ -3,7 +3,7 @@
 //! are one-line rows.
 use super::{
     Shell,
-    agents::Agent,
+    agents::{Agent, AgentSummary},
     format::{age_text, program_badge, state_tint},
     running::busy_with,
     space_drag::DraggedSpace,
@@ -11,8 +11,8 @@ use super::{
 };
 use crate::desktop::{
     components::{
-        Glow, SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta, mix,
-        panel, tip, zpx,
+        Glow, SNAPPY, Tooltip, card_header, chevron, dot, glyph, hover_button, keep_focus, line,
+        meta, mix, panel, zpx,
     },
     paths, programs,
     theme::{self, color, icon, size},
@@ -166,60 +166,29 @@ impl Shell {
         )
     }
 
-    /// How many sessions run a reporting agent, lit by the most urgent.
-    /// Clicking opens the one that most wants the user.
-    fn agents_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn agents_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let agents = self.agents(cx);
-        let first = agents.first();
-        let tint = first
-            .and_then(|(_, agent)| agent.tint())
-            .unwrap_or(color(theme::FAINT));
-        // Agents blocked on you, else results you have not looked at.
-        let count =
-            |wanted: fn(&Agent) -> bool| agents.iter().filter(|(_, agent)| wanted(agent)).count();
-        let blocked = count(|agent| agent.state == crate::terminal::status::State::Blocked);
-        let unread = count(|agent| agent.unread);
-        let waiting = match (blocked, unread) {
-            (0, 0) => None,
-            (0, unread) => Some(format!("{unread} new")),
-            (blocked, _) => Some(format!("{blocked} waiting")),
-        };
-        let target = first.map(|(session, _)| session.selector.clone());
-        let row = div()
+        let summary = AgentSummary::of(agents.iter().map(|(_, agent)| agent));
+        let mark = self.agent_marks.get(0, summary.mood(), cx);
+        let target = agents.first().map(|(session, _)| session.selector.clone());
+        let button = div()
             .id("agents")
-            .mx(zpx(12.))
-            .mb(zpx(10.))
-            .h(zpx(size::ROW + 10.))
-            .px(zpx(16.))
-            .flex()
-            .items_center()
-            .gap(zpx(8.))
+            .relative()
             .rounded(zpx(size::CONTROL_RADIUS))
-            .text_color(color(theme::SUBTLE))
-            // The fill goes in first, so the contents paint over it.
-            .when(target.is_some(), |row| {
-                row.relative().map(|row| {
-                    let glow = self.hover_glow("agents", row_tint(), cx);
-                    row.on_hover(Glow::hover(&glow)).child(glow)
-                })
+            .tooltip(Tooltip::build(summary.describe().into(), None))
+            .map(|button| {
+                let glow = self.hover_glow("agents", row_tint(), cx);
+                button.on_hover(Glow::hover(&glow)).child(glow)
             })
-            .child(glyph(icon::AGENT, size::ICON, color(theme::MUTED)))
-            .child(div().flex_1().child("Agents"))
-            .when_some(waiting, |row, waiting| {
-                row.child(fine(waiting).text_color(tint))
-            })
-            .child(dot(tint))
-            .child(meta(agents.len().to_string()).flex_none());
+            .child(mark);
         match target {
-            // The tooltip says where a click goes, which the row does not.
-            Some(target) => tip(
-                row.cursor_pointer().on_click(
+            Some(target) => button
+                .cursor_pointer()
+                .on_click(
                     cx.listener(move |this, _, window, cx| this.open(target.clone(), window, cx)),
-                ),
-                "Open the agent that most needs you",
-            )
-            .into_any_element(),
-            None => row.into_any_element(),
+                )
+                .into_any_element(),
+            None => button.into_any_element(),
         }
     }
 
@@ -337,9 +306,6 @@ impl Shell {
                             ),
                     ),
             )
-            .when(self.settings.flag("sidebar.agents_row"), |body| {
-                body.child(self.agents_row(cx))
-            })
             .child(self.sidebar_footer(cx))
             // A drop anywhere on the panel counts, even above the first row.
             .on_drop(

@@ -963,7 +963,7 @@ pub(super) const CATEGORIES: &[Category] = &[
     },
     Category {
         name: "Sidebar & files",
-        blurb: "The space list, the Agents row and the files panel.",
+        blurb: "The space list, the Agents button and the files panel.",
         icon: icon::SIDEBAR,
         groups: &[
             group(
@@ -977,7 +977,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "left",
                         &[("left", "Left"), ("right", "Right")],
                     ),
-                    toggle("sidebar.agents_row", "Show the Agents row", "", true),
+                    toggle("sidebar.agents_row", "Show the Agents button", "", true),
                     toggle(
                         "sidebar.git_stats",
                         "Show branch and changed lines",
