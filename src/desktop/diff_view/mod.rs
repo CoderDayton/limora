@@ -5,8 +5,8 @@ mod rows;
 use super::{
     OpenFile, PaneCommand,
     components::{
-        chevron, dismiss_layer, empty, glyph, icon_button, line, menu, menu_item, meta, skeleton,
-        zpx,
+        chevron, dismiss_layer, empty, glyph, icon_button, line, menu, menu_item, meta, more_menu,
+        skeleton, zpx,
     },
     editor::{
         EditorTheme, Extent, Picture, SCROLLBAR_WIDTH, THUMB_ACTIVE, THUMB_REST, coloured_runs,
@@ -15,7 +15,7 @@ use super::{
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
     input::pane_shortcut,
     settings::Settings,
-    theme::{self, color, icon, size},
+    theme::{self, color, icon, size, space},
     workspace::Badge,
 };
 use gpui::{prelude::*, *};
@@ -31,16 +31,12 @@ const OVERDRAW: f32 = 400.;
 /// Spaces a tab shows as.
 const TAB: &str = "    ";
 const TOOLBAR_RESERVED: f32 = 420.;
-const TOOLBAR_GAP: f32 = 8.;
-const MORE_WIDTH: f32 = 40.;
 
 struct ViewAction {
     id: &'static str,
     icon: &'static str,
-    label: &'static str,
     item: &'static str,
     on: bool,
-    width: f32,
     run: fn(&mut DiffView, &mut Context<DiffView>),
 }
 
@@ -465,7 +461,7 @@ impl DiffView {
             .border_color(color(theme::BORDER))
             .text_size(zpx(size::SMALL))
             .child(self.summary())
-            .children(self.view_actions(all_folded, window, cx))
+            .child(self.view_actions(all_folded, window, cx))
             .child({
                 let view = cx.entity().downgrade();
                 icon_button("diff-reload", icon::REFRESH)
@@ -480,109 +476,80 @@ impl DiffView {
         [
             ViewAction {
                 id: "diff-split",
-                icon: if self.split {
-                    icon::SPLIT_DOWN
+                icon: icon::SPLIT_RIGHT,
+                item: if self.split {
+                    "Show inline"
                 } else {
-                    icon::SPLIT_RIGHT
+                    "Show side by side"
                 },
-                label: if self.split { "Inline" } else { "Side by side" },
-                item: if self.split { "Inline" } else { "Side by side" },
-                on: false,
-                width: 124.,
+                on: self.split,
                 run: |this, cx| this.set_split(!this.split, cx),
             },
             ViewAction {
                 id: "diff-wrap",
-                icon: icon::CODE,
-                label: "Wrap",
+                icon: icon::WRAP,
                 item: if self.wrap {
                     "Stop wrapping lines"
                 } else {
                     "Wrap long lines"
                 },
                 on: self.wrap,
-                width: 70.,
                 run: |this, cx| this.set_wrap(!this.wrap, cx),
             },
             ViewAction {
                 id: "diff-whitespace",
-                icon: if self.ignore_whitespace {
-                    icon::SHOW
-                } else {
-                    icon::HIDE
-                },
-                label: "Hide whitespace",
+                icon: icon::HIDE,
                 item: if self.ignore_whitespace {
                     "Show whitespace changes"
                 } else {
                     "Hide whitespace changes"
                 },
                 on: self.ignore_whitespace,
-                width: 160.,
                 run: |this, cx| this.set_ignore_whitespace(!this.ignore_whitespace, cx),
             },
             ViewAction {
                 id: "diff-fold-all",
                 icon: icon::COLLAPSE,
-                label: if all_folded {
-                    "Expand all"
-                } else {
-                    "Collapse all"
-                },
                 item: if all_folded {
                     "Expand all files"
                 } else {
                     "Collapse all files"
                 },
-                on: false,
-                width: 124.,
+                on: all_folded,
                 run: |this, cx| this.fold_all(cx),
             },
         ]
     }
 
-    fn view_actions(
-        &self,
-        all_folded: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn view_actions(&self, all_folded: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let actions = self.view_action_list(all_folded);
         let design = f32::from(zpx(1.).to_pixels(window.rem_size()));
-        let mut room =
-            f32::from(self.list.viewport_bounds().size.width) / design - TOOLBAR_RESERVED;
-        let total: f32 = actions
-            .iter()
-            .map(|action| action.width + TOOLBAR_GAP)
-            .sum();
-        if total <= room + MORE_WIDTH {
-            room += MORE_WIDTH;
-        }
-        let mut elements = Vec::new();
-        let mut hidden = Vec::new();
-        for action in actions {
-            let width = action.width + TOOLBAR_GAP;
-            if hidden.is_empty() && width <= room {
-                room -= width;
+        let room = f32::from(self.list.viewport_bounds().size.width) / design - TOOLBAR_RESERVED;
+        let step = size::ROW + space::S2;
+        let fits = if actions.len() as f32 * step <= room {
+            actions.len()
+        } else {
+            ((room - step) / step).max(0.) as usize
+        };
+        let mut actions = Vec::from(actions);
+        let hidden = actions.split_off(fits.min(actions.len()));
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(zpx(space::S2))
+            .children(actions.into_iter().map(|action| {
                 let run = action.run;
-                elements.push(
-                    pill(action.id, action.label, action.on)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            run(this, cx);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            } else {
-                hidden.push(action);
-            }
-        }
-        if !hidden.is_empty() {
-            elements.push(self.more(hidden, cx).into_any_element());
-        }
-        elements
+                icon_button(action.id, action.icon)
+                    .tooltip(action.item)
+                    .toggled(action.on)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        run(this, cx);
+                        cx.notify();
+                    }))
+            }))
+            .when(!hidden.is_empty(), |row| row.child(self.more(hidden, cx)))
     }
-
     fn more(&self, actions: Vec<ViewAction>, cx: &mut Context<Self>) -> Div {
         let popup = menu("diff-menu", 268.)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -599,23 +566,15 @@ impl DiffView {
                     },
                 ))
             }));
-        div()
-            .relative()
-            .child(
-                icon_button("diff-more", icon::MORE)
-                    .when(!self.menu, |button| button.tooltip("More"))
-                    .toggled(self.menu)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = !this.menu;
-                        cx.notify();
-                    })),
-            )
-            .when(self.menu, |more| {
-                more.child(
-                    deferred(div().absolute().top(zpx(34.)).right_0().child(popup))
-                        .with_priority(2),
-                )
-            })
+        more_menu(
+            "diff-more",
+            self.menu,
+            cx.listener(|this, _, _, cx| {
+                this.menu = !this.menu;
+                cx.notify();
+            }),
+            popup,
+        )
     }
 
     fn scrollbar(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -1136,25 +1095,6 @@ fn counts(added: usize, removed: usize) -> Div {
         .gap(zpx(6.))
         .child(meta(format!("+{added}")).text_color(color(theme::OK)))
         .child(meta(format!("−{removed}")).text_color(color(theme::DANGER)))
-}
-
-/// A toolbar button with a word on it, lit while what it controls is on.
-pub(super) fn pill(id: &'static str, text: &'static str, on: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .h(zpx(size::ROW - 4.))
-        .px(zpx(10.))
-        .flex()
-        .items_center()
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .border(line())
-        .border_color(color(if on { theme::ACCENT } else { theme::BORDER }))
-        .when(on, |pill| pill.bg(color(theme::SELECTION)))
-        .text_color(color(if on { theme::TEXT } else { theme::SUBTLE }))
-        .cursor_pointer()
-        .hover(|pill| pill.bg(color(theme::RAISED)))
-        .child(text)
 }
 
 fn plural(count: usize) -> &'static str {

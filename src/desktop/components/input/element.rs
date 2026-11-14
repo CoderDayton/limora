@@ -1,7 +1,7 @@
 //! Draws an input's text, selection and caret, scrolled to keep the caret
 //! in view, and routes the pointer and the platform's text input to it.
 use super::state::InputState;
-use crate::desktop::theme::{self, color};
+use crate::desktop::theme;
 use gpui::*;
 
 pub(super) struct TextElement(pub(super) Entity<InputState>);
@@ -91,7 +91,7 @@ impl Element for TextElement {
         let style = window.text_style();
         let empty = state.is_empty();
         let (text, tint): (SharedString, Hsla) = if empty {
-            (state.placeholder.clone(), color(theme::FAINT))
+            (state.placeholder.clone(), theme::token::text_faint())
         } else {
             (state.text().into(), style.color)
         };
@@ -127,7 +127,7 @@ impl Element for TextElement {
                     point(left + x(range.start), bounds.top()),
                     point(left + x(range.end), bounds.bottom()),
                 ),
-                color(theme::ACCENT).opacity(0.3),
+                theme::token::Tone::Accent.edge(),
             )
         });
         let caret = (state.caret_on && state.focused(window)).then(|| {
@@ -136,7 +136,7 @@ impl Element for TextElement {
                     point(left + caret_x, bounds.top()),
                     size(px(1.5), bounds.size.height),
                 ),
-                color(theme::ACCENT),
+                theme::token::focus(),
             )
         });
         self.0.update(cx, |state, _| state.scroll = scroll);

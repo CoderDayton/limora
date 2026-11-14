@@ -1,7 +1,7 @@
 use super::{InputState, KeyHandler, element::TextElement, state};
 use crate::desktop::{
-    components::{glyph, icon_button, line, mix, zpx},
-    theme::{self, color, icon, size},
+    components::{glyph, icon_button, line, zpx},
+    theme::{self, icon, size, space},
 };
 use gpui::{prelude::*, *};
 
@@ -68,9 +68,9 @@ impl SearchBox {
         let tabs = self.modes.iter().enumerate().map(|(index, label)| {
             let on = index == self.selected;
             let (fill, ink) = if on {
-                (color(theme::RAISED), color(theme::TEXT))
+                (theme::token::raised(), theme::token::text())
             } else {
-                (transparent_black(), color(theme::MUTED))
+                (transparent_black(), theme::token::text_muted())
             };
             let select = self.on_select.clone();
             div()
@@ -89,8 +89,8 @@ impl SearchBox {
                 .cursor_pointer()
                 .when(!on, |tab| {
                     tab.hover(|tab| {
-                        tab.text_color(color(theme::TEXT))
-                            .bg(color(theme::RAISED).opacity(0.5))
+                        tab.text_color(theme::token::text())
+                            .bg(theme::token::hover())
                     })
                 })
                 .child(*label)
@@ -104,7 +104,7 @@ impl SearchBox {
             div()
                 .flex()
                 .border_b(line())
-                .border_color(mix(color(theme::RAISED), color(theme::BORDER), 0.25))
+                .border_color(theme::token::border_faint())
                 .children(tabs),
         )
     }
@@ -132,18 +132,22 @@ impl RenderOnce for SearchBox {
                 field.on_key_down(move |event, window, cx| on_key(event, window, cx))
             })
             .h(zpx(36.))
-            .pl(zpx(10.))
-            .pr(zpx(6.))
+            .pl(zpx(space::S10))
+            .pr(zpx(space::S6))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .cursor_text()
             .text_size(zpx(size::SMALL - 1.5))
-            .text_color(color(theme::TEXT))
+            .text_color(theme::token::text())
             .child(glyph(
                 icon::SEARCH,
                 size::ICON_SMALL - 1.,
-                color(if typed { theme::MUTED } else { theme::FAINT }),
+                if typed {
+                    theme::token::text_muted()
+                } else {
+                    theme::token::text_faint()
+                },
             ))
             .child(
                 div()
@@ -160,14 +164,14 @@ impl RenderOnce for SearchBox {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(zpx(size::CONTROL_RADIUS + 2.))
-            .bg(color(theme::CHROME))
+            .rounded(zpx(theme::radius::LG))
+            .bg(theme::token::chrome())
             .border(line())
-            .border_color(color(if invalid {
-                theme::DANGER
+            .border_color(if invalid {
+                theme::token::Tone::Danger.solid()
             } else {
-                theme::BORDER
-            }))
+                theme::token::border()
+            })
             .children(lid)
             .child(field)
     }

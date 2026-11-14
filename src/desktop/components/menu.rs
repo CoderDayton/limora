@@ -1,8 +1,11 @@
-use super::{glyph, line, zpx};
-use crate::desktop::theme::{self, color, size};
+use super::{glyph, icon_button, line, zpx};
+use crate::desktop::theme::{
+    icon, radius, size, space,
+    token::{self, Tone},
+};
 use gpui::{
-    App, Div, ElementId, InteractiveElement, MouseButton, ParentElement, SharedString, Stateful,
-    Styled, Window, div,
+    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, Stateful, Styled, Window, deferred, div, prelude::FluentBuilder as _,
 };
 use std::rc::Rc;
 
@@ -12,15 +15,36 @@ pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Stateful<Div> {
         .id(id)
         .occlude()
         .w(zpx(width))
-        .p(zpx(5.))
+        .p(zpx(space::S4))
         .flex()
         .flex_col()
-        .gap(zpx(1.))
-        .rounded(zpx(size::CONTROL_RADIUS + 2.))
-        .bg(color(theme::RAISED))
+        .gap(zpx(space::S2))
+        .rounded(zpx(radius::LG))
+        .bg(token::raised())
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .shadow_lg()
+}
+
+pub(crate) fn more_menu(
+    id: impl Into<ElementId>,
+    open: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    popup: impl IntoElement,
+) -> Div {
+    div()
+        .relative()
+        .child(
+            icon_button(id, icon::MORE)
+                .when(!open, |button| button.tooltip("More"))
+                .toggled(open)
+                .on_click(toggle),
+        )
+        .when(open, |more| {
+            more.child(
+                deferred(div().absolute().top(zpx(34.)).right_0().child(popup)).with_priority(2),
+            )
+        })
 }
 
 /// A transparent layer under an open menu that closes it on a press outside.
@@ -52,34 +76,38 @@ pub(crate) fn menu_item(
     text: impl Into<SharedString>,
     danger: bool,
 ) -> Stateful<Div> {
-    let tint = if danger { theme::DANGER } else { theme::SUBTLE };
+    let tint = if danger {
+        Tone::Danger.solid()
+    } else {
+        token::text_secondary()
+    };
     div()
         .id(id)
         .h(zpx(size::ROW))
-        .px(zpx(9.))
+        .px(zpx(space::S10))
         .flex()
         .items_center()
-        .gap(zpx(10.))
-        .rounded(zpx(size::CONTROL_RADIUS - 2.))
+        .gap(zpx(space::S10))
+        .rounded(zpx(radius::SM))
         .cursor_pointer()
         .text_size(zpx(size::SMALL))
-        .text_color(color(tint))
+        .text_color(tint)
         .hover(move |item| {
             item.bg(if danger {
-                color(theme::DANGER).opacity(0.12)
+                Tone::Danger.tint()
             } else {
-                color(theme::TEXT).opacity(0.06)
+                token::hover()
             })
         })
-        .child(glyph(icon, size::ICON_SMALL, color(tint)))
+        .child(glyph(icon, size::ICON_SMALL, tint))
         .child(text.into())
 }
 
 /// A thin rule between groups of [`menu_item`]s.
 pub(crate) fn menu_separator() -> Div {
     div()
-        .my(zpx(4.))
-        .mx(zpx(4.))
+        .my(zpx(space::S4))
+        .mx(zpx(space::S4))
         .h(line())
-        .bg(color(theme::BORDER))
+        .bg(token::border())
 }

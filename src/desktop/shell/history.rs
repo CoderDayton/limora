@@ -1,14 +1,14 @@
 use super::{
     Shell,
-    files::{group_header, line_totals},
+    files::line_totals,
     format::{day_groups, short_age},
 };
 use crate::desktop::{
-    components::{Changed, InputState, meta, skeleton, zpx},
+    components::{Changed, InputState, group_header, meta, skeleton, tag, zpx},
     file_drag::DraggedFile,
     git_diff::Source,
     git_log::{Commit, Ref, RefKind},
-    theme::{self, color, size},
+    theme::{self, color, size, token::Tone},
 };
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -205,21 +205,13 @@ fn small(text: impl Into<gpui::SharedString>) -> Div {
 }
 
 fn ref_pill(reference: &Ref) -> Div {
-    let tint = match reference.kind {
-        RefKind::Branch => color(theme::ACCENT),
-        RefKind::Remote => color(theme::MUTED),
-        RefKind::Tag => color(theme::WARM),
-    };
-    let edge = match reference.kind {
-        RefKind::Remote => color(theme::BORDER),
-        _ => tint.opacity(0.3),
-    };
-    small(reference.name.clone())
-        .flex_none()
-        .px(zpx(5.))
-        .rounded(zpx(5.))
-        .border_1()
-        .border_color(edge)
-        .text_size(zpx(size::LABEL - 1.5))
-        .text_color(tint)
+    tag(
+        reference.name.clone(),
+        match reference.kind {
+            RefKind::Branch => Tone::Accent,
+            RefKind::Remote => Tone::Neutral,
+            RefKind::Tag => Tone::Warm,
+        }
+        .solid(),
+    )
 }

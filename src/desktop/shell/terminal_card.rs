@@ -16,7 +16,7 @@ use super::{
     window_chrome::drag_region,
 };
 use crate::desktop::{
-    components::{dot, hover_button, keep_focus, line, panel, zpx},
+    components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{
@@ -176,7 +176,7 @@ impl Shell {
                 self.tab_light(index, cx)
                     .map(|tint| dot(tint).size(zpx(7.))),
             )
-            .when(count > 1, |tab| tab.child(count_chip(count)));
+            .when(count > 1, |tab| tab.child(count_badge(count, None)));
         let element = if pinned {
             // The pin stands in for the close button; clicking it unpins.
             element.child(
@@ -380,20 +380,6 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -
         .h(relative(rect.h))
         .p(zpx(0.5))
         .child(div().size_full().rounded(zpx(1.)).bg(fill))
-}
-
-/// How many panes a tab holds.
-pub(super) fn count_chip(count: usize) -> Div {
-    div()
-        .flex_none()
-        .px(zpx(6.))
-        .rounded(zpx(9.))
-        .bg(color(theme::TEXT).opacity(0.08))
-        .font_family(theme::MONO)
-        .text_size(zpx(size::LABEL))
-        .line_height(zpx(18.))
-        .text_color(color(theme::SUBTLE))
-        .child(count.to_string())
 }
 
 /// A header button, centred in the bar.

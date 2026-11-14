@@ -67,8 +67,12 @@ pub(crate) fn file_kind(path: &Path) -> (char, u32) {
 pub(crate) fn file_glyph(path: &Path, box_size: f32, dim: bool) -> Div {
     let (icon, tint) = file_kind(path);
     if icon == devicons::FileIcon::default().icon {
-        let tint = if dim { theme::FAINT } else { theme::MUTED };
-        return glyph(theme::icon::FILE, box_size, theme::color(tint));
+        let tint = if dim {
+            theme::token::text_faint()
+        } else {
+            theme::token::text_muted()
+        };
+        return glyph(theme::icon::FILE, box_size, tint);
     }
     let tint: Hsla = rgb(tint).into();
     div()
@@ -80,7 +84,11 @@ pub(crate) fn file_glyph(path: &Path, box_size: f32, dim: bool) -> Div {
         .font_family(theme::ICONS)
         .text_size(zpx(box_size * 0.82))
         .line_height(zpx(box_size))
-        .text_color(if dim { tint.opacity(0.45) } else { tint })
+        .text_color(if dim {
+            theme::token::dimmed(tint)
+        } else {
+            tint
+        })
         .child(icon.to_string())
 }
 

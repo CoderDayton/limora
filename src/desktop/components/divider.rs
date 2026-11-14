@@ -1,5 +1,5 @@
 use super::{line, zpx};
-use crate::desktop::theme::{self, color};
+use crate::desktop::theme;
 use gpui::{Div, Styled, div};
 
 pub(crate) fn divider(height: f32) -> Div {
@@ -7,5 +7,5 @@ pub(crate) fn divider(height: f32) -> Div {
         .w(line())
         .h(zpx(height))
         .flex_none()
-        .bg(color(theme::BORDER))
+        .bg(theme::token::border())
 }

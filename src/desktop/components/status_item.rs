@@ -8,6 +8,6 @@ pub(crate) fn status_item(tint: u32) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(zpx(8.))
+        .gap(zpx(crate::desktop::theme::space::S8))
         .text_color(color(tint))
 }

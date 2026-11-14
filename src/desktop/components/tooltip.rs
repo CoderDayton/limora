@@ -1,5 +1,5 @@
 use super::{line, zpx};
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme::{self, radius, size, space, token};
 use gpui::{
     AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled,
     Window, div,
@@ -32,21 +32,21 @@ impl Tooltip {
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(zpx(10.))
-            .py(zpx(6.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::RAISED))
+            .px(zpx(space::S10))
+            .py(zpx(space::S6))
+            .rounded(zpx(radius::MD))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .font_family(theme::MONO)
             .text_size(zpx(size::META))
             .line_height(zpx(size::META_LINE))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(self.text.clone())
             .children(
                 self.hint
                     .clone()
-                    .map(|hint| div().text_color(color(theme::MUTED)).child(hint)),
+                    .map(|hint| div().text_color(token::text_muted()).child(hint)),
             )
     }
 }

@@ -3,10 +3,10 @@
 use super::{
     Shell,
     tabs::{self, Tab},
-    terminal_card::{count_chip, tab_face, tab_label},
+    terminal_card::{tab_face, tab_label},
 };
 use crate::desktop::{
-    components::{dot, glyph, zpx},
+    components::{count_badge, dot, glyph, zpx},
     theme::{self, color, icon, size},
 };
 use gpui::{
@@ -50,7 +50,7 @@ impl Render for TabPreview {
                 tab_face(tab, self.active)
                     .child(tab_label(self.name.clone(), self.active, self.unsaved))
                     .children(self.light.map(|tint| dot(tint).size(zpx(7.))))
-                    .when(count > 1, |tab| tab.child(count_chip(count)))
+                    .when(count > 1, |tab| tab.child(count_badge(count, None)))
                     .children(trailing.map(|trailing| {
                         div()
                             .size(zpx(size::ICON_SMALL + 4.))

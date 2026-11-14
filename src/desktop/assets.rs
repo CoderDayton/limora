@@ -97,6 +97,7 @@ drawn!(
     "pin",
     "detach",
     "zoom-in",
+    "wrap",
 );
 
 pub(super) struct Assets;

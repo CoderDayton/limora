@@ -1,7 +1,7 @@
 //! Small motions shared by the chrome: springs that settle quickly with a
 //! touch of overshoot, colour blends, and a chevron that turns as it opens.
 use super::zpx;
-use crate::desktop::theme::{self, color, icon, size};
+use crate::desktop::theme::{self, icon, size};
 use gpui::{
     AnimationExt, App, AppContext, Context, Entity, EntityId, Hsla, IntoElement, ParentElement,
     Render, SpringAnimation, SpringConfig, Styled, Transformation, Window, div, radians, svg,
@@ -277,5 +277,5 @@ pub(crate) type Glows = Leaves<Glow>;
 
 /// The faint fill a button or chip takes on while lit.
 pub(crate) fn lit() -> Hsla {
-    color(theme::RAISED)
+    theme::token::raised()
 }

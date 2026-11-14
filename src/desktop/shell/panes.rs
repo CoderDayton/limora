@@ -7,7 +7,7 @@ use super::{
 };
 use crate::desktop::{
     PaneCommand,
-    components::{SNAPPY, dot, glyph, line, zpx},
+    components::{SNAPPY, dot, glyph, line, status_badge, zpx},
     diff_view,
     git_diff::Source,
     paths,
@@ -658,7 +658,7 @@ impl Shell {
                         .items_center()
                         .gap(zpx(4.))
                         .bg(self.center_fill())
-                        .children(notice.map(|(label, tint)| state_pill(label, tint)))
+                        .children(notice.map(|(label, tint)| status_badge(label, tint)))
                         .when(working, |status| {
                             status.child(
                                 div()
@@ -1008,30 +1008,6 @@ impl Shell {
         }
         cx.notify();
     }
-}
-
-/// A folder from most to least detailed: `~/a/b/limora`, `…/b/limora`,
-/// `limora`.
-/// What an agent wants of the user, as a pill in its tint: a light, then
-/// the words.
-fn state_pill(label: String, tint: Hsla) -> Div {
-    div()
-        .flex_none()
-        .h(zpx(20.))
-        .pl(zpx(7.))
-        .pr(zpx(9.))
-        .flex()
-        .items_center()
-        .gap(zpx(6.))
-        .rounded_full()
-        .bg(tint.opacity(0.12))
-        .border(line())
-        .border_color(tint.opacity(0.28))
-        .text_size(zpx(size::LABEL - 1.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(tint)
-        .child(dot(tint).size(zpx(6.)))
-        .child(label)
 }
 
 fn capital(text: &str) -> String {

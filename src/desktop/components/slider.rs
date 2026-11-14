@@ -1,5 +1,5 @@
 use super::zpx;
-use crate::desktop::theme::{self, color};
+use crate::desktop::theme;
 use gpui::{
     App, AppContext, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
@@ -73,13 +73,13 @@ pub(crate) fn slider(
                 .w_full()
                 .h(zpx(4.))
                 .rounded_full()
-                .bg(color(theme::RAISED))
+                .bg(theme::token::track())
                 .child(
                     div()
                         .h_full()
                         .w(relative(ratio))
                         .rounded_full()
-                        .bg(color(theme::ACCENT)),
+                        .bg(theme::token::Tone::Accent.solid()),
                 ),
         )
         .child(
@@ -90,9 +90,9 @@ pub(crate) fn slider(
                 .ml(zpx(-KNOB / 2.))
                 .size(zpx(KNOB))
                 .rounded_full()
-                .bg(color(theme::TEXT))
+                .bg(theme::token::text())
                 .border_2()
-                .border_color(color(theme::ACCENT)),
+                .border_color(theme::token::Tone::Accent.solid()),
         )
         .on_mouse_down(
             gpui::MouseButton::Left,

@@ -11,7 +11,7 @@ pub(crate) use state::{Changed, InputState};
 pub(crate) use toggle::{search_option_key, search_toggles};
 
 use super::{SNAPPY, icon_button, line, mix, zpx};
-use crate::desktop::theme::{self, color, icon, size};
+use crate::desktop::theme::{self, icon, size, space};
 use element::TextElement;
 use gpui::{prelude::*, *};
 
@@ -112,17 +112,17 @@ impl RenderOnce for Input {
             })
             .h(zpx(size::ROW))
             .min_w(zpx(80.))
-            .pl(zpx(8.))
-            .pr(zpx(4.))
+            .pl(zpx(space::S8))
+            .pr(zpx(space::S4))
             .flex()
             .items_center()
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::APP))
+            .bg(theme::token::app())
             .border(line())
             .cursor_text()
             .text_size(zpx(size::SMALL))
-            .text_color(color(theme::TEXT))
+            .text_color(theme::token::text())
             .when(self.mono, |frame| frame.font_family(theme::MONO))
             .children(self.prefix)
             .child(
@@ -144,9 +144,9 @@ impl RenderOnce for Input {
             SpringAnimation::new(SNAPPY).to(focused),
             move |frame, phase| {
                 frame.border_color(if invalid {
-                    color(theme::DANGER)
+                    theme::token::Tone::Danger.solid()
                 } else {
-                    mix(color(theme::BORDER), color(theme::ACCENT), phase.0)
+                    mix(theme::token::border(), theme::token::focus(), phase.0)
                 })
             },
         )

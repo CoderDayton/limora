@@ -1,4 +1,4 @@
-use crate::desktop::theme::{self, color};
+use crate::desktop::theme;
 use gpui::{Div, Styled, div};
 
 /// The surface for the sidebar, the terminal and Files: flat and docked to
@@ -10,6 +10,6 @@ pub(crate) fn panel() -> Div {
         .min_h_0()
         .flex()
         .flex_col()
-        .bg(color(theme::PANE))
+        .bg(theme::token::pane())
         .overflow_hidden()
 }

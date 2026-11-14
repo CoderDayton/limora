@@ -2,19 +2,20 @@
 use super::{Shell, format::folder_name, window_chrome::drag_region};
 use crate::desktop::{
     components::{
-        InputState, SNAPPY, SearchBox, card_header, chevron, file_glyph, glyph, icon_button, line,
-        menu, menu_item, menu_separator, meta, mix, panel, zpx,
+        InputState, SNAPPY, SearchBox, card_header, chevron, count_badge, file_glyph, glyph,
+        group_header, icon_button, line, menu, menu_item, menu_separator, meta, mix, more_menu,
+        panel, zpx,
     },
     file_drag::DraggedFile,
     git_diff::Source,
     settings_catalog as catalog,
-    theme::{self, color, icon, size},
+    theme::{self, color, icon, size, token::Tone},
     workspace::{Badge, Entry},
 };
 use gpui::{
     AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, SpringAnimation, StatefulInteractiveElement, Styled,
-    Window, deferred, div, prelude::FluentBuilder, relative,
+    IntoElement, ParentElement, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 use std::path::PathBuf;
 
@@ -38,23 +39,6 @@ type FilesTab = (
     Option<usize>,
     FilesView,
 );
-
-pub(super) fn group_header(label: impl Into<SharedString>, right: Option<AnyElement>) -> Div {
-    let label: SharedString = label.into();
-    div()
-        .mx(zpx(6.))
-        .px(zpx(10.))
-        .pt(zpx(10.))
-        .pb(zpx(4.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .font_family(theme::MONO)
-        .text_size(zpx(size::LABEL - 1.))
-        .text_color(color(theme::FAINT))
-        .child(label.to_uppercase())
-        .children(right)
-}
 
 pub(super) fn line_totals(added: usize, removed: usize) -> Div {
     div()
@@ -306,16 +290,7 @@ impl Shell {
 
     fn files_title(&self) -> Div {
         let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
-        let git = self.snapshot.cwd_git.as_ref();
-        let branch = git.and_then(|git| git.branch.clone());
-        let ahead = git.map_or(0, |git| git.ahead);
-        let mono = |text: String| {
-            div()
-                .font_family(theme::MONO)
-                .text_size(zpx(size::LABEL - 0.5))
-                .text_color(color(theme::MUTED))
-                .child(text)
-        };
+        let ahead = self.snapshot.cwd_git.as_ref().map_or(0, |git| git.ahead);
         div()
             .flex_1()
             .min_w_0()
@@ -325,30 +300,25 @@ impl Shell {
             .gap(zpx(8.))
             .child(
                 div()
-                    .flex_none()
-                    .max_w(relative(0.6))
+                    .min_w_0()
                     .truncate()
                     .text_size(zpx(size::SMALL - 1.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(theme::TEXT))
                     .child(title),
             )
-            .children(branch.map(|branch| {
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(5.))
-                    .child(glyph(
-                        icon::BRANCH,
-                        size::ICON_SMALL - 4.,
-                        color(theme::MUTED),
-                    ))
-                    .child(mono(branch).min_w_0().truncate())
-            }))
             .when(
                 self.files_view == FilesView::Changes && ahead > 0,
-                |title| title.child(mono(format!("⇡{ahead}")).flex_none()),
+                |title| {
+                    title.child(
+                        div()
+                            .flex_none()
+                            .font_family(theme::MONO)
+                            .text_size(zpx(size::LABEL - 0.5))
+                            .text_color(color(theme::MUTED))
+                            .child(format!("⇡{ahead}")),
+                    )
+                },
             )
     }
 
@@ -411,23 +381,15 @@ impl Shell {
                     }
                 }),
             ));
-        div()
-            .relative()
-            .child(
-                icon_button("files-more", icon::MORE)
-                    .when(!open, |button| button.tooltip("More"))
-                    .toggled(open)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.files_menu = !this.files_menu;
-                        cx.notify();
-                    })),
-            )
-            .when(open, |more| {
-                more.child(
-                    deferred(div().absolute().top(zpx(34.)).right_0().child(popup))
-                        .with_priority(2),
-                )
-            })
+        more_menu(
+            "files-more",
+            open,
+            cx.listener(|this, _, _, cx| {
+                this.files_menu = !this.files_menu;
+                cx.notify();
+            }),
+            popup,
+        )
     }
 
     fn flip_flag(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -489,23 +451,11 @@ impl Shell {
             .text_color(tint)
             .child(glyph(glyph_path, size::ICON_SMALL + 2., tint))
             .child(text)
-            .children(count.filter(|count| *count > 0).map(|count| {
-                div()
-                    .h(zpx(18.))
-                    .px(zpx(6.))
-                    .flex()
-                    .items_center()
-                    .rounded(zpx(9.))
-                    .bg(mix(color(theme::PANE), color(theme::WARM), 0.1))
-                    .font_family(theme::MONO)
-                    .text_size(zpx(size::LABEL - 1.))
-                    .text_color(color(theme::WARM))
-                    .child(if count > 99 {
-                        "99+".to_owned()
-                    } else {
-                        count.to_string()
-                    })
-            }))
+            .children(
+                count
+                    .filter(|count| *count > 0)
+                    .map(|count| count_badge(count, Some(Tone::Warm.solid()))),
+            )
             .child(
                 div()
                     .absolute()

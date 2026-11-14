@@ -480,11 +480,10 @@ impl Shell {
                         )),
                     )
                     .child(
-                        modal_button("unsaved-save", "Save", Some(theme::ACCENT)).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        modal_button("unsaved-save", "Save", Some(theme::token::Tone::Accent))
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.finish_unsaved(true, window, cx)
-                            }),
-                        ),
+                            })),
                     ),
             )
     }

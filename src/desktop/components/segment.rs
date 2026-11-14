@@ -1,5 +1,5 @@
-use super::{outlined, zpx};
-use crate::desktop::theme::{self, color, size};
+use super::{line, outlined, zpx};
+use crate::desktop::theme::{radius, size, space, token};
 use gpui::{
     Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled, div,
     prelude::FluentBuilder as _,
@@ -11,15 +11,41 @@ fn segment(id: impl Into<ElementId>) -> Stateful<Div> {
         .h(zpx(28.))
         .flex()
         .items_center()
-        .rounded(zpx(size::CONTROL_RADIUS - 2.))
+        .rounded(zpx(radius::SM))
         .cursor_pointer()
 }
 
 pub(crate) fn segmented() -> Div {
-    outlined(size::CONTROL_RADIUS, theme::CHROME)
-        .p(zpx(2.))
+    outlined(radius::MD, token::chrome())
+        .p(zpx(space::S2))
         .flex()
-        .gap(zpx(2.))
+        .gap(zpx(space::S2))
+}
+
+pub(crate) fn toggle_pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h(zpx(size::ROW - 4.))
+        .px(zpx(space::S10))
+        .flex()
+        .items_center()
+        .rounded(zpx(radius::MD))
+        .border(line())
+        .border_color(if on { token::focus() } else { token::border() })
+        .when(on, |pill| pill.bg(token::selected()))
+        .text_color(if on {
+            token::text()
+        } else {
+            token::text_secondary()
+        })
+        .cursor_pointer()
+        .hover(|pill| pill.bg(token::raised()))
+        .child(label.into())
 }
 
 pub(crate) fn pill(
@@ -28,11 +54,15 @@ pub(crate) fn pill(
     chosen: bool,
 ) -> Stateful<Div> {
     segment(id)
-        .px(zpx(12.))
-        .text_color(color(if chosen { theme::TEXT } else { theme::MUTED }))
-        .when(chosen, |pill| pill.bg(color(theme::RAISED)))
+        .px(zpx(space::S12))
+        .text_color(if chosen {
+            token::text()
+        } else {
+            token::text_muted()
+        })
+        .when(chosen, |pill| pill.bg(token::raised()))
         .when(!chosen, |pill| {
-            pill.hover(|pill| pill.text_color(color(theme::TEXT)))
+            pill.hover(|pill| pill.text_color(token::text()))
         })
         .child(label.into())
 }

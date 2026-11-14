@@ -171,10 +171,16 @@ impl Shell {
                         ),
                     )
                     .child(
-                        modal_button("remove-confirm", "Remove space", Some(theme::DANGER))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        modal_button(
+                            "remove-confirm",
+                            "Remove space",
+                            Some(theme::token::Tone::Danger),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 this.remove_space(target.clone(), window, cx)
-                            })),
+                            },
+                        )),
                     ),
             )
     }

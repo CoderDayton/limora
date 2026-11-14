@@ -1,20 +1,20 @@
 use super::{line, zpx};
-use crate::desktop::theme::{self, color, size};
-use gpui::{Div, ElementId, InteractiveElement, Stateful, Styled, div};
+use crate::desktop::theme::{radius, token};
+use gpui::{Div, ElementId, Hsla, InteractiveElement, Stateful, Styled, div};
 
-pub(crate) fn outlined(radius: f32, fill: u32) -> Div {
+pub(crate) fn outlined(corner: f32, fill: Hsla) -> Div {
     div()
-        .rounded(zpx(radius))
-        .bg(color(fill))
+        .rounded(zpx(corner))
+        .bg(fill)
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
 }
 
 pub(crate) fn outlined_button(id: impl Into<ElementId>) -> Stateful<Div> {
-    outlined(size::CONTROL_RADIUS, theme::RAISED)
+    outlined(radius::MD, token::raised())
         .id(id)
         .flex()
         .items_center()
         .cursor_pointer()
-        .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
+        .hover(|button| button.bg(token::hover_raised()))
 }

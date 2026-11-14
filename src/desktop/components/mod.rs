@@ -1,6 +1,7 @@
 //! Reusable chrome components, one per file. Each returns a styled element
 //! that callers extend with their own sizing, children, and handlers.
 mod agent_mark;
+mod badge;
 mod card;
 mod card_header;
 mod copy_chip;
@@ -29,6 +30,7 @@ mod tooltip;
 mod units;
 
 pub(super) use agent_mark::{AgentMarks, Mood};
+pub(super) use badge::{count_badge, status_badge, tag};
 pub(super) use card::panel;
 pub(super) use card_header::card_header;
 pub(super) use copy_chip::copy_chip;
@@ -41,15 +43,15 @@ pub(super) use icon_button::icon_button;
 pub(super) use input::{Changed, Input, InputState, SearchBox, search_option_key, search_toggles};
 pub(super) use keep_focus::keep_focus;
 pub(super) use keys::{key, keyed};
-pub(super) use label::label;
+pub(super) use label::{group_header, label};
 pub(super) use list_row::list_row;
-pub(super) use menu::{dismiss_layer, menu, menu_item, menu_separator};
+pub(super) use menu::{dismiss_layer, menu, menu_item, menu_separator, more_menu};
 pub(super) use meta::meta;
 pub(super) use meter::meter;
 pub(super) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, modal_title};
 pub(super) use motion::{Glow, Glows, SNAPPY, Spinner, Spinners, WORKING, chevron, lit, mix};
 pub(super) use outlined::{outlined, outlined_button};
-pub(super) use segment::{pill, segmented};
+pub(super) use segment::{pill, segmented, toggle_pill};
 pub(super) use skeleton::skeleton;
 pub(super) use slider::{Steps, slider};
 pub(super) use status_item::status_item;

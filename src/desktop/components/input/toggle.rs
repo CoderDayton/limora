@@ -3,7 +3,7 @@
 use crate::desktop::{
     components::{SNAPPY, lit, mix, tip, zpx},
     editor::core::search::SearchOptions,
-    theme::{self, color, size},
+    theme::{self, size, space},
 };
 use gpui::{prelude::*, *};
 use std::rc::Rc;
@@ -22,11 +22,11 @@ pub(crate) fn input_toggle(
             .id(id.clone())
             .h(zpx(size::ROW - 10.))
             .min_w(zpx(size::ROW - 10.))
-            .px(zpx(3.))
+            .px(zpx(space::S4))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(zpx(4.))
+            .rounded(zpx(theme::radius::XS))
             .border(px(1.))
             .cursor_pointer()
             .font_family(theme::MONO)
@@ -41,11 +41,15 @@ pub(crate) fn input_toggle(
         SpringAnimation::new(SNAPPY).to(on),
         |toggle, phase| {
             let lit = phase.0.clamp(0., 1.);
-            let accent = color(theme::ACCENT);
+            let accent = theme::token::Tone::Accent.solid();
             toggle
                 .border_color(accent.opacity(0.8 * lit))
                 .bg(accent.opacity(0.22 * lit))
-                .text_color(mix(color(theme::MUTED), color(theme::TEXT), phase.0))
+                .text_color(mix(
+                    theme::token::text_muted(),
+                    theme::token::text(),
+                    phase.0,
+                ))
         },
     )
 }
@@ -66,7 +70,7 @@ pub(crate) fn search_toggles(
     div()
         .flex()
         .items_center()
-        .gap(zpx(2.))
+        .gap(zpx(space::S2))
         .child(toggle(0, "Aa", "Match case (Alt+C)", options.case))
         .child(toggle(1, "ab", "Whole word (Alt+W)", options.word))
         .child(toggle(2, ".*", "Regular expression (Alt+R)", options.regex))

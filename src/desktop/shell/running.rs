@@ -131,10 +131,12 @@ impl Shell {
                         ),
                     )
                     .child(
-                        modal_button("running-end", "Close and stop", Some(theme::DANGER))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.end_running(window, cx)),
-                            ),
+                        modal_button(
+                            "running-end",
+                            "Close and stop",
+                            Some(theme::token::Tone::Danger),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.end_running(window, cx))),
                     ),
             )
     }

@@ -1,5 +1,8 @@
 use super::{line, meta, zpx};
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme::{
+    radius, size, space,
+    token::{self, Tone},
+};
 use gpui::{
     Div, ElementId, FontWeight, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div,
@@ -15,7 +18,7 @@ pub(crate) fn modal_backdrop(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .bg(color(0x000000).opacity(0.55))
+        .bg(token::scrim())
         .occlude()
 }
 
@@ -25,14 +28,14 @@ pub(crate) fn modal_panel(id: impl Into<ElementId>, width: f32) -> Stateful<Div>
         .id(id)
         .on_click(|_, _, cx| cx.stop_propagation())
         .w(zpx(width))
-        .p(zpx(24.))
+        .p(zpx(space::S24))
         .flex()
         .flex_col()
-        .gap(zpx(14.))
-        .rounded(zpx(size::RADIUS + 4.))
-        .bg(color(theme::PANE))
+        .gap(zpx(space::S14))
+        .rounded(zpx(radius::XXL))
+        .bg(token::pane())
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .shadow_lg()
 }
 
@@ -51,41 +54,39 @@ pub(crate) fn modal_title(text: impl Into<SharedString>) -> Div {
 pub(crate) fn key_hint(key: &'static str) -> Div {
     div()
         .flex_none()
-        .px(zpx(7.))
-        .rounded(zpx(6.))
+        .px(zpx(space::S8))
+        .rounded(zpx(radius::SM))
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .child(meta(key))
 }
 
-/// A dialog button. `tint` fills it (a primary or destructive action);
-/// without one it is outlined.
 pub(crate) fn modal_button(
     id: impl Into<ElementId>,
     text: &'static str,
-    tint: Option<u32>,
+    tone: Option<Tone>,
 ) -> Stateful<Div> {
     let button = div()
         .id(id)
         .h(zpx(size::ROW + 4.))
-        .px(zpx(14.))
+        .px(zpx(space::S14))
         .flex()
         .items_center()
-        .gap(zpx(10.))
+        .gap(zpx(space::S10))
         .rounded(zpx(size::CONTROL_RADIUS))
         .border(line())
         .cursor_pointer()
         .child(text);
-    match tint {
-        Some(tint) => button
-            .bg(color(tint))
-            .border_color(color(tint))
-            .text_color(color(theme::APP))
+    match tone {
+        Some(tone) => button
+            .bg(tone.solid())
+            .border_color(tone.solid())
+            .text_color(token::app())
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|button| button.opacity(0.9)),
         None => button
-            .bg(color(theme::RAISED))
-            .border_color(color(theme::BORDER))
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.08))),
+            .bg(token::raised())
+            .border_color(token::border())
+            .hover(|button| button.bg(token::hover_raised())),
     }
 }

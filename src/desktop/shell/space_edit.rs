@@ -121,9 +121,10 @@ impl Shell {
                         ),
                     )
                     .child(
-                        modal_button("edit-save", "Save", Some(theme::ACCENT)).on_click(
-                            cx.listener(|this, _, window, cx| this.save_space_edit(window, cx)),
-                        ),
+                        modal_button("edit-save", "Save", Some(theme::token::Tone::Accent))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.save_space_edit(window, cx)),
+                            ),
                     ),
             )
     }

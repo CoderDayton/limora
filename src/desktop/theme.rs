@@ -42,6 +42,28 @@ pub const RECOVERED: u32 = 0x7fa8d9;
 pub const DANGER: u32 = 0xf28fad;
 pub const SELECTION: u32 = 0x3b3760;
 
+pub mod token;
+
+pub mod radius {
+    pub const XS: f32 = 4.;
+    pub const SM: f32 = 6.;
+    pub const MD: f32 = 8.;
+    pub const LG: f32 = 10.;
+    pub const XL: f32 = 12.;
+    pub const XXL: f32 = 16.;
+}
+
+pub mod space {
+    pub const S2: f32 = 2.;
+    pub const S4: f32 = 4.;
+    pub const S6: f32 = 6.;
+    pub const S8: f32 = 8.;
+    pub const S10: f32 = 10.;
+    pub const S12: f32 = 12.;
+    pub const S14: f32 = 14.;
+    pub const S24: f32 = 24.;
+}
+
 /// UI zoom: chrome sizes are rems of `BASE` design pixels.
 pub mod zoom {
     pub const BASE: f32 = 16.;
@@ -92,9 +114,9 @@ pub mod size {
     pub const INDENT: f32 = 16.;
     pub const SIDEBAR: f32 = 272.;
     pub const FILES: f32 = 312.;
-    pub const RADIUS: f32 = 12.;
+    pub const RADIUS: f32 = super::radius::XL;
     /// Controls inset 4px inside a card: 12 − 4.
-    pub const CONTROL_RADIUS: f32 = 8.;
+    pub const CONTROL_RADIUS: f32 = super::radius::MD;
     /// Window padding and the gap between cards.
     pub const GAP: f32 = 8.;
     /// Hairline width in logical pixels; not zoomed.
@@ -318,6 +340,7 @@ pub mod icon {
     pub const DETACH: &str = "ui/detach.svg";
     /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
     pub const ZOOM_IN: &str = "ui/zoom-in.svg";
+    pub const WRAP: &str = "ui/wrap.svg";
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";

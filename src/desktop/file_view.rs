@@ -735,7 +735,7 @@ impl FileView {
                             .child("The file changed on disk."),
                     )
                     .child(
-                        modal_button("reload", "Reload", Some(theme::ACCENT))
+                        modal_button("reload", "Reload", Some(theme::token::Tone::Accent))
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     )
                     .child(

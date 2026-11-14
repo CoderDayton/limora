@@ -1,5 +1,5 @@
 use super::zpx;
-use crate::desktop::theme::{self, color};
+use crate::desktop::theme;
 use gpui::{Div, Hsla, ParentElement, Styled, div, relative};
 
 /// A thin bar filled to `percent` (clamped to 0–100); callers set the width.
@@ -9,7 +9,7 @@ pub(crate) fn meter(percent: f32, fill: Hsla) -> Div {
         .flex_none()
         .rounded_full()
         .overflow_hidden()
-        .bg(color(theme::TEXT).opacity(0.1))
+        .bg(theme::token::track())
         .child(
             div()
                 .h_full()

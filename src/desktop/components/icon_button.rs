@@ -2,7 +2,7 @@ use super::{
     motion::{SNAPPY, SWING, lit, mix},
     tip, zpx,
 };
-use crate::desktop::theme::{self, color, icon, size};
+use crate::desktop::theme::{self, icon, size};
 use gpui::{
     AnimationExt, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, RenderOnce, SpringAnimation, Stateful,
@@ -205,15 +205,15 @@ impl Render for Face {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (look, now) = (self.look, self.pointer);
         let (rest, lit_tint) = (
-            color(theme::MUTED),
-            color(if look.danger {
-                theme::DANGER
+            theme::token::text_muted(),
+            if look.danger {
+                theme::token::Tone::Danger.solid()
             } else {
-                theme::TEXT
-            }),
+                theme::token::text()
+            },
         );
         let glow = if look.danger {
-            color(theme::DANGER).opacity(0.2)
+            theme::token::Tone::Danger.tint_strong()
         } else {
             lit()
         };

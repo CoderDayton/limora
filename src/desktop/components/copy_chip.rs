@@ -1,5 +1,5 @@
 use super::{Tooltip, glyph, status_item, zpx};
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme::{self, size, space};
 use gpui::{
     ClipboardItem, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled,
@@ -18,11 +18,14 @@ pub(crate) fn copy_chip(
     status_item(theme::MUTED)
         .id(id)
         .h(zpx(size::ROW - 4.))
-        .px(zpx(8.))
+        .px(zpx(space::S8))
         .rounded(zpx(size::CONTROL_RADIUS))
         .cursor_pointer()
-        .hover(|chip| chip.bg(color(theme::RAISED)).text_color(color(theme::TEXT)))
-        .child(glyph(icon, size::ICON_SMALL, color(theme::MUTED)))
+        .hover(|chip| {
+            chip.bg(theme::token::raised())
+                .text_color(theme::token::text())
+        })
+        .child(glyph(icon, size::ICON_SMALL, theme::token::text_muted()))
         .child(text.into())
         .tooltip(Tooltip::build(full, Some("Click to copy".into())))
         .on_click(move |_, _, cx| {

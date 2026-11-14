@@ -8,9 +8,8 @@ use super::{
     PaneCommand,
     components::{
         Spinner, Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item, menu_separator,
-        meta, modal_button, zpx,
+        meta, modal_button, toggle_pill, zpx,
     },
-    diff_view::pill,
     input::pane_shortcut,
     theme::{self, color, icon, size},
 };
@@ -333,15 +332,15 @@ impl ImageView {
             .border_color(color(theme::BORDER))
             .text_size(zpx(size::SMALL))
             .child(
-                pill("image-fit", "Fit", self.viewport.mode == Mode::Fit).on_click(cx.listener(
-                    |this, _, _, cx| {
+                toggle_pill("image-fit", "Fit", self.viewport.mode == Mode::Fit).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.viewport.fit();
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
-                pill(
+                toggle_pill(
                     "image-actual",
                     "100%",
                     self.viewport.mode == Mode::Manual && (zoom - 1.).abs() < 1e-3,
@@ -371,7 +370,7 @@ impl ImageView {
             )
             .child(div().flex_1())
             .child(
-                pill("image-backdrop", self.backdrop.label(), false)
+                toggle_pill("image-backdrop", self.backdrop.label(), false)
                     .tooltip(Tooltip::build(
                         "Background behind transparent areas (B)".into(),
                         None,

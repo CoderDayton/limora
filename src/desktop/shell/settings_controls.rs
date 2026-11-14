@@ -245,7 +245,7 @@ impl Shell {
 
     fn shortcut(&self, item: &'static Item, value: &str, cx: &mut Context<Self>) -> AnyElement {
         let recording = self.settings_ui.recording == Some(item.key);
-        outlined(6., theme::RAISED)
+        outlined(theme::radius::SM, theme::token::raised())
             .id(id(item.key, "keys"))
             .h(zpx(30.))
             .px(zpx(10.))
@@ -421,7 +421,7 @@ impl Shell {
 
 /// A bordered field that lights up while it is in use.
 fn field(id: SharedString, active: bool) -> Stateful<Div> {
-    outlined(size::CONTROL_RADIUS, theme::RAISED)
+    outlined(theme::radius::MD, theme::token::raised())
         .id(id)
         .h(zpx(34.))
         .px(zpx(10.))
@@ -557,7 +557,7 @@ fn swatches(
 }
 
 fn value_chip(text: String) -> impl IntoElement {
-    outlined(6., theme::RAISED)
+    outlined(theme::radius::SM, theme::token::raised())
         .w(zpx(76.))
         .h(zpx(26.))
         .px(zpx(8.))

@@ -1,5 +1,5 @@
 use super::zpx;
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme;
 use gpui::{
     Animation, AnimationExt, ElementId, IntoElement, ParentElement, Styled, div, pulsating_between,
     relative,
@@ -10,13 +10,13 @@ pub(crate) fn skeleton(id: impl Into<ElementId>, widths: &[f32], height: f32) ->
     div()
         .flex()
         .flex_col()
-        .gap(zpx(10.))
+        .gap(zpx(theme::space::S10))
         .children(widths.iter().map(|width| {
             div()
                 .w(relative(*width))
                 .h(zpx(height))
-                .rounded(zpx(size::CONTROL_RADIUS - 3.))
-                .bg(color(theme::RAISED))
+                .rounded(zpx(theme::radius::XS))
+                .bg(theme::token::raised())
         }))
         .with_animation(
             id,

@@ -2,7 +2,7 @@ use super::{
     motion::{Leaf, Leaves, animate, painted, stop_animating},
     zpx,
 };
-use crate::desktop::theme::{self, color, icon, size};
+use crate::desktop::theme::{self, icon, size, space, token::Tone};
 use gpui::{
     Context, Div, EntityId, FontWeight, Hsla, IntoElement, ParentElement, Render, Styled,
     Transformation, Window, div, point, px, radians, relative, svg,
@@ -30,13 +30,14 @@ pub(crate) enum Mood {
 
 impl Mood {
     fn tint(self) -> Hsla {
-        color(match self {
-            Mood::Quiet => theme::MUTED,
-            Mood::Working => theme::OK,
-            Mood::Fresh => theme::ACCENT,
-            Mood::Failed => theme::DANGER,
-            Mood::Waiting => theme::WARN,
-        })
+        match self {
+            Mood::Quiet => Tone::Neutral,
+            Mood::Working => Tone::Ok,
+            Mood::Fresh => Tone::Accent,
+            Mood::Failed => Tone::Danger,
+            Mood::Waiting => Tone::Warn,
+        }
+        .solid()
     }
 
     fn settles_after(self) -> Option<Duration> {
@@ -158,8 +159,8 @@ impl AgentMark {
         (self.mood == Mood::Working).then(|| {
             div()
                 .absolute()
-                .left(zpx(6.))
-                .right(zpx(6.))
+                .left(zpx(space::S6))
+                .right(zpx(space::S6))
                 .bottom_0()
                 .h(zpx(2.))
                 .overflow_hidden()
@@ -179,8 +180,8 @@ impl Render for AgentMark {
             .h(zpx(HEIGHT))
             .flex()
             .items_center()
-            .gap(zpx(6.))
-            .px(zpx(6.))
+            .gap(zpx(space::S6))
+            .px(zpx(space::S6))
             .children(self.underline(elapsed))
             .child(
                 svg()

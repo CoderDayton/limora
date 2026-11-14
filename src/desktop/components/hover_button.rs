@@ -1,5 +1,5 @@
 use super::{glyph, zpx};
-use crate::desktop::theme::{self, color, size};
+use crate::desktop::theme::{self, size};
 use gpui::{
     Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled, div,
 };
@@ -28,9 +28,9 @@ pub(crate) fn hover_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(glyph(icon, size::ICON_SMALL, color(theme::FAINT)))
+        .child(glyph(icon, size::ICON_SMALL, theme::token::text_faint()))
         .child(
-            glyph(icon, size::ICON_SMALL, color(theme::TEXT))
+            glyph(icon, size::ICON_SMALL, theme::token::text())
                 .absolute()
                 .opacity(0.)
                 .group_hover(own, |bright| bright.opacity(1.)),
