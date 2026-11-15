@@ -108,7 +108,28 @@ impl Shell {
             cwds: self.cwds.clone(),
             commits: self.files_view == super::files::FilesView::History,
             lines: self.files_view == super::files::FilesView::Changes,
+            listed: self.signals(),
         }
+    }
+
+    fn signals(&self) -> workspace::Signals {
+        let mut signals = workspace::Signals::new();
+        for watch in self
+            .reads
+            .watches
+            .values()
+            .filter_map(|slot| slot.watch.as_ref())
+        {
+            let Some(common) = watch.common() else {
+                continue;
+            };
+            let signal = (watch.id(), watch.listing());
+            signals
+                .entry(common)
+                .and_modify(|kept| *kept = (*kept).min(signal))
+                .or_insert(signal);
+        }
+        signals
     }
 
     pub(super) fn listen_for_changes(&mut self, cx: &mut Context<Self>) {

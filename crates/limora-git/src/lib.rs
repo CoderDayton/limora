@@ -6,6 +6,7 @@ pub mod repo;
 pub mod status;
 pub mod summary;
 pub mod watch;
+pub mod worktree;
 
 #[cfg(test)]
 mod fixture;

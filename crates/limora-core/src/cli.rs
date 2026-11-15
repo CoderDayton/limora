@@ -695,6 +695,7 @@ mod spaces {
     pub struct Space {
         pub name: String,
         pub path: PathBuf,
+        pub worktrees: Vec<(PathBuf, bool)>,
     }
 
     /// The saved spaces in sidebar order; none when the file is missing or unreadable.
@@ -722,17 +723,41 @@ mod spaces {
                     .map(str::to_owned)
                     .or_else(|| Some(path.file_name()?.to_string_lossy().into_owned()))
                     .unwrap_or_else(|| path.display().to_string());
-                Some(Space { name, path })
+                let worktrees = item
+                    .get("worktrees")
+                    .and_then(|worktrees| worktrees.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|worktree| {
+                        let gone = worktree.get("gone").and_then(|gone| gone.as_bool());
+                        let at = PathBuf::from(worktree.get("path")?.as_str()?);
+                        Some((at, gone.unwrap_or(false)))
+                    })
+                    .collect();
+                Some(Space {
+                    name,
+                    path,
+                    worktrees,
+                })
             })
             .collect()
     }
 
     /// The space a folder belongs to: the deepest one holding it.
     pub fn owner<'a>(spaces: &'a [Space], path: &Path) -> Option<&'a Space> {
-        spaces
-            .iter()
-            .filter(|space| path.is_absolute() && path.starts_with(&space.path))
-            .max_by_key(|space| space.path.components().count())
+        let at = crate::claims::owner(
+            spaces,
+            path,
+            |space| &space.path,
+            |space| {
+                space
+                    .worktrees
+                    .iter()
+                    .map(|(worktree, gone)| (worktree.as_path(), *gone))
+                    .collect()
+            },
+        )?;
+        spaces.get(at)
     }
 }
 
@@ -994,6 +1019,25 @@ mod tests {
         assert_eq!(owner("/w/app/src").as_deref(), Some("App"));
         assert_eq!(owner("/w/other").as_deref(), Some("w"));
         assert_eq!(owner("/elsewhere"), None);
+    }
+
+    #[test]
+    fn a_saved_worktree_belongs_to_its_space() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("spaces.json"),
+            r#"{"spaces":[{"path":"/w"},{"path":"/r/sub","worktrees":[{"id":"a","path":"/r"}]},
+                {"path":"/w/app","name":"App","worktrees":[{"id":"b","path":"/w/app"},
+                {"id":"c","path":"/t/app-fix"},{"id":"d","path":"/t/app-old","gone":true}]}]}"#,
+        )
+        .unwrap();
+        let spaces = spaces::load(root.path());
+        let owner = |path: &str| spaces::owner(&spaces, Path::new(path)).map(|s| s.name.clone());
+        assert_eq!(owner("/t/app-fix/src").as_deref(), Some("App"));
+        assert_eq!(owner("/t/app-old/src"), None);
+        assert_eq!(owner("/w/app").as_deref(), Some("App"));
+        assert_eq!(owner("/r/other"), None);
+        assert_eq!(owner("/t/other"), None);
     }
 
     #[test]

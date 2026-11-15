@@ -4,6 +4,7 @@
 mod files;
 mod sessions;
 mod spaces;
+mod worktrees;
 
 use crate::core::coordinator::{self, wire::Request};
 pub use files::Entry;
@@ -15,6 +16,7 @@ pub use sessions::{Cwds, SETTLE, Session, State, foreground, login_shell, proces
 use spaces::spaces;
 pub use spaces::{Space, folder_name};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
+pub use worktrees::{Signals, Worktree};
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -59,6 +61,7 @@ pub struct Query {
     pub cwds: std::sync::Arc<std::sync::Mutex<Cwds>>,
     pub commits: bool,
     pub lines: bool,
+    pub listed: Signals,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,10 +81,10 @@ pub fn sessions(request: &Query) -> Snapshot {
     match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2))
         .and_then(limora_core::api::entries)
     {
-        Ok(list) => snapshot.spaces = spaces(&request.root, &list),
+        Ok(list) => snapshot.spaces = spaces(&request.root, &list, &request.listed),
         Err(error) => {
             // Saved spaces still show while the core is down.
-            snapshot.spaces = spaces(&request.root, &[]);
+            snapshot.spaces = spaces(&request.root, &[], &request.listed);
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }

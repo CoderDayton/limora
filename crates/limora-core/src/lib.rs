@@ -2,6 +2,7 @@
 //! recordings and the `lc` command line.
 
 pub mod api;
+pub mod claims;
 pub mod cli;
 pub mod core;
 pub mod limits;

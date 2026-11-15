@@ -16,7 +16,10 @@ pub const MAX_DIRS: usize = 4096;
 
 pub struct Watch {
     _inner: Arc<Mutex<Inner>>,
+    id: u64,
 }
+
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 struct Inner {
     debouncer: Option<Debouncer<Quiet>>,
@@ -24,6 +27,7 @@ struct Inner {
     places: Places,
     capped: bool,
     refs: u64,
+    listing: u64,
 }
 
 struct Places {
@@ -42,6 +46,7 @@ impl Watch {
             places,
             capped: false,
             refs: 0,
+            listing: 0,
         }));
         let weak = Arc::downgrade(&inner);
         let mut signal = signal;
@@ -62,7 +67,8 @@ impl Watch {
         }
         guard.debouncer = Some(debouncer);
         drop(guard);
-        Ok(Watch { _inner: inner })
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Watch { _inner: inner, id })
     }
 
     pub fn top(&self) -> PathBuf {
@@ -79,6 +85,18 @@ impl Watch {
 
     pub fn refs(&self) -> u64 {
         lock(&self._inner).refs
+    }
+
+    pub fn listing(&self) -> u64 {
+        lock(&self._inner).listing
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn common(&self) -> Option<PathBuf> {
+        lock(&self._inner).places.git.first().cloned()
     }
 }
 
@@ -100,6 +118,7 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
         places,
         capped,
         refs,
+        listing,
     } = &mut *guard;
     let mut relevant = false;
     for event in &events {
@@ -111,9 +130,22 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
         if places.names_a_ref(path) {
             *refs += 1;
         }
+        if places.names_a_worktree(path) {
+            *listing += 1;
+        }
         let Some(debouncer) = debouncer.as_mut() else {
             continue;
         };
+        if places.worktrees().as_ref() == Some(path)
+            && path.is_dir()
+            && !watched.contains(path)
+            && debouncer
+                .watcher()
+                .watch(path, RecursiveMode::Recursive)
+                .is_ok()
+        {
+            watched.insert(path.clone());
+        }
         if !path.is_dir() {
             if watched.contains(path) {
                 unwatch_under(debouncer, watched, path);
@@ -195,6 +227,9 @@ impl Places {
             .into_iter()
             .map(|dir| (dir, RecursiveMode::NonRecursive))
             .collect();
+        if let Some(worktrees) = self.worktrees().filter(|dir| dir.is_dir()) {
+            roots.push((worktrees, RecursiveMode::Recursive));
+        }
         for (at, git) in self.git.iter().chain(&self.modules).enumerate() {
             roots.push((git.clone(), RecursiveMode::NonRecursive));
             let refs = git.join("refs");
@@ -224,6 +259,29 @@ impl Places {
                     || rest == Path::new("packed-refs")
             })
         })
+    }
+
+    fn worktrees(&self) -> Option<PathBuf> {
+        self.git.first().map(|common| common.join("worktrees"))
+    }
+
+    fn names_a_worktree(&self, path: &Path) -> bool {
+        let head = self.git.first().map(|common| common.join("HEAD"));
+        if head.as_deref() == Some(path) {
+            return true;
+        }
+        let Some(rest) = self
+            .worktrees()
+            .and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
+        else {
+            return false;
+        };
+        let parts: Vec<_> = rest.components().map(|part| part.as_os_str()).collect();
+        match parts.as_slice() {
+            [] | [_] => true,
+            [_, file] => ["HEAD", "gitdir", "locked"].iter().any(|name| file == name),
+            _ => false,
+        }
     }
 
     fn inside(&self, path: &Path) -> bool {
@@ -451,6 +509,42 @@ mod tests {
         repo.git(&["checkout", "-q", "other"]);
         assert!(signalled(&signals), "a checkout signals");
         assert!(watch.refs() > branched, "a checkout moves HEAD");
+    }
+
+    #[test]
+    fn adding_and_switching_worktrees_moves_the_listing() {
+        let repo = Repo::init("main");
+        repo.commit("first", &[("a.txt", Some("a\n"))]);
+        let out = tempfile::tempdir().expect("a temp dir");
+        let (watch, signals) = watch(&repo.top);
+        let start = watch.listing();
+        repo.write("a.txt", "b\n");
+        assert!(signalled(&signals), "an edit signals");
+        assert_eq!(watch.listing(), start, "an edit leaves the listing");
+        let one = out.path().join("one");
+        let path = one.to_str().expect("a utf-8 path");
+        repo.git(&["worktree", "add", "-q", "-b", "one", path]);
+        assert!(signalled(&signals), "a first worktree signals");
+        let first = watch.listing();
+        assert!(first > start, "a first worktree moves the listing");
+        let two = out.path().join("two");
+        let path = two.to_str().expect("a utf-8 path");
+        repo.git(&["worktree", "add", "-q", "-b", "two", path]);
+        assert!(signalled(&signals), "a second worktree signals");
+        let second = watch.listing();
+        assert!(second > first, "a second worktree moves the listing");
+        crate::fixture::write(&two.join("b.txt"), "b\n");
+        crate::fixture::git(&two, &["add", "b.txt"]);
+        crate::fixture::git(&two, &["commit", "-q", "-m", "in two"]);
+        assert!(signalled(&signals), "a commit in a linked worktree signals");
+        assert_eq!(watch.listing(), second, "a commit leaves the listing");
+        crate::fixture::git(&two, &["checkout", "-q", "-b", "three"]);
+        assert!(signalled(&signals), "a switch in a linked worktree signals");
+        let switched = watch.listing();
+        assert!(switched > second, "a switch moves the listing");
+        repo.git(&["worktree", "remove", path]);
+        assert!(signalled(&signals), "a removal signals");
+        assert!(watch.listing() > switched, "a removal moves the listing");
     }
 
     #[test]

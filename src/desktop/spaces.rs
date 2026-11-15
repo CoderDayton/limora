@@ -33,6 +33,8 @@ pub(super) struct Saved {
     /// An icon's name (see `theme::SPACE_ICONS`); the name's initial otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<SavedWorktree>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -43,6 +45,65 @@ impl Saved {
             path,
             name: None,
             icon: None,
+            worktrees: Vec::new(),
+            rest: Map::new(),
+        }
+    }
+
+    pub fn worktree(&self, path: &Path) -> Option<&SavedWorktree> {
+        self.worktrees.iter().find(|worktree| worktree.path == path)
+    }
+
+    pub fn remember(&mut self, paths: &[PathBuf], mut id: impl FnMut(&Path) -> String) {
+        for path in paths {
+            match self
+                .worktrees
+                .iter_mut()
+                .find(|worktree| &worktree.path == path)
+            {
+                Some(worktree) => worktree.gone = false,
+                None => {
+                    let id = id(path);
+                    self.worktrees.push(SavedWorktree::new(path.clone(), id));
+                }
+            }
+        }
+    }
+
+    pub fn retire(&mut self, listed: &[PathBuf], present: impl Fn(&Path) -> bool) {
+        for worktree in &mut self.worktrees {
+            if !listed.contains(&worktree.path) && worktree.path != self.path {
+                worktree.gone = !present(&worktree.path);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SavedWorktree {
+    pub id: String,
+    pub path: PathBuf,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub created_here: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+impl SavedWorktree {
+    pub fn new(path: PathBuf, id: String) -> Self {
+        Self {
+            id,
+            path,
+            hidden: false,
+            name: None,
+            created_here: false,
+            gone: false,
             rest: Map::new(),
         }
     }
@@ -175,6 +236,21 @@ impl Spaces {
     pub fn reorder(&mut self, path: &Path, before: Option<&Path>) {
         move_before(&mut self.spaces, |space| &space.path, path, before);
     }
+
+    pub fn owner(&self, path: &Path) -> Option<usize> {
+        limora_core::claims::owner(
+            &self.spaces,
+            path,
+            |space| &space.path,
+            |space| {
+                space
+                    .worktrees
+                    .iter()
+                    .map(|worktree| (worktree.path.as_path(), worktree.gone))
+                    .collect()
+            },
+        )
+    }
 }
 
 /// Move the item keyed `path` so it sits before the one keyed `before`, or
@@ -211,14 +287,6 @@ pub(super) fn remove(root: &Path, path: &Path) -> Result<()> {
         spaces.removed.drain(..excess);
     })?;
     Ok(())
-}
-
-/// The saved space that holds `path`: the deepest one containing it.
-pub(super) fn owner<'a>(spaces: &'a [PathBuf], path: &Path) -> Option<&'a PathBuf> {
-    spaces
-        .iter()
-        .filter(|space| path.starts_with(space))
-        .max_by_key(|space| space.components().count())
 }
 
 fn unix(time: SystemTime) -> u64 {
@@ -323,11 +391,65 @@ mod tests {
 
     #[test]
     fn the_deepest_space_owns_a_path() {
-        let spaces = [PathBuf::from("/p"), PathBuf::from("/p/inner")];
-        assert_eq!(owner(&spaces, Path::new("/p/inner/src")), Some(&spaces[1]));
-        assert_eq!(owner(&spaces, Path::new("/p/other")), Some(&spaces[0]));
-        assert_eq!(owner(&spaces, Path::new("/elsewhere")), None);
-        // A sibling that only shares a prefix is not inside.
-        assert_eq!(owner(&spaces, Path::new("/pp")), None);
+        let mut spaces = Spaces::default();
+        spaces.insert(PathBuf::from("/p"));
+        spaces.insert(PathBuf::from("/p/inner"));
+        let owner = |path: &str| spaces.owner(Path::new(path));
+        assert_eq!(owner("/p/inner/src"), Some(1));
+        assert_eq!(owner("/p/other"), Some(0));
+        assert_eq!(owner("/elsewhere"), None);
+        assert_eq!(owner("/pp"), None);
+    }
+
+    #[test]
+    fn worktrees_claim_for_their_space_and_keep_their_ids() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(
+            root.path().join(FILE),
+            r#"{"spaces": [{"path": "/r/sub"}, {"path": "/p", "worktrees": [
+                {"id": "w1", "path": "/p", "hidden": false, "created_here": false},
+                {"id": "w2", "path": "/elsewhere/p-fix", "hidden": true, "name": "Fix",
+                 "created_here": true, "color": "red"}]}]}"#,
+        )?;
+        let fresh = || uuid::Uuid::new_v4().to_string();
+        let spaces = update(root.path(), |spaces| {
+            spaces.spaces[0].remember(&[PathBuf::from("/r")], |_| fresh());
+            let listed = [PathBuf::from("/p"), PathBuf::from("/elsewhere/p-new")];
+            spaces.spaces[1].remember(&listed, |_| fresh());
+        })?;
+        let owner = |path: &str| spaces.owner(Path::new(path));
+        assert_eq!(owner("/elsewhere/p-fix/src"), Some(1));
+        assert_eq!(owner("/elsewhere/p-new"), Some(1));
+        assert_eq!(owner("/r/other"), None);
+        let mut retired = spaces.clone();
+        let listed = [PathBuf::from("/p")];
+        retired.spaces[1].retire(&listed, |path| path == Path::new("/elsewhere/p-fix"));
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-new")), None);
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-fix")), Some(1));
+        assert_eq!(
+            retired.spaces[1].worktrees[2].id,
+            spaces.spaces[1].worktrees[2].id
+        );
+        retired.spaces[1].remember(&[PathBuf::from("/elsewhere/p-new")], |_| fresh());
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-new")), Some(1));
+        assert_eq!(
+            retired.spaces[1].worktrees[2].id,
+            spaces.spaces[1].worktrees[2].id
+        );
+        let saved: Value = serde_json::from_slice(&fs::read(root.path().join(FILE))?)?;
+        let kept = &saved["spaces"][1]["worktrees"];
+        assert_eq!(kept[0]["id"], "w1");
+        assert_eq!(kept[1]["id"], "w2");
+        assert_eq!(kept[1]["hidden"], true);
+        assert_eq!(kept[1]["name"], "Fix");
+        assert_eq!(kept[1]["created_here"], true);
+        assert_eq!(kept[1]["color"], "red");
+        assert_eq!(kept[2]["path"], "/elsewhere/p-new");
+        let fresh = kept[2]["id"].as_str().unwrap_or_default();
+        assert!(uuid::Uuid::parse_str(fresh).is_ok());
+        assert_eq!(saved["spaces"][0]["worktrees"][0]["path"], "/r");
+        let again = load(root.path());
+        assert_eq!(again.spaces[1].worktrees[2].id, fresh);
+        Ok(())
     }
 }
