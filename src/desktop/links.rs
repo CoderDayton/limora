@@ -187,11 +187,13 @@ pub(super) fn in_source(
     at: usize,
     dir: &Path,
 ) -> Option<(std::ops::Range<usize>, Target)> {
-    let found = find(line)
+    find(line)
         .into_iter()
-        .find(|found| (found.start..found.end).contains(&at))?;
-    let target = found.kind.target(|text| resolve_in_source(text, dir))?;
-    Some((found.start..found.end, target))
+        .filter(|found| (found.start..found.end).contains(&at))
+        .find_map(|found| {
+            let target = found.kind.target(|text| resolve_in_source(text, dir))?;
+            Some((found.start..found.end, target))
+        })
 }
 
 fn resolve_in_source(text: &str, dir: &Path) -> Option<PathBuf> {
@@ -262,6 +264,7 @@ pub(super) fn find(line: &str) -> Vec<Found> {
         }
         let word: String = chars[start..index].iter().collect();
         found.extend(classify(&word, start));
+        found.extend(inner(&word, start));
     }
     found
 }
@@ -298,6 +301,17 @@ fn classify(word: &str, start: usize) -> Option<Found> {
             column,
         },
     })
+}
+
+fn inner(word: &str, start: usize) -> Option<Found> {
+    let (at, _) = word
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, '(' | '[' | '{'))?;
+    let name = &word[..at];
+    if name.is_empty() || name.contains('/') || name.contains("://") {
+        return None;
+    }
+    classify(&word[at + 1..], start + name.chars().count() + 1)
 }
 
 /// `name.ext` with a short alphanumeric extension, such as `main.rs`.
@@ -470,6 +484,49 @@ mod tests {
         );
         // Plain words and version numbers are not paths.
         assert!(kinds("hello world 1.2.3").is_empty());
+    }
+
+    #[test]
+    fn a_path_inside_a_call_starts_after_its_bracket() -> anyhow::Result<()> {
+        let has = |line: &str, found: (usize, usize, Kind)| kinds(line).contains(&found);
+        assert!(has(
+            "Read(/tmp/a/SKILL.md)",
+            (5, 20, path("/tmp/a/SKILL.md", None, None))
+        ));
+        assert!(has(
+            "● Edit(src/main.rs:12)",
+            (7, 21, path("src/main.rs", Some(12), None))
+        ));
+        assert!(has(
+            "Bash(ls ~/notes)",
+            (8, 15, path("~/notes", None, None))
+        ));
+        assert_eq!(
+            kinds("docs/a_(b).md"),
+            [(0, 13, path("docs/a_(b).md", None, None))],
+            "a bracket inside a path stays"
+        );
+
+        let disk = tempfile::tempdir()?;
+        std::fs::write(disk.path().join("SKILL.md"), "")?;
+        std::fs::write(disk.path().join("notes_(draft).md"), "")?;
+        let resolved = |line: &str| -> Vec<PathBuf> {
+            find(line)
+                .into_iter()
+                .filter_map(|found| found.kind.target(|text| resolve(text, Some(disk.path()))))
+                .filter_map(|target| match target {
+                    Target::File { path, .. } => Some(path),
+                    Target::Url(_) => None,
+                })
+                .collect()
+        };
+        let skill = disk.path().join("SKILL.md");
+        assert_eq!(resolved(&format!("Read({})", skill.display())), [skill]);
+        assert_eq!(
+            resolved("notes_(draft).md"),
+            [disk.path().join("notes_(draft).md")]
+        );
+        Ok(())
     }
 
     #[test]
