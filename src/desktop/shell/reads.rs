@@ -2,7 +2,7 @@ use super::{Shell, file_tabs::Doc};
 use crate::desktop::{
     diff_view::parse_key,
     git_diff::Source,
-    workspace::{self, Query, Snapshot, Target},
+    workspace::{self, Query, Snapshot, Space, Target},
 };
 use gpui::Context;
 use limora_git::watch::Watch;
@@ -14,6 +14,7 @@ use std::{
 
 const BACKSTOP: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_secs(3);
+pub(super) const SHOW_NEW: &str = "sidebar.show_new_worktrees";
 
 #[derive(Default)]
 struct Slot {
@@ -29,7 +30,10 @@ pub(super) struct Reads {
     target: Option<Target>,
     wake: async_channel::Sender<()>,
     woken: Option<async_channel::Receiver<()>>,
+    listed: async_channel::Sender<()>,
+    relist: Option<async_channel::Receiver<()>>,
     watches: HashMap<PathBuf, Slot>,
+    repositories: HashMap<PathBuf, Slot>,
     stamps: HashMap<PathBuf, u64>,
     history: HashMap<String, Checked>,
 }
@@ -37,13 +41,17 @@ pub(super) struct Reads {
 impl Default for Reads {
     fn default() -> Self {
         let (wake, woken) = async_channel::bounded(1);
+        let (listed, relist) = async_channel::bounded(1);
         Self {
             running: false,
             again: false,
             target: None,
             wake,
             woken: Some(woken),
+            listed,
+            relist: Some(relist),
             watches: HashMap::new(),
+            repositories: HashMap::new(),
             stamps: HashMap::new(),
             history: HashMap::new(),
         }
@@ -75,6 +83,16 @@ fn in_repository(tabs: Vec<(String, PathBuf)>, top: &Path) -> Vec<String> {
         .filter(|(_, cwd)| limora_git::toplevel(cwd).as_deref() == Some(top))
         .map(|(key, _)| key)
         .collect()
+}
+
+fn repositories(spaces: &[Space]) -> Vec<PathBuf> {
+    let mut commons: Vec<PathBuf> = Vec::new();
+    for common in spaces.iter().filter_map(|space| space.common.as_ref()) {
+        if !commons.contains(common) {
+            commons.push(common.clone());
+        }
+    }
+    commons
 }
 
 fn moved(previous: Option<u64>, now: u64) -> bool {
@@ -109,6 +127,7 @@ impl Shell {
             commits: self.files_view == super::files::FilesView::History,
             lines: self.files_view == super::files::FilesView::Changes,
             listed: self.signals(),
+            show_new: self.settings.flag(SHOW_NEW),
         }
     }
 
@@ -118,6 +137,7 @@ impl Shell {
             .reads
             .watches
             .values()
+            .chain(self.reads.repositories.values())
             .filter_map(|slot| slot.watch.as_ref())
         {
             let Some(common) = watch.common() else {
@@ -133,9 +153,21 @@ impl Shell {
     }
 
     pub(super) fn listen_for_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(woken) = self.reads.woken.take() else {
+        let (Some(woken), Some(relist)) = (self.reads.woken.take(), self.reads.relist.take())
+        else {
             return;
         };
+        cx.spawn(async move |this, cx| {
+            while relist.recv().await.is_ok() {
+                if this
+                    .update(cx, |this, cx| this.refresh_sessions(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while woken.recv().await.is_ok() {
                 if this.update(cx, |this, cx| this.read_soon(cx)).is_err() {
@@ -289,31 +321,62 @@ impl Shell {
                 continue;
             }
             self.reads.watches.insert(root.clone(), Slot::default());
-            self.start_watch(root, cx);
+            self.start_watch(root, false, cx);
         }
     }
 
-    fn start_watch(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        let wake = self.reads.wake.clone();
+    pub(super) fn watch_repositories(&mut self, cx: &mut Context<Self>) {
+        let commons = repositories(&self.snapshot.spaces);
+        self.reads
+            .repositories
+            .retain(|common, _| commons.contains(common));
+        for common in commons {
+            if self.reads.repositories.contains_key(&common) {
+                continue;
+            }
+            self.reads
+                .repositories
+                .insert(common.clone(), Slot::default());
+            self.start_watch(common, true, cx);
+        }
+    }
+
+    fn slot(&mut self, root: &Path, repository: bool) -> Option<&mut Slot> {
+        match repository {
+            true => self.reads.repositories.get_mut(root),
+            false => self.reads.watches.get_mut(root),
+        }
+    }
+
+    fn start_watch(&mut self, root: PathBuf, repository: bool, cx: &mut Context<Self>) {
+        let wake = match repository {
+            true => self.reads.listed.clone(),
+            false => self.reads.wake.clone(),
+        };
         cx.spawn(async move |this, cx| {
             let folder = root.clone();
             let made = cx
                 .background_executor()
                 .spawn(async move {
-                    Watch::new(&folder, move || {
+                    let signal = move || {
                         let _ = wake.try_send(());
-                    })
-                    .ok()
+                    };
+                    match repository {
+                        true => Watch::repository(&folder, signal).ok(),
+                        false => Watch::new(&folder, signal).ok(),
+                    }
                 })
                 .await;
             let wait = this.update(cx, |this, cx| {
-                let slot = this.reads.watches.get_mut(&root)?;
+                let slot = this.slot(&root, repository)?;
                 if slot.watch.is_some() {
                     return None;
                 }
                 if made.is_some() {
                     slot.watch = made;
-                    this.read_soon(cx);
+                    if !repository {
+                        this.read_soon(cx);
+                    }
                     return None;
                 }
                 slot.failures += 1;
@@ -325,12 +388,10 @@ impl Shell {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
                 if this
-                    .reads
-                    .watches
-                    .get(&root)
+                    .slot(&root, repository)
                     .is_some_and(|slot| slot.watch.is_none())
                 {
-                    this.start_watch(root, cx);
+                    this.start_watch(root, repository, cx);
                 }
             });
         })
@@ -340,9 +401,35 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{BACKSTOP, backoff, due, in_repository, moved, uncommitted};
-    use crate::desktop::{diff_view::key, git_diff::Source};
-    use std::time::{Duration, Instant};
+    use super::{BACKSTOP, backoff, due, in_repository, moved, repositories, uncommitted};
+    use crate::desktop::{diff_view::key, git_diff::Source, workspace::Space};
+    use std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn each_repository_of_the_saved_spaces_is_watched_once() {
+        let space = |path: &str, common: Option<&str>| Space {
+            name: path.into(),
+            icon: None,
+            path: path.into(),
+            sessions: Vec::new(),
+            worktrees: Vec::new(),
+            common: common.map(PathBuf::from),
+        };
+        let spaces = [
+            space("/a", Some("/a/.git")),
+            space("/plain", None),
+            space("/a/sub", Some("/a/.git")),
+            space("/b", Some("/b/.git")),
+        ];
+        assert_eq!(
+            repositories(&spaces),
+            [PathBuf::from("/a/.git"), PathBuf::from("/b/.git")]
+        );
+        assert!(repositories(&spaces[1..2]).is_empty());
+    }
 
     #[test]
     fn a_failed_watch_retries_after_5_then_30_then_every_60_seconds() {

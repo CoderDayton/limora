@@ -20,7 +20,7 @@ use gpui::{
 };
 use std::path::{Path, PathBuf};
 
-const MENU_WIDTH: f32 = 236.;
+const MENU_WIDTH: f32 = 264.;
 const DIALOG_WIDTH: f32 = 460.;
 
 impl Shell {
@@ -41,6 +41,10 @@ impl Shell {
         let last = self.snapshot.spaces.len().saturating_sub(1);
         let can_up = index.is_some_and(|index| index > 0);
         let can_down = index.is_some_and(|index| index < last);
+        let hidden = index
+            .and_then(|index| self.snapshot.spaces.get(index))
+            .map_or(0, super::worktree_rows::hidden_count);
+        let unhide = path.to_path_buf();
         menu("space-menu", MENU_WIDTH)
             .child(
                 menu_item("space-edit", icon::PENCIL, "Edit", false).on_click(cx.listener(
@@ -66,6 +70,14 @@ impl Shell {
                     }),
                 ),
             )
+            .when(hidden > 0, |menu| {
+                let label = format!("Show hidden worktrees ({hidden})");
+                menu.child(
+                    menu_item("space-unhide", icon::SHOW, label, false).on_click(cx.listener(
+                        move |this, _, _, cx| this.show_hidden_worktrees(unhide.clone(), cx),
+                    )),
+                )
+            })
             .when(can_up || can_down, |menu| menu.child(menu_separator()))
             .when(can_up, |menu| {
                 menu.child(

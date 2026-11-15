@@ -30,7 +30,7 @@ mod tooltip;
 mod units;
 
 pub(super) use agent_mark::{AgentMarks, Mood};
-pub(super) use badge::{count_badge, status_badge, tag};
+pub(super) use badge::{count_badge, new_mark, status_badge, tag};
 pub(super) use card::panel;
 pub(super) use card_header::card_header;
 pub(super) use copy_chip::copy_chip;

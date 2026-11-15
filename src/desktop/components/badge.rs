@@ -41,6 +41,10 @@ pub(crate) fn tag(text: impl Into<SharedString>, tint: Hsla) -> Div {
         .text_color(tint)
 }
 
+pub(crate) fn new_mark() -> Div {
+    tag("new", token::Tone::Accent.solid())
+}
+
 pub(crate) fn status_badge(text: impl Into<SharedString>, tint: Hsla) -> Div {
     div()
         .flex_none()

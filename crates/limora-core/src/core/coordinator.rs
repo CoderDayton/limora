@@ -470,7 +470,9 @@ fn revive_alone(
     );
     let _place = Reservation::take(state, id)?;
     let shell = default_shell();
-    let home = std::env::var_os("HOME").map_or_else(|| "/".into(), std::path::PathBuf::from);
+    let home = space_home(state.registry.root(), &process).unwrap_or_else(|| {
+        std::env::var_os("HOME").map_or_else(|| "/".into(), std::path::PathBuf::from)
+    });
     // A conversation closed before its first message has no transcript, and
     // resuming it fails; the pane gets a shell and a note instead.
     if serde_json::from_value::<agents::Conversation>(process["agent"].clone())
@@ -488,6 +490,16 @@ fn revive_alone(
     mark_replaced(&mut previous, process, id)?;
     receipt["revived_from"] = json!(name);
     Ok(receipt)
+}
+
+fn space_home(root: &Path, process: &Value) -> Option<std::path::PathBuf> {
+    use crate::cli::spaces;
+    let mut saved = spaces::load(root);
+    saved.retain(|space| space.path.is_dir());
+    ["directory", "cwd"]
+        .iter()
+        .filter_map(|key| process[*key].as_str())
+        .find_map(|folder| Some(spaces::owner(&saved, Path::new(folder), true)?.path.clone()))
 }
 
 fn mark_replaced(store: &mut Store, mut process: Value, by: &str) -> Result<()> {
@@ -671,5 +683,37 @@ impl Drop for Controller {
         if controllers.get(&self.id) == Some(&self.token) {
             controllers.remove(&self.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::space_home;
+    use serde_json::json;
+
+    #[test]
+    fn a_revived_shell_whose_folder_is_gone_starts_in_its_space() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let disk = tempfile::tempdir()?;
+        let app = disk.path().join("app");
+        std::fs::create_dir(&app)?;
+        let gone = disk.path().join("app-fix");
+        let saved = json!({"spaces": [
+            {"path": disk.path()},
+            {"path": app, "worktrees": [{"id": "a", "path": gone, "gone": true}]},
+        ]});
+        std::fs::write(root.path().join("spaces.json"), saved.to_string())?;
+        let process = json!({"directory": gone.join("src"), "cwd": gone});
+        assert_eq!(space_home(root.path(), &process), Some(app.clone()));
+        let inside = json!({"cwd": app.join("deleted")});
+        assert_eq!(space_home(root.path(), &inside), Some(app.clone()));
+        std::fs::remove_dir(&app)?;
+        assert_eq!(
+            space_home(root.path(), &process),
+            Some(disk.path().to_owned()),
+            "a missing space folder falls through to the next one holding it"
+        );
+        assert_eq!(space_home(root.path(), &json!({"cwd": "/elsewhere"})), None);
+        Ok(())
     }
 }

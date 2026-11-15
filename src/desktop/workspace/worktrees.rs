@@ -1,5 +1,5 @@
 use super::toplevel;
-use crate::desktop::spaces::Saved;
+use crate::desktop::spaces::{Saved, Spaces};
 use limora_git::worktree::{self, Listing};
 use std::{
     collections::HashMap,
@@ -13,6 +13,12 @@ const STARTS: usize = 256;
 
 pub type Signals = HashMap<PathBuf, (u64, u64)>;
 
+#[derive(Clone, Debug, Default)]
+pub struct Gather {
+    pub signals: Signals,
+    pub show_new: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Worktree {
     pub id: String,
@@ -23,6 +29,7 @@ pub struct Worktree {
     pub locked: bool,
     pub prunable: bool,
     pub hidden: bool,
+    pub new: bool,
     pub name: Option<String>,
     pub sessions: Vec<String>,
 }
@@ -171,8 +178,14 @@ pub(super) fn id(space: &Path, path: &Path) -> String {
     })
 }
 
-pub(super) fn saved_ids() {
-    with(|cache| cache.ids.clear());
+pub(super) fn saved_ids(stored: &Spaces) {
+    let saved = |(space, path): &(PathBuf, PathBuf)| {
+        stored
+            .spaces
+            .iter()
+            .any(|saved| &saved.path == space && saved.worktrees.iter().any(|w| &w.path == path))
+    };
+    with(|cache| cache.ids.retain(|key, _| !saved(key)));
 }
 
 pub(super) fn found(path: &Path, listing: Option<&Listing>, owns_linked: bool) -> Vec<PathBuf> {
@@ -185,7 +198,7 @@ pub(super) fn found(path: &Path, listing: Option<&Listing>, owns_linked: bool) -
     let mut paths = vec![home];
     if owns_linked {
         for worktree in listing.checkouts() {
-            if !paths.contains(&worktree.path) {
+            if !paths.contains(&worktree.path) && worktree.path.join(".git").exists() {
                 paths.push(worktree.path.clone());
             }
         }
@@ -209,6 +222,7 @@ pub(super) fn join(saved: &Saved, paths: &[PathBuf], listing: Option<&Listing>) 
                 locked: row.is_some_and(|row| row.locked),
                 prunable: row.is_some_and(|row| row.prunable),
                 hidden: kept.is_some_and(|kept| kept.hidden),
+                new: kept.is_some_and(|kept| kept.new),
                 name: kept.and_then(|kept| kept.name.clone()),
                 sessions: Vec::new(),
             }

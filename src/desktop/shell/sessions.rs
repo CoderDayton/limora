@@ -179,7 +179,7 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.refreshes == generation {
-                    this.apply(snapshot);
+                    this.apply(snapshot, cx);
                     this.share_cwds(cx);
                     this.read_if_moved(cx);
                     cx.notify();
@@ -223,8 +223,9 @@ impl Shell {
         }
     }
 
-    fn apply(&mut self, snapshot: workspace::Snapshot) {
+    fn apply(&mut self, snapshot: workspace::Snapshot, cx: &mut Context<Self>) {
         self.snapshot.spaces = snapshot.spaces;
+        self.watch_repositories(cx);
         self.snapshot.core_error = snapshot.core_error;
         self.note_exited_programs();
         // A session id from the command line becomes its selector.
@@ -497,7 +498,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start_session(Some(folder), None, window, cx);
+        let space = self.space_path.clone();
+        self.start_session(Some(folder), space, None, window, cx);
     }
 
     /// Start a session in the focused space: in a new tab, or beside the
@@ -507,12 +509,13 @@ impl Shell {
             .current_space()
             .map(|space| space.path.clone())
             .or_else(|| self.snapshot.cwd.clone());
-        self.start_session(cwd, split, window, cx);
+        self.start_session(cwd, None, split, window, cx);
     }
 
     fn start_session(
         &mut self,
         cwd: Option<PathBuf>,
+        space: Option<PathBuf>,
         split: Option<Axis>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -553,7 +556,7 @@ impl Shell {
                         .and_then(|started| started.selector())
                         .ok();
                     if let Some(selector) = selector {
-                        this.place_new(selector, split, window, cx);
+                        this.place_new(selector, space, split, window, cx);
                     }
                 }
                 Err(error) => {
@@ -569,10 +572,14 @@ impl Shell {
     fn place_new(
         &mut self,
         selector: String,
+        space: Option<PathBuf>,
         split: Option<(u64, Axis)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if space.is_some() {
+            self.space_path = space;
+        }
         if let Some((id, axis)) = split
             && self.tabs.iter().any(|tab| tab.id == id)
         {

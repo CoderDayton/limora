@@ -40,6 +40,7 @@ mod tabs;
 mod terminal_card;
 mod usage_bar;
 mod window_chrome;
+mod worktree_rows;
 mod zoom;
 
 use super::components::InputState;
@@ -212,6 +213,7 @@ pub(super) struct Shell {
     tab_menu: Option<tab_menu::TabMenu>,
     /// The session whose right-click menu is open.
     session_menu: Option<session_menu::SessionMenu>,
+    worktree_menu: Option<PathBuf>,
     tab_drop: Option<tab_drag::TabDrop>,
     space_drag: Option<space_drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
@@ -427,6 +429,7 @@ impl Shell {
             history_search: false,
             tab_menu: None,
             session_menu: None,
+            worktree_menu: None,
             tab_drop: None,
             space_drag: None,
             space_git: HashMap::new(),

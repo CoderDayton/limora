@@ -5,25 +5,25 @@ use super::{
     running::busy_with,
     space_drag::DraggedSpace,
     window_chrome::drag_region,
+    worktree_rows::{Row, WORKTREE_HEAD, group_of, has_new, place, rows},
 };
 use crate::desktop::{
     components::{
         Glow, SNAPPY, card_header, chevron, dot, glyph, hover_button, keep_focus, line, meta,
-        panel, zpx,
+        new_mark, panel, zpx,
     },
     paths, programs,
     theme::{
         self, icon, radius, size, space,
         token::{self, Tone},
     },
-    workspace::{self, Session, Space, State},
+    workspace::{Session, Space, State},
 };
 use gpui::{
     AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Hsla, InteractiveElement,
     IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation, Stateful,
     StatefulInteractiveElement, Styled, deferred, div, img, prelude::FluentBuilder,
 };
-use std::path::Path;
 
 /// A closed space's tile; the open card's is larger.
 pub(super) const TILE: f32 = 24.;
@@ -37,7 +37,6 @@ const SESSION_ROW: f32 = 47.;
 /// A session's row with no line under its name.
 const SOLO_ROW: f32 = 30.;
 const EMPTY_ROW: f32 = 28.;
-const WORKTREE_HEAD: f32 = 20.;
 /// Between a card's rows.
 const ROW_GAP: f32 = 2.;
 
@@ -83,42 +82,6 @@ pub(super) fn row_hover_listener(
     })
 }
 
-fn groups<T>(items: Vec<T>, at: impl Fn(&T) -> usize) -> Vec<(usize, Vec<T>)> {
-    let mut groups: Vec<(usize, Vec<T>)> = Vec::new();
-    for item in items {
-        let index = at(&item);
-        match groups.iter_mut().find(|(group, _)| *group == index) {
-            Some((_, group)) => group.push(item),
-            None => groups.push((index, vec![item])),
-        }
-    }
-    groups.sort_by_key(|(index, _)| *index);
-    groups
-}
-
-fn shown_under(space: &Space, session: &Session) -> usize {
-    group_of(space.worktree_of(session))
-}
-
-fn group_of(found: Option<(usize, &workspace::Worktree)>) -> usize {
-    match found {
-        Some((at, worktree)) if !worktree.hidden => at,
-        _ => 0,
-    }
-}
-
-fn worktree_head(label: String) -> Div {
-    div()
-        .h(zpx(WORKTREE_HEAD))
-        .pl(zpx(space::S10))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(zpx(space::S6))
-        .child(glyph(icon::BRANCH, 11., token::text_muted()))
-        .child(fine(label))
-}
-
 /// How tall a session's row is with `under` beneath its name.
 fn row_height(under: &str) -> f32 {
     if under.is_empty() {
@@ -147,16 +110,6 @@ fn pip(tint: Hsla, hidden: bool) -> Div {
         pip.bg(token::raised()).border(zpx(1.5)).border_color(tint)
     } else {
         pip
-    }
-}
-
-/// Where a session is: from its space's folder when inside it
-/// (`limora/src`), else from home.
-fn place(space: &Space, cwd: &Path) -> String {
-    match cwd.strip_prefix(&space.path) {
-        Ok(rest) if rest.as_os_str().is_empty() => workspace::folder_name(&space.path),
-        Ok(rest) => format!("{}/{}", workspace::folder_name(&space.path), rest.display()),
-        Err(_) => paths::tilde(cwd),
     }
 }
 
@@ -407,6 +360,9 @@ impl Shell {
                     .flex_none()
                     .flex()
                     .items_center()
+                    .when(!open && has_new(space), |slot| {
+                        slot.child(new_mark().mr(zpx(space::S6)))
+                    })
                     .children(
                         self.space_pips(space, cx)
                             .filter(|_| !open)
@@ -462,20 +418,20 @@ impl Shell {
         let sessions = self.space_sessions(space, cx);
         let empty = sessions.is_empty();
         let shown = self.shown_panes();
-        let full = match sessions.len() {
-            0 => EMPTY_ROW + ROW_GAP,
-            _ => sessions
-                .iter()
-                .map(|(session, tab)| {
-                    let (under, ..) = self.session_line(space, session, *tab, cx);
-                    row_height(&under) + ROW_GAP
-                })
-                .sum(),
-        };
-        let at = |(session, _): &(&Session, Option<usize>)| shown_under(space, session);
-        let groups = groups(sessions, at);
-        let heads = groups.iter().filter(|(at, _)| *at > 0).count() as f32;
-        let full = full + heads * (WORKTREE_HEAD + ROW_GAP);
+        let at = |(session, _): &(&Session, Option<usize>)| group_of(space.worktree_of(session));
+        let rows = rows(&space.worktrees, sessions, at);
+        let mut full = if empty { EMPTY_ROW + ROW_GAP } else { 0. };
+        for row in &rows {
+            full += ROW_GAP
+                + match row {
+                    Row::Head(_) => WORKTREE_HEAD,
+                    Row::NewTab(_) => EMPTY_ROW,
+                    Row::Item((session, tab)) => {
+                        let (under, ..) = self.session_line(space, session, *tab, cx);
+                        row_height(&under)
+                    }
+                };
+        }
         let body = div()
             .overflow_hidden()
             .child(
@@ -484,20 +440,16 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(zpx(ROW_GAP))
-                    .children(groups.iter().flat_map(|(at, sessions)| {
-                        let head = space
-                            .worktrees
-                            .get(*at)
-                            .filter(|_| *at > 0)
-                            .map(|worktree| worktree_head(worktree.label()).into_any_element());
-                        let rows = sessions.iter().map(|(session, tab)| {
+                    .when(empty, |rows| rows.child(self.empty_row(space, cx)))
+                    .children(rows.iter().map(|row| match row {
+                        Row::Head(at) => self.worktree_head(space, *at, cx),
+                        Row::NewTab(at) => self.worktree_new_tab(space, *at, cx),
+                        Row::Item((session, tab)) => {
                             let on_screen = tab.is_some() && shown.contains(&session.selector);
                             self.session_row(space, session, *tab, on_screen, cx)
                                 .into_any_element()
-                        });
-                        head.into_iter().chain(rows).collect::<Vec<_>>()
-                    }))
-                    .when(empty, |rows| rows.child(self.empty_row(space, cx))),
+                        }
+                    })),
             )
             .with_spring(spring("body"), ease(), move |body, phase| {
                 let shown = phase.0.clamp(0., 1.);
@@ -598,6 +550,18 @@ impl Shell {
         let group: SharedString = format!("space-empty-{}", space.path.display()).into();
         let active = self.focus.is_empty() && self.space_path.as_ref() == Some(&space.path);
         let path = space.path.clone();
+        self.new_tab_row(group, active, cx)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.enter_space(path.clone(), window, cx);
+            }))
+    }
+
+    pub(super) fn new_tab_row(
+        &self,
+        group: SharedString,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id(group.clone())
             .group(group.clone())
@@ -618,9 +582,6 @@ impl Shell {
             })
             .child(glyph(icon::PLUS, 13., token::text_muted()))
             .child("New tab")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.enter_space(path.clone(), window, cx);
-            }))
     }
 
     /// The ⋯ button that opens a space's menu; it shows on hover.
@@ -979,50 +940,5 @@ impl Shell {
                 cx.listener(move |this, _, window, cx| this.open(selector.clone(), window, cx)),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{group_of, groups};
-    use crate::desktop::workspace::Worktree;
-
-    #[test]
-    fn a_hidden_worktrees_sessions_show_in_the_main_group() {
-        let worktree = |hidden: bool| Worktree {
-            id: "w".into(),
-            path: "/w".into(),
-            main: false,
-            branch: Some("fix".into()),
-            head: None,
-            locked: false,
-            prunable: false,
-            hidden,
-            name: None,
-            sessions: vec!["a".into()],
-        };
-        let (shown, hidden) = (worktree(false), worktree(true));
-        assert_eq!(group_of(Some((2, &shown))), 2);
-        assert_eq!(group_of(Some((2, &hidden))), 0);
-        assert_eq!(group_of(None), 0);
-        let rows = vec![("a", group_of(Some((1, &hidden)))), ("b", 0)];
-        let grouped = groups(rows, |row| row.1);
-        assert_eq!(grouped.len(), 1, "no header group for a hidden worktree");
-    }
-
-    #[test]
-    fn sessions_group_by_worktree_with_the_main_one_first() {
-        let rows = vec![("a", 0), ("b", 2), ("c", 0), ("d", 1), ("e", 2)];
-        let grouped: Vec<(usize, Vec<&str>)> = groups(rows, |row| row.1)
-            .into_iter()
-            .map(|(at, rows)| (at, rows.into_iter().map(|row| row.0).collect()))
-            .collect();
-        assert_eq!(
-            grouped,
-            [(0, vec!["a", "c"]), (1, vec!["d"]), (2, vec!["b", "e"])]
-        );
-        let alone = groups(vec![("a", 0), ("b", 0)], |row| row.1);
-        assert_eq!(alone.len(), 1);
-        assert!(groups(Vec::<(&str, usize)>::new(), |row| row.1).is_empty());
     }
 }

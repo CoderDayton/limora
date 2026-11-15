@@ -1019,6 +1019,12 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "Leave out spaces with nothing running, except the one in front.",
                         false,
                     ),
+                    toggle(
+                        "sidebar.show_new_worktrees",
+                        "Show new worktrees automatically",
+                        "A worktree made outside Limora appears under its space, marked new. Off, it is added hidden.",
+                        true,
+                    ),
                 ],
             ),
             group(

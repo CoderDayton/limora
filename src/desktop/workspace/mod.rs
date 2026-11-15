@@ -62,6 +62,7 @@ pub struct Query {
     pub commits: bool,
     pub lines: bool,
     pub listed: Signals,
+    pub show_new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,13 +79,17 @@ impl Target {
 
 pub fn sessions(request: &Query) -> Snapshot {
     let mut snapshot = Snapshot::default();
+    let gather = worktrees::Gather {
+        signals: request.listed.clone(),
+        show_new: request.show_new,
+    };
     match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2))
         .and_then(limora_core::api::entries)
     {
-        Ok(list) => snapshot.spaces = spaces(&request.root, &list, &request.listed),
+        Ok(list) => snapshot.spaces = spaces(&request.root, &list, &gather),
         Err(error) => {
             // Saved spaces still show while the core is down.
-            snapshot.spaces = spaces(&request.root, &[], &request.listed);
+            snapshot.spaces = spaces(&request.root, &[], &gather);
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }

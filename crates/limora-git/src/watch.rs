@@ -35,11 +35,28 @@ struct Places {
     git: Vec<PathBuf>,
     modules: Vec<PathBuf>,
     repo: Option<gix::ThreadSafeRepository>,
+    only_worktrees: bool,
 }
 
 impl Watch {
     pub fn new(dir: &Path, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
-        let places = Places::of(dir)?;
+        Watch::over(Places::of(dir)?, signal)
+    }
+
+    pub fn repository(dir: &Path, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
+        let repo = gix::discover(dir).map_err(text)?;
+        let common = canonical(&repo.current_dir().join(repo.common_dir()));
+        let places = Places {
+            top: common.clone(),
+            git: vec![common],
+            modules: Vec::new(),
+            repo: None,
+            only_worktrees: true,
+        };
+        Watch::over(places, signal)
+    }
+
+    fn over(places: Places, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
         let inner = Arc::new(Mutex::new(Inner {
             debouncer: None,
             watched: HashSet::new(),
@@ -126,12 +143,13 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
         if places.churn(path) {
             continue;
         }
-        relevant = true;
+        relevant |= !places.only_worktrees;
         if places.names_a_ref(path) {
             *refs += 1;
         }
         if places.names_a_worktree(path) {
             *listing += 1;
+            relevant = true;
         }
         let Some(debouncer) = debouncer.as_mut() else {
             continue;
@@ -208,6 +226,7 @@ impl Places {
                 git,
                 modules,
                 repo: Some(repo.into_sync()),
+                only_worktrees: false,
             });
         }
         if !dir.is_dir() {
@@ -218,10 +237,18 @@ impl Places {
             git: Vec::new(),
             modules: Vec::new(),
             repo: None,
+            only_worktrees: false,
         })
     }
 
     fn roots(&self) -> (Vec<(PathBuf, RecursiveMode)>, bool) {
+        if self.only_worktrees {
+            let mut roots = vec![(self.top.clone(), RecursiveMode::NonRecursive)];
+            if let Some(worktrees) = self.worktrees().filter(|dir| dir.is_dir()) {
+                roots.push((worktrees, RecursiveMode::Recursive));
+            }
+            return (roots, false);
+        }
         let (dirs, capped) = self.walk(&self.top, MAX_DIRS);
         let mut roots: Vec<_> = dirs
             .into_iter()
@@ -545,6 +572,43 @@ mod tests {
         repo.git(&["worktree", "remove", path]);
         assert!(signalled(&signals), "a removal signals");
         assert!(watch.listing() > switched, "a removal moves the listing");
+    }
+
+    #[test]
+    fn a_repository_watch_hears_only_worktree_changes() {
+        let repo = Repo::init("main");
+        repo.commit("first", &[("src/a.txt", Some("a\n"))]);
+        let out = tempfile::tempdir().expect("a temp dir");
+        let (send, signals) = channel();
+        let watch = Watch::repository(&repo.top.join("src"), move || {
+            let _ = send.send(());
+        })
+        .expect("a repository watch");
+        settle(&signals);
+        assert_eq!(watch.common(), Some(repo.top.join(".git")));
+        assert_eq!(
+            watch.watched(),
+            1,
+            "only the git dir until a worktree exists"
+        );
+        repo.write("src/a.txt", "b\n");
+        repo.git(&["add", "src/a.txt"]);
+        repo.git(&["commit", "-q", "-m", "second"]);
+        assert!(quiet(&signals), "edits and commits stay quiet");
+        let one = out.path().join("one");
+        let path = one.to_str().expect("a utf-8 path");
+        repo.git(&["worktree", "add", "-q", "-b", "one", path]);
+        assert!(signalled(&signals), "a new worktree signals");
+        assert!(watch.listing() > 0);
+        crate::fixture::git(&one, &["commit", "-q", "--allow-empty", "-m", "in one"]);
+        assert!(quiet(&signals), "a commit in a linked worktree stays quiet");
+        repo.git(&["checkout", "-q", "-b", "other"]);
+        assert!(
+            signalled(&signals),
+            "a branch switch in the main worktree signals"
+        );
+        repo.git(&["worktree", "remove", path]);
+        assert!(signalled(&signals), "a removed worktree signals");
     }
 
     #[test]

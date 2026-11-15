@@ -54,8 +54,14 @@ impl Saved {
         self.worktrees.iter().find(|worktree| worktree.path == path)
     }
 
-    pub fn remember(&mut self, paths: &[PathBuf], mut id: impl FnMut(&Path) -> String) {
-        for path in paths {
+    pub fn remember(
+        &mut self,
+        paths: &[PathBuf],
+        show_new: bool,
+        mut id: impl FnMut(&Path) -> String,
+    ) {
+        let first = self.worktrees.is_empty();
+        for (at, path) in paths.iter().enumerate() {
             match self
                 .worktrees
                 .iter_mut()
@@ -63,11 +69,56 @@ impl Saved {
             {
                 Some(worktree) => worktree.gone = false,
                 None => {
-                    let id = id(path);
-                    self.worktrees.push(SavedWorktree::new(path.clone(), id));
+                    let home = at == 0 || self.path.starts_with(path);
+                    let (new, hidden) = arrival(first, home, show_new);
+                    let mut worktree = SavedWorktree::new(path.clone(), id(path));
+                    worktree.new = new;
+                    worktree.hidden = hidden;
+                    self.worktrees.push(worktree);
                 }
             }
         }
+    }
+
+    pub fn opened(&mut self, path: &Path) -> bool {
+        match self
+            .worktrees
+            .iter_mut()
+            .find(|worktree| worktree.path == path)
+        {
+            Some(worktree) if worktree.new => {
+                worktree.new = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn hide(&mut self, path: &Path) -> bool {
+        if self.path.starts_with(path) {
+            return false;
+        }
+        match self
+            .worktrees
+            .iter_mut()
+            .find(|worktree| worktree.path == path)
+        {
+            Some(worktree) if !worktree.hidden => {
+                worktree.hidden = true;
+                worktree.new = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn show_hidden(&mut self) -> usize {
+        let mut shown = 0;
+        for worktree in self.worktrees.iter_mut().filter(|worktree| worktree.hidden) {
+            worktree.hidden = false;
+            shown += 1;
+        }
+        shown
     }
 
     pub fn retire(&mut self, listed: &[PathBuf], present: impl Fn(&Path) -> bool) {
@@ -91,8 +142,18 @@ pub(super) struct SavedWorktree {
     pub created_here: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+pub(super) fn arrival(first: bool, home: bool, show_new: bool) -> (bool, bool) {
+    match (first || home, show_new) {
+        (true, _) => (false, false),
+        (false, true) => (true, false),
+        (false, false) => (false, true),
+    }
 }
 
 impl SavedWorktree {
@@ -104,6 +165,7 @@ impl SavedWorktree {
             name: None,
             created_here: false,
             gone: false,
+            new: false,
             rest: Map::new(),
         }
     }
@@ -210,6 +272,19 @@ pub(super) fn add(root: &Path, folder: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
+pub(super) fn change_space(
+    root: &Path,
+    space: &Path,
+    change: impl FnOnce(&mut Saved),
+) -> Result<()> {
+    update(root, |spaces| {
+        if let Some(saved) = spaces.spaces.iter_mut().find(|saved| saved.path == space) {
+            change(saved);
+        }
+    })?;
+    Ok(())
+}
+
 /// Set a space's custom name and icon; `None` restores the defaults.
 pub(super) fn edit(
     root: &Path,
@@ -237,10 +312,11 @@ impl Spaces {
         move_before(&mut self.spaces, |space| &space.path, path, before);
     }
 
-    pub fn owner(&self, path: &Path) -> Option<usize> {
+    pub fn owner(&self, path: &Path, settled: bool) -> Option<usize> {
         limora_core::claims::owner(
             &self.spaces,
             path,
+            settled,
             |space| &space.path,
             |space| {
                 space
@@ -394,11 +470,62 @@ mod tests {
         let mut spaces = Spaces::default();
         spaces.insert(PathBuf::from("/p"));
         spaces.insert(PathBuf::from("/p/inner"));
-        let owner = |path: &str| spaces.owner(Path::new(path));
+        let owner = |path: &str| spaces.owner(Path::new(path), false);
         assert_eq!(owner("/p/inner/src"), Some(1));
         assert_eq!(owner("/p/other"), Some(0));
         assert_eq!(owner("/elsewhere"), None);
         assert_eq!(owner("/pp"), None);
+    }
+
+    #[test]
+    fn only_worktrees_found_after_the_first_listing_are_new() {
+        assert_eq!(arrival(true, false, true), (false, false), "first listing");
+        assert_eq!(arrival(false, true, true), (false, false), "main worktree");
+        assert_eq!(arrival(false, false, true), (true, false), "detected later");
+        assert_eq!(arrival(false, false, false), (false, true), "setting off");
+        let id = |path: &Path| path.display().to_string();
+        let mut space = Saved::new(PathBuf::from("/p"));
+        space.remember(&[PathBuf::from("/p"), PathBuf::from("/p-old")], true, id);
+        assert!(space.worktrees.iter().all(|w| !w.new && !w.hidden));
+        space.remember(&[PathBuf::from("/p"), PathBuf::from("/p-fix")], true, id);
+        assert!(space.worktree(Path::new("/p-fix")).is_some_and(|w| w.new));
+        space.remember(&[PathBuf::from("/p"), PathBuf::from("/p-quiet")], false, id);
+        let quiet = space.worktree(Path::new("/p-quiet"));
+        assert!(quiet.is_some_and(|w| w.hidden && !w.new));
+        assert!(space.opened(Path::new("/p-fix")));
+        assert!(
+            !space.opened(Path::new("/p-fix")),
+            "opening twice changes nothing"
+        );
+        assert!(space.worktree(Path::new("/p-fix")).is_some_and(|w| !w.new));
+        let mut sub = Saved::new(PathBuf::from("/r/sub"));
+        sub.remember(&[PathBuf::from("/r")], true, id);
+        sub.worktrees.clear();
+        sub.remember(&[PathBuf::from("/x"), PathBuf::from("/r")], true, id);
+        sub.remember(&[PathBuf::from("/x"), PathBuf::from("/r")], true, id);
+        assert!(sub.worktrees.iter().all(|w| !w.new));
+    }
+
+    #[test]
+    fn hiding_skips_the_main_worktree_and_showing_unhides_all() {
+        let id = |path: &Path| path.display().to_string();
+        let mut space = Saved::new(PathBuf::from("/p/src"));
+        let found = [
+            PathBuf::from("/p"),
+            PathBuf::from("/p-a"),
+            PathBuf::from("/p-b"),
+        ];
+        space.remember(&found[..1], true, id);
+        space.remember(&found, true, id);
+        assert!(!space.hide(Path::new("/p")), "the main worktree stays");
+        assert!(!space.hide(Path::new("/elsewhere")));
+        assert!(space.hide(Path::new("/p-a")));
+        assert!(space.hide(Path::new("/p-b")));
+        assert!(!space.hide(Path::new("/p-b")), "already hidden");
+        assert!(space.worktrees.iter().all(|w| !w.new));
+        assert_eq!(space.show_hidden(), 2);
+        assert_eq!(space.show_hidden(), 0);
+        assert!(space.worktrees.iter().all(|w| !w.hidden));
     }
 
     #[test]
@@ -413,25 +540,25 @@ mod tests {
         )?;
         let fresh = || uuid::Uuid::new_v4().to_string();
         let spaces = update(root.path(), |spaces| {
-            spaces.spaces[0].remember(&[PathBuf::from("/r")], |_| fresh());
+            spaces.spaces[0].remember(&[PathBuf::from("/r")], true, |_| fresh());
             let listed = [PathBuf::from("/p"), PathBuf::from("/elsewhere/p-new")];
-            spaces.spaces[1].remember(&listed, |_| fresh());
+            spaces.spaces[1].remember(&listed, true, |_| fresh());
         })?;
-        let owner = |path: &str| spaces.owner(Path::new(path));
+        let owner = |path: &str| spaces.owner(Path::new(path), false);
         assert_eq!(owner("/elsewhere/p-fix/src"), Some(1));
         assert_eq!(owner("/elsewhere/p-new"), Some(1));
         assert_eq!(owner("/r/other"), None);
         let mut retired = spaces.clone();
         let listed = [PathBuf::from("/p")];
         retired.spaces[1].retire(&listed, |path| path == Path::new("/elsewhere/p-fix"));
-        assert_eq!(retired.owner(Path::new("/elsewhere/p-new")), None);
-        assert_eq!(retired.owner(Path::new("/elsewhere/p-fix")), Some(1));
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-new"), false), None);
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-fix"), false), Some(1));
         assert_eq!(
             retired.spaces[1].worktrees[2].id,
             spaces.spaces[1].worktrees[2].id
         );
-        retired.spaces[1].remember(&[PathBuf::from("/elsewhere/p-new")], |_| fresh());
-        assert_eq!(retired.owner(Path::new("/elsewhere/p-new")), Some(1));
+        retired.spaces[1].remember(&[PathBuf::from("/elsewhere/p-new")], true, |_| fresh());
+        assert_eq!(retired.owner(Path::new("/elsewhere/p-new"), false), Some(1));
         assert_eq!(
             retired.spaces[1].worktrees[2].id,
             spaces.spaces[1].worktrees[2].id

@@ -376,7 +376,7 @@ fn list_spaces(root: &Path, output: Output) -> Result<()> {
     let live = |space: &spaces::Space| -> Vec<&str> {
         list.iter()
             .filter(|entry| !over(entry))
-            .filter(|entry| spaces::owner(&spaces, &start_dir(entry)) == Some(space))
+            .filter(|entry| spaces::owner(&spaces, &start_dir(entry), false) == Some(space))
             .filter_map(Recording::selector)
             .collect()
     };
@@ -658,8 +658,8 @@ fn print_sessions(list: &[&Recording], spaces: &[spaces::Space]) {
         .iter()
         .map(|entry| {
             let start = start_dir(entry);
-            let space =
-                spaces::owner(spaces, &start).map_or("-".into(), |space| space.name.clone());
+            let space = spaces::owner(spaces, &start, over(entry) || !start.exists())
+                .map_or("-".into(), |space| space.name.clone());
             [
                 entry.selector().map(short).unwrap_or_default(),
                 state(entry).into(),
@@ -688,7 +688,7 @@ fn print_sessions(list: &[&Recording], spaces: &[spaces::Space]) {
 }
 
 /// The spaces the window saved in `ROOT/spaces.json`, read-only here.
-mod spaces {
+pub(crate) mod spaces {
     use std::path::{Path, PathBuf};
 
     #[derive(Debug, PartialEq, Eq)]
@@ -744,10 +744,11 @@ mod spaces {
     }
 
     /// The space a folder belongs to: the deepest one holding it.
-    pub fn owner<'a>(spaces: &'a [Space], path: &Path) -> Option<&'a Space> {
+    pub fn owner<'a>(spaces: &'a [Space], path: &Path, settled: bool) -> Option<&'a Space> {
         let at = crate::claims::owner(
             spaces,
             path,
+            settled,
             |space| &space.path,
             |space| {
                 space
@@ -1015,7 +1016,8 @@ mod tests {
         .unwrap();
         let spaces = spaces::load(root.path());
         assert_eq!(spaces[0].name, "w");
-        let owner = |path: &str| spaces::owner(&spaces, Path::new(path)).map(|s| s.name.clone());
+        let owner =
+            |path: &str| spaces::owner(&spaces, Path::new(path), false).map(|s| s.name.clone());
         assert_eq!(owner("/w/app/src").as_deref(), Some("App"));
         assert_eq!(owner("/w/other").as_deref(), Some("w"));
         assert_eq!(owner("/elsewhere"), None);
@@ -1032,9 +1034,12 @@ mod tests {
         )
         .unwrap();
         let spaces = spaces::load(root.path());
-        let owner = |path: &str| spaces::owner(&spaces, Path::new(path)).map(|s| s.name.clone());
+        let owner =
+            |path: &str| spaces::owner(&spaces, Path::new(path), false).map(|s| s.name.clone());
         assert_eq!(owner("/t/app-fix/src").as_deref(), Some("App"));
         assert_eq!(owner("/t/app-old/src"), None);
+        let settled = spaces::owner(&spaces, Path::new("/t/app-old/src"), true);
+        assert_eq!(settled.map(|s| s.name.as_str()), Some("App"));
         assert_eq!(owner("/w/app").as_deref(), Some("App"));
         assert_eq!(owner("/r/other"), None);
         assert_eq!(owner("/t/other"), None);

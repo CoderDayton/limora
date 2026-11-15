@@ -1,6 +1,6 @@
 use super::{
     sessions::{Session, State, session},
-    worktrees::{self, Signals, Worktree},
+    worktrees::{self, Gather, Signals, Worktree},
 };
 use crate::desktop::spaces as store;
 use limora_core::api::Recording;
@@ -20,6 +20,7 @@ pub struct Space {
     pub path: PathBuf,
     pub sessions: Vec<Session>,
     pub worktrees: Vec<Worktree>,
+    pub common: Option<PathBuf>,
 }
 
 impl Space {
@@ -60,23 +61,35 @@ fn apply(
     spaces: &mut store::Spaces,
     adopted: &[PathBuf],
     listed: &mut Listed,
-    signals: &Signals,
+    gather: &Gather,
+    opened: &[&Path],
 ) -> Vec<Vec<PathBuf>> {
     for top in adopted {
-        if spaces.owner(top).is_none() {
+        if spaces.owner(top, false).is_none() {
             spaces.insert(top.clone());
         }
     }
-    listed_for(spaces, listed, signals);
+    listed_for(spaces, listed, &gather.signals);
     let owns = owners(spaces, listed);
     let mut plan = Vec::new();
     for (space, owns) in spaces.spaces.iter_mut().zip(owns) {
         let listing = listed.get(&space.path).and_then(Option::as_ref);
         let paths = worktrees::found(&space.path, listing, owns);
         let folder = space.path.clone();
-        space.remember(&paths, |path| worktrees::id(&folder, path));
+        space.remember(&paths, gather.show_new, |path| worktrees::id(&folder, path));
+        for path in paths.iter().skip(1) {
+            if opened.iter().any(|start| start.starts_with(path)) {
+                space.opened(path);
+            }
+        }
         if let Some(listing) = listing.filter(|listing| owns && listing.complete) {
-            space.retire(&paths, |path| git_worktree::belongs(path, &listing.common));
+            let registered: Vec<PathBuf> = listing
+                .checkouts()
+                .map(|worktree| worktree.path.clone())
+                .collect();
+            space.retire(&registered, |path| {
+                git_worktree::belongs(path, &listing.common)
+            });
         }
         plan.push(paths);
     }
@@ -87,7 +100,8 @@ fn apply(
 /// running session started outside every space saves its git project (or
 /// folder) as a new space, so nothing running is hidden; old ended
 /// recordings never add spaces.
-pub(super) fn spaces(root: &Path, list: &[Recording], signals: &Signals) -> Vec<Space> {
+pub(super) fn spaces(root: &Path, list: &[Recording], gather: &Gather) -> Vec<Space> {
+    let signals = &gather.signals;
     let started: Vec<(PathBuf, Session)> = list
         .iter()
         .filter_map(|entry| {
@@ -102,20 +116,25 @@ pub(super) fn spaces(root: &Path, list: &[Recording], signals: &Signals) -> Vec<
     let mut listed = Listed::new();
     listed_for(&saved, &mut listed, signals);
     let adopted = adoptions(&saved, &started, &mut listed, signals);
+    let opened: Vec<&Path> = started
+        .iter()
+        .filter(|(_, session)| session.state != State::Ended)
+        .map(|(start, _)| start.as_path())
+        .collect();
     let mut changed = saved.clone();
-    let plan = apply(&mut changed, &adopted, &mut listed, signals);
+    let plan = apply(&mut changed, &adopted, &mut listed, gather, &opened);
     // Unsaved, the new spaces still show for this refresh.
     let (saved, plan) = if changed == saved {
-        worktrees::saved_ids();
+        worktrees::saved_ids(&saved);
         (changed, plan)
     } else {
         let mut planned = None;
         let stored = store::update(root, |spaces| {
-            planned = Some(apply(spaces, &adopted, &mut listed, signals));
+            planned = Some(apply(spaces, &adopted, &mut listed, gather, &opened));
         });
         match (stored, planned) {
             (Ok(stored), Some(planned)) => {
-                worktrees::saved_ids();
+                worktrees::saved_ids(&stored);
                 (stored, planned)
             }
             _ => (changed, plan),
@@ -123,7 +142,11 @@ pub(super) fn spaces(root: &Path, list: &[Recording], signals: &Signals) -> Vec<
     };
     let mut spaces = shown(&saved, &plan, &listed);
     for (start, session) in started {
-        if let Some(space) = saved.owner(&start).and_then(|at| spaces.get_mut(at)) {
+        let settled = session.state == State::Ended || !start.exists();
+        if let Some(space) = saved
+            .owner(&start, settled)
+            .and_then(|at| spaces.get_mut(at))
+        {
             let at = worktrees::holding(&space.worktrees, &start);
             if let Some(worktree) = space.worktrees.get_mut(at) {
                 worktree.sessions.push(session.selector.clone());
@@ -155,6 +178,7 @@ fn shown(saved: &store::Spaces, plan: &[Vec<PathBuf>], listed: &Listed) -> Vec<S
                 path: space.path.clone(),
                 sessions: Vec::new(),
                 worktrees: worktrees::join(space, paths, listing),
+                common: listing.map(|listing| listing.common.clone()),
             }
         })
         .collect()
@@ -210,7 +234,7 @@ fn adoptions(
     for (start, session) in started {
         if session.state == State::Ended
             || !start.is_absolute()
-            || saved.owner(start).is_some()
+            || saved.owner(start, !start.exists()).is_some()
             || saved.dismissed(start, session.created)
             || tops.contains_key(start.as_path())
         {
@@ -256,8 +280,11 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn none() -> Signals {
-        Signals::new()
+    fn none() -> Gather {
+        Gather {
+            signals: Signals::new(),
+            show_new: true,
+        }
     }
 
     fn typed(list: &Value) -> Vec<Recording> {
@@ -496,8 +523,104 @@ mod tests {
         at.canonicalize().expect("a canonical folder")
     }
 
-    fn moved(common: &Path, count: u64) -> Signals {
-        Signals::from([(common.to_owned(), (u64::MAX, count))])
+    fn moved(common: &Path, count: u64) -> Gather {
+        Gather {
+            signals: Signals::from([(common.to_owned(), (u64::MAX, count))]),
+            show_new: true,
+        }
+    }
+
+    fn paths(space: &Space) -> Vec<(PathBuf, bool)> {
+        space
+            .worktrees
+            .iter()
+            .map(|worktree| (worktree.path.clone(), worktree.new))
+            .collect()
+    }
+
+    #[test]
+    fn a_half_made_worktree_shows_no_row_until_its_marker_exists() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let disk = tempfile::tempdir()?;
+        let main = project(&disk.path().join("app"));
+        let common = main.join(".git");
+        store::add(root.path(), &main)?;
+        spaces(root.path(), &[], &moved(&common, 0));
+        let half = linked(&main, &disk.path().join("app-half"), "half");
+        let marker = std::fs::read(half.join(".git"))?;
+        std::fs::remove_file(half.join(".git"))?;
+        let found = spaces(root.path(), &[], &moved(&common, 1));
+        assert_eq!(paths(&found[0]), [(main.clone(), false)]);
+        assert!(store::load(root.path()).spaces[0].worktree(&half).is_none());
+        std::fs::write(half.join(".git"), marker)?;
+        let found = spaces(root.path(), &[], &moved(&common, 2));
+        assert_eq!(paths(&found[0]), [(main, false), (half, true)]);
+        Ok(())
+    }
+
+    #[test]
+    fn new_worktrees_are_marked_until_opened_and_hidden_with_the_setting_off() -> anyhow::Result<()>
+    {
+        let root = tempfile::tempdir()?;
+        let disk = tempfile::tempdir()?;
+        let main = project(&disk.path().join("app"));
+        let common = main.join(".git");
+        let old = linked(&main, &disk.path().join("app-old"), "old");
+        store::add(root.path(), &main)?;
+        let found = spaces(root.path(), &[], &moved(&common, 0));
+        assert_eq!(
+            paths(&found[0]),
+            [(main.clone(), false), (old.clone(), false)]
+        );
+        let fresh = linked(&main, &disk.path().join("app-fresh"), "fresh");
+        let new = |found: &[Space]| {
+            let worktree = found[0].worktrees.iter().find(|w| w.path == fresh);
+            worktree.expect("the fresh worktree").new
+        };
+        assert!(new(&spaces(root.path(), &[], &moved(&common, 1))));
+        let list = typed(&json!([running("a", &fresh.join("src"))]));
+        let found = spaces(root.path(), &list, &moved(&common, 1));
+        assert!(!new(&found), "a tab opened there clears the mark");
+        let saved = store::load(root.path());
+        assert!(saved.spaces[0].worktree(&fresh).is_some_and(|w| !w.new));
+        let quiet = linked(&main, &disk.path().join("app-quiet"), "quiet");
+        let mut off = moved(&common, 2);
+        off.show_new = false;
+        let found = spaces(root.path(), &[], &off);
+        let shown = found[0].worktrees.iter().find(|w| w.path == quiet);
+        assert!(shown.is_some_and(|w| w.hidden && !w.new));
+        assert!(
+            found[0]
+                .worktrees
+                .iter()
+                .filter(|w| w.path != quiet)
+                .all(|w| !w.hidden)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn sessions_of_a_removed_worktree_stay_under_the_space() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let disk = tempfile::tempdir()?;
+        let main = project(&disk.path().join("app"));
+        let common = main.join(".git");
+        let feature = linked(&main, &disk.path().join("app-feature"), "feature");
+        store::add(root.path(), &main)?;
+        let mut ended = running("a", &feature);
+        ended["last_process"]["phase"] = json!("exited");
+        let list = typed(&json!([ended, running("b", &feature.join("src"))]));
+        let found = spaces(root.path(), &list, &moved(&common, 0));
+        assert_eq!(found[0].sessions.len(), 2);
+        let path = feature.to_str().expect("a utf-8 path");
+        git(&main, &["worktree", "remove", "--force", path]);
+        let found = spaces(root.path(), &list, &moved(&common, 1));
+        assert_eq!(found.len(), 1, "no space for the removed folder");
+        assert_eq!(found[0].sessions.len(), 2, "its sessions stay");
+        assert_eq!(paths(&found[0]), [(main.clone(), false)]);
+        let saved = store::load(root.path());
+        assert!(saved.spaces[0].worktree(&feature).is_some_and(|w| w.gone));
+        Ok(())
     }
 
     #[test]
@@ -549,9 +672,9 @@ mod tests {
         store::add(root.path(), &b)?;
         let mut saved = store::load(root.path());
         let mut listed = Listed::new();
-        listed_for(&saved, &mut listed, &none());
+        listed_for(&saved, &mut listed, &Signals::new());
         saved.reorder(&b, Some(&a));
-        let plan = apply(&mut saved, &[], &mut listed, &none());
+        let plan = apply(&mut saved, &[], &mut listed, &none(), &[]);
         assert_eq!(plan, [vec![b.clone()], vec![a.clone(), a_fix.clone()]]);
         let shown = shown(&saved, &plan, &listed);
         assert_eq!(shown[0].worktrees[0].branch.as_deref(), Some("main"));
@@ -579,21 +702,21 @@ mod tests {
         spaces(root.path(), &[], &moved(&common, 1));
         let saved = store::load(root.path());
         assert_eq!(
-            saved.owner(&feature),
+            saved.owner(&feature, false),
             Some(0),
             "a partial listing retires nothing"
         );
         git(&main, &["worktree", "prune"]);
         spaces(root.path(), &[], &moved(&common, 2));
         let saved = store::load(root.path());
-        assert_eq!(saved.owner(&feature), None);
-        assert_eq!(saved.owner(&other), None);
+        assert_eq!(saved.owner(&feature, false), None);
+        assert_eq!(saved.owner(&other, false), None);
         let kept = saved.spaces[0].worktree(&feature).map(|w| w.id.clone());
         assert_eq!(kept, id, "a gone worktree keeps its id");
         let back = linked(&main, &feature, "again");
         spaces(root.path(), &[], &moved(&common, 3));
         let saved = store::load(root.path());
-        assert_eq!(saved.owner(&back), Some(0));
+        assert_eq!(saved.owner(&back, false), Some(0));
         assert_eq!(saved.spaces[0].worktree(&back).map(|w| w.id.clone()), id);
         Ok(())
     }
@@ -607,12 +730,16 @@ mod tests {
             worktrees::listing(&main, signals, None);
             worktrees::reads(&common)
         };
-        assert_eq!(read(&none()), 1);
-        assert_eq!(read(&none()), 1);
+        assert_eq!(read(&Signals::new()), 1);
+        assert_eq!(read(&Signals::new()), 1);
         let watched = Signals::from([(common.clone(), (5, 0))]);
         assert_eq!(read(&watched), 2);
         assert_eq!(read(&watched), 2);
-        assert_eq!(read(&none()), 2, "a caller with no watch uses the cache");
+        assert_eq!(
+            read(&Signals::new()),
+            2,
+            "a caller with no watch uses the cache"
+        );
         let other = Signals::from([(disk.path().to_owned(), (9, 9))]);
         assert_eq!(
             read(&other),

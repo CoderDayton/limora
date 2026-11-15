@@ -193,6 +193,7 @@ impl Render for Shell {
                 self.space_menu.is_some()
                     || self.tab_menu.is_some()
                     || self.session_menu.is_some()
+                    || self.worktree_menu.is_some()
                     || self.usage_open
                     || self.server_open
                     || self.help_menu

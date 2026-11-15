@@ -79,6 +79,7 @@ impl Shell {
         self.files_menu = false;
         self.tab_menu = None;
         self.session_menu = None;
+        self.worktree_menu = None;
         self.close_status_menus();
         self.help_menu = false;
         self.sidebar_menu = false;
