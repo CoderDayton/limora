@@ -447,16 +447,7 @@ impl Shell {
                         self.session_row(space, session, *tab, on_screen, cx)
                     }))
                     .when(sessions.is_empty(), |rows| {
-                        rows.child(
-                            div()
-                                .h(zpx(EMPTY_ROW))
-                                .pl(zpx(space::S14))
-                                .flex()
-                                .items_center()
-                                .text_size(zpx(size::SMALL))
-                                .text_color(token::text_muted())
-                                .child("Nothing running here."),
-                        )
+                        rows.child(self.empty_row(space, cx))
                     }),
             )
             .with_spring(spring("body"), ease(), move |body, phase| {
@@ -551,6 +542,35 @@ impl Shell {
                 cx.stop_propagation();
                 this.toggle_space(&path);
                 cx.notify();
+            }))
+    }
+
+    fn empty_row(&self, space: &Space, cx: &mut Context<Self>) -> impl IntoElement {
+        let group: SharedString = format!("space-empty-{}", space.path.display()).into();
+        let active = self.focus.is_empty() && self.space_path.as_ref() == Some(&space.path);
+        let path = space.path.clone();
+        div()
+            .id(group.clone())
+            .group(group.clone())
+            .h(zpx(EMPTY_ROW))
+            .pl(zpx(space::S10))
+            .flex()
+            .items_center()
+            .gap(zpx(space::S8))
+            .flex_none()
+            .rounded(zpx(radius::MD))
+            .cursor_pointer()
+            .text_size(zpx(size::SMALL))
+            .text_color(token::text_muted())
+            .when(active, |row| row.bg(Tone::Accent.tint_strong()))
+            .map(|row| {
+                let glow = self.hover_glow(&group, token::row_glow(), cx);
+                row.on_hover(Glow::hover(&glow)).child(glow)
+            })
+            .child(glyph(icon::PLUS, 13., token::text_muted()))
+            .child("New tab")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.enter_space(path.clone(), window, cx);
             }))
     }
 
