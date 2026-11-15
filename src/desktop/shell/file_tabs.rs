@@ -150,7 +150,9 @@ impl Shell {
         if let Some(tab) = self.editors.get(key) {
             return Some(tab.view.clone());
         }
-        let (view, subscriptions) = if let Some(path) = file_path(key).filter(|p| is_image(p)) {
+        let (view, subscriptions) = if let Some(path) =
+            file_path(key).filter(|p| is_image(p) && !self.sources.contains(key))
+        {
             let path = path.to_owned();
             let view = cx.new(|cx| ImageView::new(path, window, cx));
             let commands = self.follow_commands(key, &view, window, cx);
@@ -219,9 +221,39 @@ impl Shell {
                         this.pane_reveal.set(false);
                     }
                 }
+                PaneCommand::ShowSource(source) => this.show_source(&key, *source, window, cx),
                 command => this.command(*command, window, cx),
             },
         )
+    }
+
+    fn show_source(
+        &mut self,
+        key: &str,
+        source: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source {
+            self.sources.insert(key.to_owned());
+        } else {
+            if let Some(view) = self
+                .editors
+                .get(key)
+                .and_then(|tab| tab.view.file())
+                .cloned()
+                && view.read(cx).dirty(cx)
+                && !view.update(cx, |view, cx| view.save_now(cx))
+            {
+                return;
+            }
+            self.sources.remove(key);
+        }
+        self.editors.remove(key);
+        if let Some(doc) = self.file_tab(key, window, cx) {
+            doc.focus(window, cx);
+        }
+        cx.notify();
     }
 
     /// Open a diff of the folder shown in a tab, or the tab that has it,

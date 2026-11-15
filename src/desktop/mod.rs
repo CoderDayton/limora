@@ -926,6 +926,7 @@ pub(super) enum PaneCommand {
     Activate,
     /// The program rang the bell.
     Bell,
+    ShowSource(bool),
 }
 
 impl gpui::EventEmitter<PaneCommand> for TerminalView {}

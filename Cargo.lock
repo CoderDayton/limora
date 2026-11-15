@@ -4467,6 +4467,7 @@ dependencies = [
  "nix 0.31.3",
  "raw-window-handle",
  "regex",
+ "resvg",
  "ropey",
  "serde",
  "serde_json",

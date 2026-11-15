@@ -26,6 +26,7 @@ mod segment;
 mod skeleton;
 mod slider;
 mod status_item;
+mod toolbar;
 mod tooltip;
 mod units;
 
@@ -55,5 +56,6 @@ pub(super) use segment::{pill, segmented, toggle_pill};
 pub(super) use skeleton::skeleton;
 pub(super) use slider::{Steps, slider};
 pub(super) use status_item::status_item;
+pub(super) use toolbar::toolbar;
 pub(super) use tooltip::{Tooltip, tip};
 pub(super) use units::{line, zpx};

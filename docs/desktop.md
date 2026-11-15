@@ -116,7 +116,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 
 ## Images
 
-PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and DDS files open in a viewer tab instead of the text editor.
+PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG files open in a viewer tab instead of the text editor.
 
 | Input | Action |
 | --- | --- |
@@ -132,6 +132,7 @@ PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and DDS files open in a viewer ta
 | Ctrl+C | Copy the image |
 
 - Zoom runs from 2% to 3200%, where 100% is one image pixel per screen pixel. A large image opens fitted and is never enlarged beyond real size.
+- An SVG is drawn at 2048 pixels on its longer side (more for a larger SVG, at most 16 megapixels), so it stays sharp when zoomed. Its size, zoom and pixel coordinates are in its own units, and it opens fitted to the tab, enlarged if small. Text in it uses the system's fonts. The toolbar's Source button shows its text in the editor, and Preview there goes back to the picture, saving unsaved edits first.
 - Panning may move the image past the edges until 96 logical pixels of it remain in view.
 - The status bar shows size, aspect ratio, megapixels, format, colour depth and file size, plus the coordinates and colour of the pixel under the pointer.
 - Photos are turned upright by their EXIF orientation. The tab reloads when the file changes.

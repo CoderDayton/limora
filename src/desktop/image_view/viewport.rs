@@ -11,7 +11,6 @@ const STEP: f32 = 1.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
-    /// Shrunk to the viewport when larger, never enlarged.
     Fit,
     Manual,
 }
@@ -20,6 +19,7 @@ pub(super) enum Mode {
 pub(super) struct Viewport {
     pub mode: Mode,
     pub zoom: f32,
+    pub grow: f32,
     /// Where the image's centre is from the viewport's, in logical pixels.
     pub offset: (f32, f32),
 }
@@ -29,16 +29,16 @@ impl Default for Viewport {
         Self {
             mode: Mode::Fit,
             zoom: 1.,
+            grow: 1.,
             offset: (0., 0.),
         }
     }
 }
 
-/// The zoom that shows the whole image in `view`, 1.0 at most.
-pub(super) fn fit_zoom(image: (f32, f32), view: (f32, f32), scale: f32) -> f32 {
+pub(super) fn fit_zoom(image: (f32, f32), view: (f32, f32), scale: f32, grow: f32) -> f32 {
     let wide = view.0 * scale / image.0.max(1.);
     let tall = view.1 * scale / image.1.max(1.);
-    wide.min(tall).clamp(MIN_ZOOM, 1.)
+    wide.min(tall).clamp(MIN_ZOOM, grow.clamp(1., MAX_ZOOM))
 }
 
 impl Viewport {
@@ -46,7 +46,7 @@ impl Viewport {
     /// or keep the image from being panned entirely out of view.
     pub fn apply(&mut self, image: (f32, f32), view: (f32, f32), scale: f32) {
         if self.mode == Mode::Fit {
-            self.zoom = fit_zoom(image, view, scale);
+            self.zoom = fit_zoom(image, view, scale, self.grow);
             self.offset = (0., 0.);
             return;
         }
@@ -131,10 +131,23 @@ mod tests {
 
     #[test]
     fn fit_shrinks_a_large_image_and_leaves_a_small_one() {
-        assert!((fit_zoom(IMAGE, VIEW, 1.) - 0.25).abs() < 1e-6);
-        assert_eq!(fit_zoom((64., 64.), VIEW, 1.), 1.);
+        assert!((fit_zoom(IMAGE, VIEW, 1., 1.) - 0.25).abs() < 1e-6);
+        assert_eq!(fit_zoom((64., 64.), VIEW, 1., 1.), 1.);
         // On a 2x display the same viewport holds twice the pixels.
-        assert!((fit_zoom(IMAGE, VIEW, 2.) - 0.5).abs() < 1e-6);
+        assert!((fit_zoom(IMAGE, VIEW, 2., 1.) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_vector_fit_grows_to_the_view_up_to_its_limit() {
+        let mut viewport = Viewport {
+            grow: 32.,
+            ..Viewport::default()
+        };
+        viewport.apply((64., 32.), VIEW, 1.);
+        assert!((viewport.zoom - 1000. / 64.).abs() < 1e-4);
+        assert_eq!(fit_zoom((16., 16.), VIEW, 1., 32.), 32.);
+        assert_eq!(fit_zoom((4., 4.), VIEW, 1., 512.), MAX_ZOOM);
+        assert!((fit_zoom(IMAGE, VIEW, 1., 32.) - 0.25).abs() < 1e-6);
     }
 
     #[test]

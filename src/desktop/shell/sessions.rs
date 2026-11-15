@@ -62,7 +62,7 @@ impl Shell {
             }
             PaneCommand::ZoomTerminal(step) => self.zoom_terminal(step, window, cx),
             // The shell handles clicks where it knows which pane was hit.
-            PaneCommand::Activate | PaneCommand::Bell => {}
+            PaneCommand::Activate | PaneCommand::Bell | PaneCommand::ShowSource(_) => {}
         }
         cx.notify();
     }

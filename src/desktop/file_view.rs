@@ -2,12 +2,13 @@
 //! Ctrl+S, an unsaved marker, and reloading when the file changes on disk.
 use super::{
     OpenFile, PaneCommand,
-    components::{empty, line, modal_button, zpx},
+    components::{empty, icon_button, line, modal_button, toolbar, zpx},
     editor::{
         CodeEditor, EditorEvent, EditorOptions, EditorTheme, ServerConfig, ServerInfo,
         core::{LineType, Rope, buffer::Selection, rope_identity},
     },
     git_diff::common_ends,
+    image_view::is_svg,
     input::pane_shortcut,
     language_servers,
     links::{self, Target},
@@ -786,6 +787,17 @@ impl Render for FileView {
             .key_context("FileView")
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(|_, _, _, cx| cx.emit(PaneCommand::Activate)))
+            .when(is_svg(&self.path), |view| {
+                view.child(
+                    toolbar().child(div().flex_1()).child(
+                        icon_button("file-preview", icon::SHOW)
+                            .tooltip("Preview")
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(PaneCommand::ShowSource(false))),
+                            ),
+                    ),
+                )
+            })
             .children(self.banner(cx))
             .children(self.find_bar(window, cx))
             .child(body)

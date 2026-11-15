@@ -8,7 +8,7 @@ use super::{
     PaneCommand,
     components::{
         Spinner, Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item, menu_separator,
-        meta, modal_button, toggle_pill, zpx,
+        meta, modal_button, toggle_pill, toolbar, zpx,
     },
     input::pane_shortcut,
     theme::{
@@ -17,7 +17,7 @@ use super::{
     },
 };
 use gpui::{prelude::*, *};
-pub(crate) use load::is_image;
+pub(crate) use load::{is_image, is_svg};
 use std::{path::PathBuf, time::Duration};
 use viewport::{Mode, Viewport};
 
@@ -147,7 +147,10 @@ impl ImageView {
                 let same = matches!(&self.load, Load::Ready(old)
                     if (old.width, old.height) == (loaded.width, loaded.height));
                 if !same {
-                    self.viewport = Viewport::default();
+                    self.viewport = Viewport {
+                        grow: loaded.sharp_zoom(),
+                        ..Viewport::default()
+                    };
                 }
                 Load::Ready(Box::new(loaded))
             }
@@ -182,7 +185,7 @@ impl ImageView {
 
     fn dimensions(&self) -> Option<(f32, f32)> {
         match &self.load {
-            Load::Ready(loaded) => Some((loaded.width as f32, loaded.height as f32)),
+            Load::Ready(loaded) => Some(loaded.shown()),
             _ => None,
         }
     }
@@ -221,10 +224,12 @@ impl ImageView {
         let Load::Ready(loaded) = &self.load else {
             return None;
         };
-        let image = (loaded.width as f32, loaded.height as f32);
-        let (x, y) = self.viewport.pixel_at(self.anchor(at), image, self.scale)?;
+        let (x, y) = self
+            .viewport
+            .pixel_at(self.anchor(at), loaded.shown(), self.scale)?;
+        let (drawn_x, drawn_y) = loaded.drawn_pixel(x, y);
         let bytes = loaded.render.as_bytes(0)?;
-        let at = (y as usize * loaded.width as usize + x as usize) * 4;
+        let at = (drawn_y as usize * loaded.width as usize + drawn_x as usize) * 4;
         let [b, g, r, a] = *bytes.get(at..at + 4)?.as_array()?;
         let alpha = if a < 255 {
             format!("  α {}%", (f32::from(a) / 2.55).round())
@@ -324,16 +329,7 @@ impl ImageView {
             }
         };
         let zoom = self.viewport.zoom;
-        div()
-            .h(zpx(size::HEADER))
-            .flex_none()
-            .px(zpx(space::S12))
-            .flex()
-            .items_center()
-            .gap(zpx(space::S8))
-            .border_b(line())
-            .border_color(token::border())
-            .text_size(zpx(size::SMALL))
+        toolbar()
             .child(
                 toggle_pill("image-fit", "Fit", self.viewport.mode == Mode::Fit).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -360,8 +356,9 @@ impl ImageView {
             )
             .child(
                 div()
-                    .w(zpx(48.))
+                    .w(zpx(56.))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_center()
                     .text_color(token::text_secondary())
                     .child(format!("{:.0}%", zoom * 100.)),
@@ -383,6 +380,15 @@ impl ImageView {
                         cx.notify();
                     })),
             )
+            .when(is_svg(&self.path), |bar| {
+                bar.child(
+                    icon_button("image-source", icon::CODE)
+                        .tooltip("Source")
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(PaneCommand::ShowSource(true))),
+                        ),
+                )
+            })
             .child(
                 icon_button("image-more", icon::MORE)
                     .tooltip("More")
@@ -397,9 +403,10 @@ impl ImageView {
     /// Size, format and depth on the left; the pixel under the pointer, or
     /// a note, on the right.
     fn status(&self, loaded: &load::Loaded) -> Div {
-        let pixels = u64::from(loaded.width) * u64::from(loaded.height);
+        let (width, height) = loaded.vector.unwrap_or((loaded.width, loaded.height));
+        let pixels = u64::from(width) * u64::from(height);
         let mut facts = vec![
-            format!("{} × {} px", loaded.width, loaded.height),
+            format!("{width} × {height} px"),
             loaded.format.clone(),
             loaded.colour.clone(),
             load::size_text(loaded.bytes),
@@ -407,7 +414,7 @@ impl ImageView {
         if pixels >= 1_000_000 {
             facts.insert(1, format!("{:.1} MP", pixels as f64 / 1e6));
         }
-        if let Some(ratio) = load::ratio_text(loaded.width, loaded.height) {
+        if let Some(ratio) = load::ratio_text(width, height) {
             facts.insert(1, ratio);
         }
         let right = self
@@ -530,7 +537,7 @@ impl ImageView {
         let Load::Ready(loaded) = &self.load else {
             return;
         };
-        let image = (loaded.width as f32, loaded.height as f32);
+        let image = loaded.shown();
         let view = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let (x, y) = self.viewport.origin(image, view, self.scale);
         let (width, height) = self.viewport.shown(image, self.scale);

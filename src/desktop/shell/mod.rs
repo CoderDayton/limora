@@ -243,6 +243,7 @@ pub(super) struct Shell {
     space_focus: HashMap<PathBuf, String>,
     /// Where each file and diff tab was left, as of the last save.
     places: std::collections::BTreeMap<String, crate::desktop::file_view::Place>,
+    sources: std::collections::HashSet<String>,
     /// The last space shown, kept until the first refresh knows the current one.
     last_space: Option<PathBuf>,
     /// The window's size and place, kept for the saved state.
@@ -455,6 +456,7 @@ impl Shell {
             display_seen,
             space_focus: saved.space_focus.into_iter().collect(),
             places: saved.places,
+            sources: Default::default(),
             last_space: saved.space,
             window_state: Some(state::WindowState::of(window.window_bounds())),
             state_other: saved.other,
