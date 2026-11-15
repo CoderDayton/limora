@@ -382,6 +382,9 @@ fn run_inner(
     command.args(&runtime.command[1..]);
     command.cwd(runtime.directory.as_ref().unwrap_or(&runtime.cwd));
     command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    command.env("TERM_PROGRAM", "limora");
+    command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     // Agent hooks report their conversation here (see `agents`).
     command.env(agents::SESSION_VAR, directory);
     // Whatever launched the worker may itself run inside another Claude Code
