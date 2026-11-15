@@ -5,7 +5,8 @@
 start = "cargo run"
 dev = "cargo run"
 build = { command = "cargo build", env = { RUST_LOG = "info" } }
-release = "cargo build --release"
+release = "cargo build --release --workspace"
+link = "sh -c 'mkdir -p \"$HOME/.local/bin\" && for b in lc limora; do ln -sfn \"$PWD/target/release/$b\" \"$HOME/.local/bin/$b\"; done'"
 test = { command = "cargo test", env = { RUST_LOG = "warn" } }
 doc = "cargo doc --no-deps --open"
 fmt = "cargo fmt --all"
