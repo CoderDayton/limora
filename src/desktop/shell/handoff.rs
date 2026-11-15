@@ -148,7 +148,7 @@ fn choose(
 }
 
 fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Snapshot {
-    workspace::gather(workspace::Query {
+    workspace::sessions(&workspace::Query {
         root: root.to_owned(),
         focus,
         reported: None,

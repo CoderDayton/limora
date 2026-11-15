@@ -10,7 +10,7 @@ use crate::{
     },
     desktop::{
         PaneCommand,
-        workspace::{self, Query, State},
+        workspace::{self, State},
     },
 };
 use gpui::{Context, Window};
@@ -164,27 +164,24 @@ impl Shell {
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_sessions(cx);
+        self.read_soon(cx);
+    }
+
+    pub(super) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         self.refreshes += 1;
         let generation = self.refreshes;
-        let query = Query {
-            root: self.root.clone(),
-            focus: self.focus.clone(),
-            reported: self.status.reported.clone(),
-            space: self.space_path.clone(),
-            expanded: self.expanded.clone(),
-            cwds: self.cwds.clone(),
-            commits: self.files_view == super::files::FilesView::History,
-            lines: self.files_view == super::files::FilesView::Changes,
-        };
+        let query = self.query();
         cx.spawn(async move |this, cx| {
             let snapshot = cx
                 .background_executor()
-                .spawn(async move { workspace::gather(query) })
+                .spawn(async move { workspace::sessions(&query) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.refreshes == generation {
                     this.apply(snapshot);
                     this.share_cwds(cx);
+                    this.read_if_moved(cx);
                     cx.notify();
                 }
             });
@@ -226,12 +223,9 @@ impl Shell {
         }
     }
 
-    fn apply(&mut self, mut snapshot: workspace::Snapshot) {
-        if let Some((path, git)) = snapshot.space_git.take() {
-            self.space_git.insert(path, git);
-        }
-        self.snapshot = snapshot;
-        self.follow_files_folder();
+    fn apply(&mut self, snapshot: workspace::Snapshot) {
+        self.snapshot.spaces = snapshot.spaces;
+        self.snapshot.core_error = snapshot.core_error;
         self.note_exited_programs();
         // A session id from the command line becomes its selector.
         if let Some((space, session)) = self.snapshot.session(&self.focus) {

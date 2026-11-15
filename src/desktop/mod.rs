@@ -10,7 +10,7 @@ mod file_search;
 mod file_view;
 mod fonts;
 mod git_diff;
-mod git_log;
+use limora_git::log as git_log;
 mod glyphs;
 mod image_view;
 mod images;

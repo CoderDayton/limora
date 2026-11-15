@@ -18,6 +18,7 @@ mod help;
 mod history;
 mod layout;
 mod panes;
+mod reads;
 mod rename;
 mod revive;
 mod running;
@@ -276,6 +277,7 @@ pub(super) struct Shell {
     /// The provider whose limits the usage popover lists in full.
     usage_detail: Option<crate::desktop::usage::Provider>,
     usage_focus: gpui::FocusHandle,
+    reads: reads::Reads,
 }
 
 pub(super) use files::badge_tint;
@@ -476,12 +478,14 @@ impl Shell {
             settings_ui: settings_view::SettingsUi::default(),
             usage_detail: None,
             usage_focus: cx.focus_handle(),
+            reads: Default::default(),
         };
         // A tiled tab shows all its panes at once.
         for pane in tab_mates {
             shell.mount(&pane, window, cx);
         }
         shell.listen(window, cx);
+        shell.listen_for_changes(cx);
         shell.poll_usage(cx);
         // Closed on a file or diff of this space: open there, not on the session.
         if let Some(pane) = document {
@@ -573,7 +577,7 @@ impl Shell {
             loop {
                 if this
                     .update(cx, |this, cx| {
-                        this.refresh(cx);
+                        this.refresh_sessions(cx);
                         this.recheck_find(cx);
                     })
                     .is_err()
@@ -588,7 +592,7 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(REFRESH).await;
-                let Ok(diffs) = this.update(cx, |this, _| this.commit_diffs()) else {
+                let Ok(diffs) = this.update(cx, |this, _| this.due_commit_diffs()) else {
                     break;
                 };
                 if diffs.is_empty() {
@@ -819,12 +823,12 @@ impl Shell {
         let now = super::workspace::process_cwd(pid);
         if now.is_some() && now != self.snapshot.cwd && now != self.cwd_seen {
             self.cwd_seen = now;
-            self.refresh(cx);
+            self.refresh_sessions(cx);
             // A folder shows once it has held; look again when it would have.
             cx.spawn(async move |this, cx| {
                 let settle = super::workspace::SETTLE + Duration::from_millis(50);
                 cx.background_executor().timer(settle).await;
-                let _ = this.update(cx, |this, cx| this.refresh(cx));
+                let _ = this.update(cx, |this, cx| this.refresh_sessions(cx));
             })
             .detach();
         }

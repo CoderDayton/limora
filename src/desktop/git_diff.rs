@@ -8,42 +8,23 @@ use super::{
     },
     workspace::Badge,
 };
-use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid, Patch, Repository};
+use limora_git::diff;
+pub use limora_git::diff::{CommitInfo, Kind, Source, in_history};
 use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
 
-/// Files with more lines than this show their counts but no lines.
-const MAX_LINES: usize = 20_000;
-/// Most files read from one diff; the rest are counted.
-const MAX_FILES: usize = 400;
 /// Lines longer than this are marked changed whole, not word by word.
 const MAX_WORD_LINE: usize = 1_000;
-
-/// What a diff compares.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Source {
-    /// The working tree, staged or not, against HEAD.
-    Uncommitted,
-    /// A commit against its first parent, by full id.
-    Commit(String),
-}
 
 /// One diff: its files and, for a commit, what it says about itself.
 #[derive(Clone, Debug, Default)]
 pub struct Changes {
     pub commit: Option<CommitInfo>,
     pub files: Vec<FileDiff>,
-    /// Files past [`MAX_FILES`], left out.
+    /// Files past [`diff::MAX_FILES`], left out.
     pub more: usize,
-}
-
-#[derive(Clone, Debug)]
-pub struct CommitInfo {
-    pub short: String,
-    pub summary: String,
-    pub author: String,
 }
 
 #[derive(Clone, Debug)]
@@ -65,13 +46,6 @@ pub enum Body {
     TooLarge,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Same,
-    Added,
-    Removed,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub kind: Kind,
@@ -82,29 +56,6 @@ pub struct Line {
     /// Byte ranges that differ from the paired line on the other side.
     pub words: Vec<Range<usize>>,
     pub colours: Vec<Run>,
-}
-
-/// Read a diff in the repository holding `cwd`, optionally blind to
-/// whitespace changes.
-/// Whether a branch, tag or HEAD still reaches commit `id`; a rebase or
-/// amend leaves the old commit outside. True when `cwd` is not a
-/// repository, so nothing is judged gone that cannot be read.
-pub fn in_history(cwd: &Path, id: &str) -> bool {
-    let Ok(repo) = Repository::discover(cwd) else {
-        return true;
-    };
-    let Ok(oid) = Oid::from_str(id) else {
-        return false;
-    };
-    if repo.find_commit(oid).is_err() {
-        return false;
-    }
-    let head = repo.head().ok().and_then(|head| head.target());
-    let tips = repo.references().into_iter().flatten().flatten();
-    let tips = tips.filter_map(|reference| reference.peel_to_commit().ok().map(|c| c.id()));
-    head.into_iter()
-        .chain(tips)
-        .any(|tip| tip == oid || repo.graph_descendant_of(tip, oid).unwrap_or(false))
 }
 
 #[cfg(test)]
@@ -138,131 +89,43 @@ fn colour_files<'a>(queue: &std::sync::Mutex<std::slice::IterMut<'a, FileDiff>>)
 }
 
 pub fn read_plain(cwd: &Path, source: &Source, ignore_whitespace: bool) -> Result<Changes, String> {
-    let repo = Repository::discover(cwd).map_err(|_| "Not in a git repository".to_owned())?;
-    let top = repo
-        .workdir()
-        .ok_or("The repository has no working tree")?
-        .to_path_buf();
-    let mut options = DiffOptions::new();
-    // Every line of each file, so folds can open to the whole file.
-    options
-        .context_lines(u32::MAX / 2)
-        .interhunk_lines(0)
-        .ignore_whitespace(ignore_whitespace);
-    let fail = |error: git2::Error| error.message().to_owned();
-    let (mut diff, commit) = match source {
-        Source::Uncommitted => {
-            options
-                .include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .show_untracked_content(true);
-            let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
-            let diff = repo
-                .diff_tree_to_workdir_with_index(head.as_ref(), Some(&mut options))
-                .map_err(fail)?;
-            (diff, None)
-        }
-        Source::Commit(id) => {
-            let oid = Oid::from_str(id).map_err(fail)?;
-            let commit = repo.find_commit(oid).map_err(fail)?;
-            let parent = commit.parent(0).ok().and_then(|parent| parent.tree().ok());
-            let tree = commit.tree().map_err(fail)?;
-            let diff = repo
-                .diff_tree_to_tree(parent.as_ref(), Some(&tree), Some(&mut options))
-                .map_err(fail)?;
-            let (summary, author) = describe(&commit);
-            let info = CommitInfo {
-                short: id[..id.len().min(7)].to_owned(),
-                summary,
-                author,
-            };
-            (diff, Some(info))
-        }
-    };
-    let _ = diff.find_similar(Some(
-        DiffFindOptions::new().renames(true).for_untracked(true),
-    ));
-    let count = diff.deltas().len();
-    let files = (0..count.min(MAX_FILES))
-        .filter_map(|index| file(&diff, index, &top))
-        .collect();
+    let changes = diff::read(cwd, source, ignore_whitespace)?;
     Ok(Changes {
-        commit,
-        files,
-        more: count.saturating_sub(MAX_FILES),
+        commit: changes.commit,
+        files: changes.files.into_iter().map(file).collect(),
+        more: changes.more,
     })
 }
 
-fn file(diff: &Diff, index: usize, top: &Path) -> Option<FileDiff> {
-    let delta = diff.get_delta(index)?;
-    let badge = match delta.status() {
-        Delta::Added | Delta::Copied | Delta::Untracked => Badge::Added,
-        Delta::Deleted => Badge::Deleted,
-        Delta::Modified | Delta::Renamed | Delta::Typechange => Badge::Modified,
-        Delta::Conflicted => Badge::Conflicted,
-        _ => return None,
-    };
-    let new = delta.new_file().path();
-    let old = delta.old_file().path();
-    let shown = new.or(old)?;
-    let name = shown.to_string_lossy().into_owned();
-    let renamed_from = (delta.status() == Delta::Renamed)
-        .then(|| old.map(|old| old.to_string_lossy().into_owned()))
-        .flatten();
-    let patch = Patch::from_diff(diff, index).ok().flatten();
-    let (added, removed) = patch
-        .as_ref()
-        .and_then(|patch| patch.line_stats().ok())
-        .map_or((0, 0), |(_, added, removed)| (added, removed));
-    let body = match patch {
-        Some(patch) if !delta.flags().is_binary() => {
-            lines(&patch).map_or(Body::TooLarge, |mut lines| {
-                pair_words(&mut lines);
-                Body::Lines(lines)
-            })
+fn file(file: diff::File) -> FileDiff {
+    let body = match file.body {
+        diff::Body::Lines(lines) => {
+            let mut lines: Vec<Line> = lines
+                .into_iter()
+                .map(|line| Line {
+                    kind: line.kind,
+                    old: line.old,
+                    new: line.new,
+                    text: line.text,
+                    words: Vec::new(),
+                    colours: Vec::new(),
+                })
+                .collect();
+            pair_words(&mut lines);
+            Body::Lines(lines)
         }
-        _ => Body::Binary,
+        diff::Body::Binary => Body::Binary,
+        diff::Body::TooLarge => Body::TooLarge,
     };
-    Some(FileDiff {
-        path: top.join(shown),
-        name,
-        renamed_from,
-        badge,
-        added,
-        removed,
+    FileDiff {
+        path: file.path,
+        name: file.name,
+        renamed_from: file.renamed_from,
+        badge: file.badge,
+        added: file.added,
+        removed: file.removed,
         body,
-    })
-}
-
-/// The patch's lines, or `None` past [`MAX_LINES`].
-fn lines(patch: &Patch) -> Option<Vec<Line>> {
-    let mut lines = Vec::new();
-    for hunk in 0..patch.num_hunks() {
-        let count = patch.num_lines_in_hunk(hunk).ok()?;
-        if lines.len() + count > MAX_LINES {
-            return None;
-        }
-        for at in 0..count {
-            let line = patch.line_in_hunk(hunk, at).ok()?;
-            let kind = match line.origin() {
-                ' ' => Kind::Same,
-                '+' => Kind::Added,
-                '-' => Kind::Removed,
-                // The "no newline at end of file" markers.
-                _ => continue,
-            };
-            let text = String::from_utf8_lossy(line.content());
-            lines.push(Line {
-                kind,
-                old: line.old_lineno(),
-                new: line.new_lineno(),
-                text: text.trim_end_matches(['\n', '\r']).to_owned(),
-                words: Vec::new(),
-                colours: Vec::new(),
-            });
-        }
     }
-    Some(lines)
 }
 
 fn colour_lines(lines: &mut [Line], path: &Path) {
@@ -311,19 +174,6 @@ fn pair_words(lines: &mut [Line]) {
         }
         at = added.end.max(removed.end);
     }
-}
-
-pub(crate) fn describe(commit: &git2::Commit) -> (String, String) {
-    let summary = commit
-        .summary()
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-        .to_owned();
-    (
-        summary,
-        commit.author().name().unwrap_or_default().to_owned(),
-    )
 }
 
 pub(crate) fn common_ends<T: PartialEq>(a: &[T], b: &[T]) -> (usize, usize) {
@@ -426,23 +276,30 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
-    use git2::Signature;
 
-    fn commit(repo: &Repository, files: &[(&str, &str)]) -> anyhow::Result<String> {
-        let top = repo.workdir().unwrap().to_path_buf();
-        let mut index = repo.index()?;
+    fn git(dir: &Path, args: &[&str]) -> anyhow::Result<()> {
+        let status = std::process::Command::new("git")
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(args)
+            .output()?;
+        anyhow::ensure!(status.status.success(), "git {args:?} failed");
+        Ok(())
+    }
+
+    fn commit(dir: &Path, files: &[(&str, &str)]) -> anyhow::Result<String> {
         for (file, text) in files {
-            std::fs::write(top.join(file), text)?;
-            index.add_path(Path::new(file))?;
+            std::fs::write(dir.join(file), text)?;
+            git(dir, &["add", "--", file])?;
         }
-        index.write()?;
-        let tree = repo.find_tree(index.write_tree()?)?;
-        let me = Signature::now("Ada", "ada@example.com")?;
-        let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
-        let parents: Vec<_> = parent.iter().collect();
-        Ok(repo
-            .commit(Some("HEAD"), &me, &me, "edit a", &tree, &parents)?
-            .to_string())
+        git(dir, &["commit", "-q", "-m", "edit a"])?;
+        let head = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()?;
+        Ok(String::from_utf8(head.stdout)?.trim().to_owned())
     }
 
     fn shape(lines: &[Line]) -> Vec<(Kind, Option<u32>, Option<u32>, &str)> {
@@ -455,9 +312,9 @@ mod tests {
     #[test]
     fn a_commit_lists_every_line_with_both_numbers() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let repo = Repository::init(dir.path())?;
-        commit(&repo, &[("a.rs", "a\nb\nc\n")])?;
-        let id = commit(&repo, &[("a.rs", "a\nB\nc\nd\n")])?;
+        git(dir.path(), &["init", "-q"])?;
+        commit(dir.path(), &[("a.rs", "a\nb\nc\n")])?;
+        let id = commit(dir.path(), &[("a.rs", "a\nB\nc\nd\n")])?;
         let changes = read(dir.path(), &Source::Commit(id), false).map_err(anyhow::Error::msg)?;
         assert_eq!(changes.commit.as_ref().unwrap().summary, "edit a");
         let file = &changes.files[0];
@@ -486,8 +343,8 @@ mod tests {
     #[test]
     fn uncommitted_has_new_files_and_can_ignore_whitespace() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let repo = Repository::init(dir.path())?;
-        commit(&repo, &[("a.rs", "let a = 1;\n")])?;
+        git(dir.path(), &["init", "-q"])?;
+        commit(dir.path(), &[("a.rs", "let a = 1;\n")])?;
         std::fs::write(dir.path().join("a.rs"), "let  a = 1;\n")?;
         std::fs::write(dir.path().join("new.rs"), "fn main() {}\n")?;
         let changes = read(dir.path(), &Source::Uncommitted, false).map_err(anyhow::Error::msg)?;
@@ -504,25 +361,6 @@ mod tests {
         assert!(lines[0].colours.iter().any(|run| run.bytes == (0..2)));
         let blind = read(dir.path(), &Source::Uncommitted, true).map_err(anyhow::Error::msg)?;
         assert_eq!((blind.files[0].added, blind.files[0].removed), (0, 0));
-        Ok(())
-    }
-
-    #[test]
-    fn a_rewritten_commit_leaves_the_history() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let repo = Repository::init(dir.path())?;
-        let first = commit(&repo, &[("a.rs", "1\n")])?;
-        let second = commit(&repo, &[("a.rs", "2\n")])?;
-        assert!(in_history(dir.path(), &first) && in_history(dir.path(), &second));
-        // Amend the second, as a rebase rewrites it.
-        let head = repo.head()?.peel_to_commit()?;
-        head.amend(Some("HEAD"), None, None, None, Some("edit a again"), None)?;
-        assert!(in_history(dir.path(), &first));
-        assert!(!in_history(dir.path(), &second));
-        let unknown = "0123456789abcdef0123456789abcdef01234567";
-        assert!(!in_history(dir.path(), unknown));
-        // Outside a repository nothing is judged gone.
-        assert!(in_history(tempfile::tempdir()?.path(), &first));
         Ok(())
     }
 

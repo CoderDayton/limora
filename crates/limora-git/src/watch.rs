@@ -1,0 +1,500 @@
+use crate::delta::{bytes, text, tracks_under};
+use gix::{bstr::ByteSlice, index::entry::Mode as IndexMode};
+use notify_debouncer_mini::{
+    Config, DebounceEventResult, Debouncer, new_debouncer_opt,
+    notify::{self, Event, EventHandler, RecommendedWatcher, RecursiveMode, Watcher, WatcherKind},
+};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
+};
+
+pub const SETTLE: Duration = Duration::from_millis(200);
+pub const MAX_DIRS: usize = 4096;
+
+pub struct Watch {
+    _inner: Arc<Mutex<Inner>>,
+}
+
+struct Inner {
+    debouncer: Option<Debouncer<Quiet>>,
+    watched: HashSet<PathBuf>,
+    places: Places,
+    capped: bool,
+    refs: u64,
+}
+
+struct Places {
+    top: PathBuf,
+    git: Vec<PathBuf>,
+    modules: Vec<PathBuf>,
+    repo: Option<gix::ThreadSafeRepository>,
+}
+
+impl Watch {
+    pub fn new(dir: &Path, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
+        let places = Places::of(dir)?;
+        let inner = Arc::new(Mutex::new(Inner {
+            debouncer: None,
+            watched: HashSet::new(),
+            places,
+            capped: false,
+            refs: 0,
+        }));
+        let weak = Arc::downgrade(&inner);
+        let mut signal = signal;
+        let handler = move |result: DebounceEventResult| {
+            if react(&weak, result) {
+                signal();
+            }
+        };
+        let config = Config::default().with_timeout(SETTLE);
+        let mut debouncer = new_debouncer_opt::<_, Quiet>(config, handler).map_err(text)?;
+        let mut guard = lock(&inner);
+        let (roots, capped) = guard.places.roots();
+        guard.capped = capped;
+        for (path, mode) in roots {
+            if debouncer.watcher().watch(&path, mode).is_ok() {
+                guard.watched.insert(path);
+            }
+        }
+        guard.debouncer = Some(debouncer);
+        drop(guard);
+        Ok(Watch { _inner: inner })
+    }
+
+    pub fn top(&self) -> PathBuf {
+        lock(&self._inner).places.top.clone()
+    }
+
+    pub fn capped(&self) -> bool {
+        lock(&self._inner).capped
+    }
+
+    pub fn watched(&self) -> usize {
+        lock(&self._inner).watched.len()
+    }
+
+    pub fn refs(&self) -> u64 {
+        lock(&self._inner).refs
+    }
+}
+
+fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    inner.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
+    let Some(inner) = weak.upgrade() else {
+        return false;
+    };
+    let Ok(events) = result else {
+        return true;
+    };
+    let mut guard = lock(&inner);
+    let Inner {
+        debouncer,
+        watched,
+        places,
+        capped,
+        refs,
+    } = &mut *guard;
+    let mut relevant = false;
+    for event in &events {
+        let path = &event.path;
+        if places.churn(path) {
+            continue;
+        }
+        relevant = true;
+        if places.names_a_ref(path) {
+            *refs += 1;
+        }
+        let Some(debouncer) = debouncer.as_mut() else {
+            continue;
+        };
+        if !path.is_dir() {
+            if watched.contains(path) {
+                unwatch_under(debouncer, watched, path);
+            }
+        } else if !watched.contains(path) && places.inside(path) {
+            let room = MAX_DIRS.saturating_sub(watched.len());
+            let (dirs, full) = places.walk(path, room);
+            *capped |= full;
+            for dir in dirs {
+                if !watched.contains(&dir)
+                    && debouncer
+                        .watcher()
+                        .watch(&dir, RecursiveMode::NonRecursive)
+                        .is_ok()
+                {
+                    watched.insert(dir);
+                }
+            }
+        }
+    }
+    relevant
+}
+
+fn unwatch_under(debouncer: &mut Debouncer<Quiet>, watched: &mut HashSet<PathBuf>, gone: &Path) {
+    watched.retain(|dir| {
+        let inside = dir.starts_with(gone);
+        if inside {
+            let _ = debouncer.watcher().unwatch(dir);
+        }
+        !inside
+    });
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+impl Places {
+    fn of(dir: &Path) -> Result<Places, String> {
+        if let Some(repo) = crate::repo::repository(dir) {
+            let top = crate::repo::workdir(&repo).ok_or("The repository has no working tree")?;
+            let mut git = vec![canonical(repo.common_dir())];
+            let own = canonical(repo.git_dir());
+            if !git.contains(&own) {
+                git.push(own);
+            }
+            let modules = repo
+                .submodules()
+                .ok()
+                .flatten()
+                .into_iter()
+                .flatten()
+                .filter_map(|module| module.git_dir_try_old_form().ok())
+                .filter(|dir| dir.is_dir())
+                .map(|dir| canonical(&dir))
+                .filter(|dir| !git.contains(dir))
+                .collect();
+            return Ok(Places {
+                top,
+                git,
+                modules,
+                repo: Some(repo.into_sync()),
+            });
+        }
+        if !dir.is_dir() {
+            return Err(format!("{} is not a folder", dir.display()));
+        }
+        Ok(Places {
+            top: canonical(dir),
+            git: Vec::new(),
+            modules: Vec::new(),
+            repo: None,
+        })
+    }
+
+    fn roots(&self) -> (Vec<(PathBuf, RecursiveMode)>, bool) {
+        let (dirs, capped) = self.walk(&self.top, MAX_DIRS);
+        let mut roots: Vec<_> = dirs
+            .into_iter()
+            .map(|dir| (dir, RecursiveMode::NonRecursive))
+            .collect();
+        for (at, git) in self.git.iter().chain(&self.modules).enumerate() {
+            roots.push((git.clone(), RecursiveMode::NonRecursive));
+            let refs = git.join("refs");
+            if (at == 0 || at >= self.git.len()) && refs.is_dir() {
+                roots.push((refs, RecursiveMode::Recursive));
+            }
+        }
+        (roots, capped)
+    }
+
+    fn gits(&self) -> impl Iterator<Item = &PathBuf> {
+        self.git.iter().chain(&self.modules)
+    }
+
+    fn churn(&self, path: &Path) -> bool {
+        self.gits().any(|git| path.starts_with(git))
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "lock")
+    }
+
+    fn names_a_ref(&self, path: &Path) -> bool {
+        self.gits().any(|git| {
+            path.strip_prefix(git).is_ok_and(|rest| {
+                rest.starts_with("refs")
+                    || rest == Path::new("HEAD")
+                    || rest == Path::new("packed-refs")
+            })
+        })
+    }
+
+    fn inside(&self, path: &Path) -> bool {
+        path.starts_with(&self.top) && !self.gits().any(|git| path.starts_with(git))
+    }
+
+    fn walk(&self, start: &Path, limit: usize) -> (Vec<PathBuf>, bool) {
+        let repo = self
+            .repo
+            .as_ref()
+            .map(gix::ThreadSafeRepository::to_thread_local);
+        let index = repo.as_ref().and_then(|repo| repo.index_or_empty().ok());
+        let mut excludes = match (&repo, &index) {
+            (Some(repo), Some(index)) => repo
+                .excludes(
+                    index,
+                    None,
+                    gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+                )
+                .ok(),
+            _ => None,
+        };
+        let mut skip = |dir: &Path| -> bool {
+            if dir == self.top {
+                return false;
+            }
+            if dir.file_name().is_some_and(|name| name == ".git") || dir.join(".git").exists() {
+                return true;
+            }
+            if self.repo.is_none() {
+                return dir
+                    .file_name()
+                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
+            }
+            let (Some(excludes), Some(index)) = (excludes.as_mut(), index.as_ref()) else {
+                return false;
+            };
+            let relative = bytes(dir.strip_prefix(&self.top).unwrap_or(dir));
+            let ignored = excludes
+                .at_entry(relative.as_bstr(), Some(IndexMode::DIR))
+                .is_ok_and(|platform| platform.is_excluded());
+            ignored && !tracks_under(index, relative.as_bstr())
+        };
+        let mut out = Vec::new();
+        let mut queue = VecDeque::from([start.to_owned()]);
+        while let Some(dir) = queue.pop_front() {
+            if out.len() >= limit {
+                return (out, true);
+            }
+            if skip(&dir) {
+                continue;
+            }
+            let Ok(read) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            queue.extend(
+                read.flatten()
+                    .filter(|child| child.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|child| child.path()),
+            );
+            out.push(dir);
+        }
+        (out, false)
+    }
+}
+
+struct Quiet(RecommendedWatcher);
+
+impl Watcher for Quiet {
+    fn new<F: EventHandler>(mut handler: F, config: notify::Config) -> notify::Result<Self> {
+        let quiet = move |event: notify::Result<Event>| {
+            if !matches!(&event, Ok(event) if event.kind.is_access()) {
+                handler.handle_event(event);
+            }
+        };
+        RecommendedWatcher::new(quiet, config).map(Quiet)
+    }
+
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        self.0.watch(path, mode)
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.0.unwatch(path)
+    }
+
+    fn kind() -> WatcherKind {
+        RecommendedWatcher::kind()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::Repo;
+    use std::sync::mpsc::{Receiver, channel};
+
+    const QUIET: Duration = Duration::from_millis(700);
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn watch(dir: &Path) -> (Watch, Receiver<()>) {
+        let (send, signals) = channel();
+        let watch = Watch::new(dir, move || {
+            let _ = send.send(());
+        })
+        .expect("a watch");
+        settle(&signals);
+        (watch, signals)
+    }
+
+    fn settle(signals: &Receiver<()>) {
+        while signals.recv_timeout(QUIET).is_ok() {}
+    }
+
+    fn signalled(signals: &Receiver<()>) -> bool {
+        let got = signals.recv_timeout(WAIT).is_ok();
+        settle(signals);
+        got
+    }
+
+    fn quiet(signals: &Receiver<()>) -> bool {
+        signals.recv_timeout(QUIET).is_err()
+    }
+
+    #[test]
+    fn edits_in_the_worktree_and_git_signal_once_settled() {
+        let repo = Repo::init("main");
+        repo.commit(
+            "first",
+            &[(".gitignore", Some("target/\n")), ("a.txt", Some("a\n"))],
+        );
+        let (watch, signals) = watch(&repo.top.join("."));
+        assert_eq!(watch.top(), repo.top);
+        repo.write("a.txt", "b\n");
+        assert!(signalled(&signals), "an edit signals");
+        repo.git(&["add", "a.txt"]);
+        assert!(signalled(&signals), "staging signals");
+        repo.git(&["commit", "-q", "-m", "second"]);
+        assert!(signalled(&signals), "a commit signals");
+        repo.write("fresh/deeper/b.txt", "b\n");
+        assert!(signalled(&signals), "a new folder signals");
+        repo.write("fresh/deeper/c.txt", "c\n");
+        assert!(signalled(&signals), "a new folder is watched");
+        let _ = std::fs::read(repo.top.join("a.txt")).expect("a.txt reads");
+        let _ = std::fs::read_dir(&repo.top).expect("the top reads").count();
+        assert!(quiet(&signals), "reading does not signal");
+    }
+
+    #[test]
+    fn lock_files_and_ignored_folders_stay_quiet() {
+        let repo = Repo::init("main");
+        repo.commit(
+            "first",
+            &[(".gitignore", Some("target/\n")), ("a.txt", Some("a\n"))],
+        );
+        repo.write("target/debug/out", "1\n");
+        let (_watch, signals) = watch(&repo.top);
+        repo.write("target/debug/out", "2\n");
+        assert!(quiet(&signals), "an ignored folder is not watched");
+        crate::fixture::write(&repo.top.join(".git/index.lock"), "");
+        std::fs::remove_file(repo.top.join(".git/index.lock")).expect("the lock goes");
+        assert!(quiet(&signals), "lock churn is ignored");
+    }
+
+    #[test]
+    fn a_linked_worktree_hears_its_own_index_and_shared_refs() {
+        let repo = Repo::init("main");
+        repo.commit("first", &[("a.txt", Some("a\n"))]);
+        let linked = repo.top.join("linked");
+        repo.git(&["worktree", "add", "-q", "-b", "feature", "linked"]);
+        let (_watch, signals) = watch(&linked);
+        crate::fixture::git(&linked, &["commit", "-q", "--allow-empty", "-m", "here"]);
+        assert!(signalled(&signals), "a commit in the worktree signals");
+        repo.git(&["branch", "other"]);
+        assert!(signalled(&signals), "a branch made elsewhere signals");
+    }
+
+    #[test]
+    fn a_plain_folder_is_watched_and_a_missing_one_is_refused() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (_watch, signals) = watch(dir.path());
+        crate::fixture::write(&dir.path().join("a/b.txt"), "b\n");
+        assert!(signalled(&signals), "a new file signals");
+        assert!(Watch::new(&dir.path().join("missing"), || {}).is_err());
+    }
+
+    #[test]
+    fn a_commit_inside_a_submodule_signals_the_parent() {
+        let sub = Repo::init("main");
+        sub.commit("sub", &[("s.txt", Some("s\n"))]);
+        let repo = Repo::init("main");
+        repo.commit("first", &[("a.txt", Some("a\n"))]);
+        let source = sub.top.to_str().expect("a utf-8 path");
+        repo.git(&[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source,
+            "sub",
+        ]);
+        repo.git(&["commit", "-q", "-m", "add sub"]);
+        let inner = repo.top.join("sub");
+        let (watch, signals) = watch(&repo.top);
+        let refs = watch.refs();
+        crate::fixture::git(&inner, &["commit", "-q", "--allow-empty", "-m", "inside"]);
+        assert!(signalled(&signals), "a submodule commit signals");
+        assert!(watch.refs() > refs, "a submodule commit moves its refs");
+    }
+
+    #[test]
+    fn ref_changes_are_counted_and_worktree_edits_are_not() {
+        let repo = Repo::init("main");
+        repo.commit("first", &[("a.txt", Some("a\n"))]);
+        let (watch, signals) = watch(&repo.top);
+        let start = watch.refs();
+        repo.write("a.txt", "b\n");
+        assert!(signalled(&signals), "an edit signals");
+        assert_eq!(watch.refs(), start, "an edit leaves the refs");
+        repo.git(&["branch", "other"]);
+        assert!(signalled(&signals), "a branch signals");
+        let branched = watch.refs();
+        assert!(branched > start, "a new branch moves the refs");
+        repo.git(&["checkout", "-q", "other"]);
+        assert!(signalled(&signals), "a checkout signals");
+        assert!(watch.refs() > branched, "a checkout moves HEAD");
+    }
+
+    #[test]
+    fn a_tree_past_the_cap_is_flagged() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (small, _signals) = watch(dir.path());
+        assert!(!small.capped());
+        drop(small);
+        for at in 0..MAX_DIRS {
+            std::fs::create_dir(dir.path().join(at.to_string())).expect("a folder");
+        }
+        let (full, _signals) = watch(dir.path());
+        assert!(full.capped());
+        assert_eq!(full.watched(), MAX_DIRS);
+    }
+
+    #[test]
+    fn removing_a_folder_tree_frees_its_watches() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        crate::fixture::write(&dir.path().join("a/b/c/d.txt"), "d\n");
+        let (watch, signals) = watch(dir.path());
+        assert_eq!(watch.watched(), 4);
+        std::fs::remove_dir_all(dir.path().join("a")).expect("the tree goes");
+        assert!(signalled(&signals), "a removal signals");
+        assert_eq!(watch.watched(), 1);
+    }
+
+    #[test]
+    fn dot_folders_outside_a_repository_are_not_watched() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        crate::fixture::write(&dir.path().join(".cache/x.txt"), "x\n");
+        crate::fixture::write(&dir.path().join("seen/y.txt"), "y\n");
+        let (watch, signals) = watch(dir.path());
+        assert_eq!(watch.watched(), 2);
+        crate::fixture::write(&dir.path().join(".cache/x.txt"), "z\n");
+        assert!(quiet(&signals), "a dot-folder is not watched");
+    }
+
+    #[test]
+    fn dropping_the_watch_stops_signals() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (watch, signals) = watch(dir.path());
+        drop(watch);
+        crate::fixture::write(&dir.path().join("a.txt"), "a\n");
+        assert!(quiet(&signals), "no signal after drop");
+    }
+}
