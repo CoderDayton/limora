@@ -2,7 +2,10 @@
 //! the text a drop types, each path quoted for the shell.
 use super::{
     components::{glyph, zpx},
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div};
 use std::path::{Path, PathBuf};
@@ -41,22 +44,22 @@ impl Render for DraggedFile {
             .h(zpx(size::ROW + 8.))
             .min_w(zpx(220.))
             .max_w(zpx(420.))
-            .px(zpx(16.))
+            .px(zpx(theme::space::S16))
             .flex()
             .items_center()
             .justify_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::RAISED))
+            .bg(token::raised())
             .shadow_lg()
             .opacity(0.95)
             .font_family(theme::look::font())
             .text_size(zpx(size::BODY))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(if self.commit.is_some() {
-                glyph(icon::HISTORY, size::ICON, color(theme::ACCENT))
+                glyph(icon::HISTORY, size::ICON, Tone::Accent.solid())
             } else if self.directory {
-                glyph(icon::FOLDER, size::ICON, color(theme::MUTED))
+                glyph(icon::FOLDER, size::ICON, token::text_muted())
             } else {
                 super::components::file_glyph(&self.path, size::ICON, false)
             })

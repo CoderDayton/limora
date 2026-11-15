@@ -4,7 +4,7 @@
 use super::{Dialog, Shell, file_tabs::Closing};
 use crate::desktop::{
     components::{glyph, line, meta, modal_button, modal_panel, zpx},
-    theme::{self, color, icon, size},
+    theme::{self, icon, radius, size, space, token},
     workspace::{self, Session, State},
 };
 use gpui::{
@@ -101,30 +101,30 @@ impl Shell {
             .child(self.dialog_header(title, cx))
             .children(programs.iter().map(|name| {
                 div()
-                    .px(zpx(12.))
-                    .py(zpx(8.))
+                    .px(zpx(space::S12))
+                    .py(zpx(space::S8))
                     .flex()
                     .items_center()
-                    .gap(zpx(10.))
-                    .rounded(zpx(size::CONTROL_RADIUS))
-                    .bg(color(theme::RAISED))
+                    .gap(zpx(space::S10))
+                    .rounded(zpx(radius::MD))
+                    .bg(token::raised())
                     .border(line())
-                    .border_color(color(theme::BORDER))
-                    .child(glyph(icon::TERMINAL, size::ICON_SMALL, color(theme::MUTED)))
+                    .border_color(token::border())
+                    .child(glyph(icon::TERMINAL, size::ICON_SMALL, token::text_muted()))
                     .child(meta(name.clone()).min_w_0().truncate())
             }))
             .child(
                 div()
                     .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child("Closing ends the session and stops the program."),
             )
             .child(
                 div()
-                    .mt(zpx(4.))
+                    .mt(zpx(space::S4))
                     .flex()
                     .justify_end()
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .child(
                         modal_button("running-cancel", "Cancel", None).on_click(
                             cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),

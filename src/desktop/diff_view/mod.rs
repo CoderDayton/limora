@@ -15,7 +15,10 @@ use super::{
     git_diff::{self, Body, Changes, FileDiff, Kind, Line, Source},
     input::pane_shortcut,
     settings::Settings,
-    theme::{self, color, icon, size, space},
+    theme::{
+        self, icon, size, space,
+        token::{self, Tone},
+    },
     workspace::Badge,
 };
 use gpui::{prelude::*, *};
@@ -224,8 +227,8 @@ impl DiffView {
             };
             let line = &lines[at];
             let (sign, tint) = match line.kind {
-                Kind::Added => ("+ ", color(theme::OK)),
-                Kind::Removed => ("- ", color(theme::DANGER)),
+                Kind::Added => ("+ ", Tone::Ok.solid()),
+                Kind::Removed => ("- ", Tone::Danger.solid()),
                 Kind::Same => ("  ", look.muted),
             };
             let number = line
@@ -264,7 +267,7 @@ impl DiffView {
             rows,
             font_size: self.font.1,
             line_height: height,
-            background: color(theme::PANE),
+            background: token::pane(),
         })
     }
 
@@ -434,11 +437,11 @@ impl DiffView {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(zpx(10.))
+            .gap(zpx(space::S10))
             .child(
                 div()
                     .truncate()
-                    .text_color(color(theme::SUBTLE))
+                    .text_color(token::text_secondary())
                     .child(what),
             )
             .when(added + removed > 0, |bar| bar.child(counts(added, removed)))
@@ -453,12 +456,12 @@ impl DiffView {
             .flex_none()
             .min_w_0()
             .overflow_hidden()
-            .px(zpx(12.))
+            .px(zpx(space::S12))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .border_b(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .text_size(zpx(size::SMALL))
             .child(self.summary())
             .child(self.view_actions(all_folded, window, cx))
@@ -678,13 +681,13 @@ impl DiffView {
         Some(
             div()
                 .flex_none()
-                .px(zpx(16.))
-                .py(zpx(10.))
+                .px(zpx(space::S16))
+                .py(zpx(space::S10))
                 .flex()
                 .items_center()
-                .gap(zpx(12.))
+                .gap(zpx(space::S12))
                 .border_b(line())
-                .border_color(color(theme::BORDER))
+                .border_color(token::border())
                 .child(
                     div()
                         .flex_1()
@@ -692,10 +695,10 @@ impl DiffView {
                         .truncate()
                         .text_size(zpx(size::BODY))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(theme::TEXT))
+                        .text_color(token::text())
                         .child(title),
                 )
-                .child(meta(by).text_color(color(theme::FAINT))),
+                .child(meta(by).text_color(token::text_faint())),
         )
     }
 
@@ -703,8 +706,8 @@ impl DiffView {
         match &self.changes {
             None => div()
                 .flex_1()
-                .px(zpx(16.))
-                .pt(zpx(14.))
+                .px(zpx(space::S16))
+                .pt(zpx(space::S14))
                 .child(skeleton(
                     "diff-loading",
                     &[0.32, 0.86, 0.7, 0.92, 0.55, 0.8, 0.4, 0.74, 0.63, 0.88],
@@ -762,7 +765,7 @@ impl DiffView {
                     .flex()
                     .w_full()
                     .child(side(left, true))
-                    .child(div().w(px(1.)).flex_none().bg(color(theme::BORDER)))
+                    .child(div().w(px(1.)).flex_none().bg(token::border()))
                     .child(side(right, false))
                     .into_any_element()
             }
@@ -789,20 +792,20 @@ impl DiffView {
             .w_full()
             .h(zpx(size::ROW + 8.))
             .font_family(theme::look::font())
-            .px(zpx(12.))
+            .px(zpx(space::S12))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .when(index > 0, |head| head.border_t(line()))
             .border_b(line())
-            .border_color(color(theme::BORDER))
-            .bg(color(theme::RAISED).opacity(0.55))
+            .border_color(token::border())
+            .bg(token::raised_soft())
             .cursor_pointer()
             .text_size(zpx(size::SMALL))
             .child(chevron(
                 ("diff-file-fold", index),
                 open,
-                color(theme::FAINT),
+                token::text_faint(),
             ))
             .child(crate::desktop::components::file_glyph(
                 &diff.path,
@@ -814,12 +817,10 @@ impl DiffView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(color(theme::TEXT))
+                    .text_color(token::text())
                     .child(name),
             )
-            .child(
-                meta(diff.badge.letter()).text_color(color(super::shell::badge_tint(diff.badge))),
-            )
+            .child(meta(diff.badge.letter()).text_color(super::shell::badge_tint(diff.badge)))
             .child(counts(diff.added, diff.removed))
             .when(diff.badge != Badge::Deleted, |head| {
                 head.child(
@@ -850,19 +851,19 @@ impl DiffView {
             .w_full()
             .h(px(self.font.2 + 8.))
             .font_family(theme::look::font())
-            .px(zpx(12.))
+            .px(zpx(space::S12))
             .flex()
             .items_center()
-            .gap(zpx(8.))
-            .bg(color(theme::RAISED).opacity(0.35))
+            .gap(zpx(space::S8))
+            .bg(token::raised_faint())
             .cursor_pointer()
-            .hover(|row| row.bg(color(theme::RAISED)))
+            .hover(|row| row.bg(token::raised()))
             .text_size(zpx(size::META))
-            .text_color(color(theme::MUTED))
+            .text_color(token::text_muted())
             .child(glyph(
                 icon::CHEVRON_DOWN,
                 size::ICON_SMALL,
-                color(theme::FAINT),
+                token::text_faint(),
             ))
             .child(format!(
                 "{count} hidden {}",
@@ -889,7 +890,7 @@ impl DiffView {
     fn half(&self, line: Option<&Line>, old: bool) -> Div {
         let half = div().flex_1().min_w_0().flex().min_h(px(self.font.2));
         let Some(line) = line else {
-            return half.bg(pattern_slash(color(theme::BORDER).opacity(0.6), 1., 7.));
+            return half.bg(pattern_slash(token::border_subtle(), 1., 7.));
         };
         half.bg(tint(line.kind, false))
             .child(self.number(if old { line.old } else { line.new }))
@@ -910,14 +911,14 @@ impl DiffView {
 
     fn sign(&self, kind: Kind) -> Div {
         let (sign, tint) = match kind {
-            Kind::Same => (" ", theme::FAINT),
-            Kind::Added => ("+", theme::OK),
-            Kind::Removed => ("−", theme::DANGER),
+            Kind::Same => (" ", token::text_faint()),
+            Kind::Added => ("+", Tone::Ok.solid()),
+            Kind::Removed => ("−", Tone::Danger.solid()),
         };
         div()
             .w(px(self.char_width() * 2.))
             .flex_none()
-            .text_color(color(tint))
+            .text_color(tint)
             .child(sign)
     }
 
@@ -983,7 +984,7 @@ impl Render for DiffView {
                 window.focus(&this.focus, cx);
                 cx.emit(PaneCommand::Activate);
             }))
-            .bg(color(theme::PANE))
+            .bg(token::pane())
             .child(self.toolbar(window, cx))
             .children(self.title())
             .child(
@@ -1068,8 +1069,8 @@ fn tint(kind: Kind, words: bool) -> Hsla {
     let strength = if words { 0.32 } else { 0.11 };
     match kind {
         Kind::Same => gpui::transparent_black(),
-        Kind::Added => color(theme::OK).opacity(strength),
-        Kind::Removed => color(theme::DANGER).opacity(strength),
+        Kind::Added => Tone::Ok.solid().opacity(strength),
+        Kind::Removed => Tone::Danger.solid().opacity(strength),
     }
 }
 
@@ -1082,8 +1083,8 @@ fn note(file: &FileDiff) -> AnyElement {
     };
     div()
         .w_full()
-        .px(zpx(16.))
-        .py(zpx(10.))
+        .px(zpx(space::S16))
+        .py(zpx(space::S10))
         .child(meta(text))
         .into_any_element()
 }
@@ -1092,9 +1093,9 @@ fn counts(added: usize, removed: usize) -> Div {
     div()
         .flex_none()
         .flex()
-        .gap(zpx(6.))
-        .child(meta(format!("+{added}")).text_color(color(theme::OK)))
-        .child(meta(format!("−{removed}")).text_color(color(theme::DANGER)))
+        .gap(zpx(space::S6))
+        .child(meta(format!("+{added}")).text_color(Tone::Ok.solid()))
+        .child(meta(format!("−{removed}")).text_color(Tone::Danger.solid()))
 }
 
 fn plural(count: usize) -> &'static str {

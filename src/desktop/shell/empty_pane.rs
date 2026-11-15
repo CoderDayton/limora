@@ -4,7 +4,10 @@ use super::Shell;
 use crate::desktop::{
     components::{dismiss_layer, empty, glyph, keep_focus, line, meta, zpx},
     paths,
-    theme::{self, color, icon, size},
+    theme::{
+        icon, radius, size, space,
+        token::{self, Tone},
+    },
     workspace,
 };
 use gpui::{
@@ -44,14 +47,14 @@ impl Shell {
                     .child(
                         div()
                             .relative()
-                            .mt(zpx(16.))
+                            .mt(zpx(space::S16))
                             .child(self.start_button(shell, cx))
                             .when(self.launcher, |anchor| {
                                 // Deferred, so it paints over the hint below it.
                                 anchor.child(deferred(self.start_menu(shell, cx)).with_priority(1))
                             }),
                     )
-                    .child(meta("or press Ctrl+Shift+T").mt(zpx(6.))),
+                    .child(meta("or press Ctrl+Shift+T").mt(zpx(space::S6))),
             )
             .into_any_element()
     }
@@ -60,19 +63,19 @@ impl Shell {
     fn no_space(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let button = keep_focus(div())
             .id("empty-add-space")
-            .mt(zpx(16.))
+            .mt(zpx(space::S16))
             .h(zpx(size::ROW + 4.))
-            .px(zpx(14.))
+            .px(zpx(space::S14))
             .flex()
             .items_center()
-            .gap(zpx(8.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::RAISED))
+            .gap(zpx(space::S8))
+            .rounded(zpx(radius::MD))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .cursor_pointer()
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
-            .child(glyph(icon::PLUS, size::ICON_SMALL, color(theme::TEXT)))
+            .hover(|button| button.bg(token::hover_raised()))
+            .child(glyph(icon::PLUS, size::ICON_SMALL, token::text()))
             .child("Add space")
             .on_click(cx.listener(|this, _, window, cx| this.show_add_space(window, cx)));
         let hint = "Add a folder to start working in it.";
@@ -92,37 +95,37 @@ impl Shell {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .hover(|half| half.bg(color(theme::TEXT).opacity(0.05)))
+                .hover(|half| half.bg(token::hover()))
         };
         keep_focus(div())
             .occlude()
             .h(zpx(size::ROW + 4.))
             .flex()
-            .rounded(zpx(size::CONTROL_RADIUS))
+            .rounded(zpx(radius::MD))
             .overflow_hidden()
-            .bg(color(theme::RAISED))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(
                 half("start-default")
-                    .pl(zpx(12.))
-                    .pr(zpx(14.))
-                    .gap(zpx(8.))
-                    .child(glyph(icon::PLUS, size::ICON_SMALL, color(theme::TEXT)))
+                    .pl(zpx(space::S12))
+                    .pr(zpx(space::S14))
+                    .gap(zpx(space::S8))
+                    .child(glyph(icon::PLUS, size::ICON_SMALL, token::text()))
                     .child(format!("New {shell}"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.launcher = false;
                         this.new_tab(window, cx);
                     })),
             )
-            .child(div().w(line()).my(zpx(7.)).bg(color(theme::BORDER)))
+            .child(div().w(line()).my(zpx(7.)).bg(token::border()))
             .child(
                 half("start-menu")
                     .px(zpx(9.))
                     .child(glyph(
                         icon::CHEVRON_DOWN,
                         size::ICON_SMALL,
-                        color(theme::MUTED),
+                        token::text_muted(),
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.launcher = !this.launcher;
@@ -138,25 +141,25 @@ impl Shell {
             .top(zpx(size::ROW + 4. + MENU_GAP))
             .left_0()
             .w(zpx(MENU_WIDTH))
-            .p(zpx(6.))
+            .p(zpx(space::S6))
             .flex()
             .flex_col()
-            .gap(zpx(2.))
-            .rounded(zpx(size::CONTROL_RADIUS + 2.))
-            .bg(color(theme::RAISED))
+            .gap(zpx(space::S2))
+            .rounded(zpx(radius::LG))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .shadow_lg()
             .child(
                 choice(
                     "start-shell",
                     icon::TERMINAL,
-                    color(theme::OK),
+                    Tone::Ok.solid(),
                     SharedString::from(shell.to_owned()),
                     "Your default shell",
                 )
                 .cursor_pointer()
-                .hover(|row| row.bg(color(theme::TEXT).opacity(0.05)))
+                .hover(|row| row.bg(token::hover()))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.launcher = false;
                     this.new_tab(window, cx);
@@ -166,11 +169,11 @@ impl Shell {
                 choice(
                     "start-agent",
                     icon::AGENT,
-                    color(theme::FAINT),
+                    token::text_faint(),
                     "Coding agent".into(),
                     "Coming soon",
                 )
-                .text_color(color(theme::FAINT)),
+                .text_color(token::text_faint()),
             )
     }
 }
@@ -185,12 +188,12 @@ fn choice(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .px(zpx(10.))
+        .px(zpx(space::S10))
         .py(zpx(7.))
         .flex()
         .items_center()
-        .gap(zpx(12.))
-        .rounded(zpx(size::CONTROL_RADIUS - 2.))
+        .gap(zpx(space::S12))
+        .rounded(zpx(radius::SM))
         .child(glyph(icon, size::ICON, tint))
         .child(
             div()

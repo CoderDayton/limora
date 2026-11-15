@@ -17,7 +17,10 @@ use super::{
 };
 use crate::desktop::{
     components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
-    theme::{self, color, icon, size},
+    theme::{
+        color, icon, radius, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement,
@@ -87,7 +90,7 @@ impl Shell {
     /// The fill behind the terminals, which draw no background of their own:
     /// a step lighter than the side panels.
     pub(super) fn center_fill(&self) -> gpui::Hsla {
-        color(theme::BACKDROP)
+        token::backdrop()
     }
 
     fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -98,15 +101,15 @@ impl Shell {
             .collect();
         keep_focus(div())
             .relative()
-            .bg(color(theme::PANE))
+            .bg(token::pane())
             .h(zpx(size::HEADER))
             .flex_none()
             .flex()
             .items_center()
-            .px(zpx(8.))
-            .gap(zpx(4.))
+            .px(zpx(space::S8))
+            .gap(zpx(space::S4))
             .border_b(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .when(!self.sidebar, |bar| {
                 bar.child(control(self.action_button(
                     "show-sidebar",
@@ -267,12 +270,12 @@ pub(super) fn tab_face(tab: &Tab, active: bool) -> Div {
         .h(zpx(TAB_HEIGHT))
         .max_w(zpx(size::TAB))
         .min_w(zpx(size::TAB_MIN))
-        .pl(zpx(12.))
-        .pr(zpx(8.))
+        .pl(zpx(space::S12))
+        .pr(zpx(space::S8))
         .flex()
         .items_center()
-        .gap(zpx(8.))
-        .rounded(zpx(size::CONTROL_RADIUS))
+        .gap(zpx(space::S8))
+        .rounded(zpx(radius::MD))
         .text_size(zpx(size::SMALL))
         .when(active, |tab| tab.bg(fills.active))
         .when(!active, |tab| {
@@ -298,7 +301,7 @@ impl TabFills {
                 hover: tint.opacity(0.12),
             },
             None => {
-                let text = color(theme::TEXT);
+                let text = token::text();
                 Self {
                     active: text.opacity(0.08),
                     resting: None,
@@ -316,16 +319,20 @@ pub(super) fn tab_label(name: String, active: bool, unsaved: bool) -> Div {
         .min_w_0()
         .flex()
         .items_center()
-        .gap(zpx(6.))
+        .gap(zpx(space::S6))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_color(color(if active { theme::TEXT } else { theme::MUTED }))
+                .text_color(if active {
+                    token::text()
+                } else {
+                    token::text_muted()
+                })
                 .child(name),
         )
         .when(unsaved, |name| {
-            name.child(dot(color(theme::WARM)).size(zpx(7.)))
+            name.child(dot(Tone::Warm.solid()).size(zpx(7.)))
         })
 }
 
@@ -340,7 +347,13 @@ fn layout_glyph(tab: &Tab, active: bool, tint: Option<gpui::Hsla>) -> Div {
     let (width, height) = GLYPH;
     let frame_tint = match tint {
         Some(tint) => tint.opacity(if active { 0.9 } else { 0.6 }),
-        None => color(if active { theme::MUTED } else { theme::FAINT }),
+        None => {
+            if active {
+                token::text_muted()
+            } else {
+                token::text_faint()
+            }
+        }
     };
     let outline = tab.outline();
     let cells = (outline.len() <= GLYPH_CELLS)
@@ -366,11 +379,11 @@ fn layout_glyph(tab: &Tab, active: bool, tint: Option<gpui::Hsla>) -> Div {
 /// One pane of a layout glyph, as shares of the glyph's inner box so it
 /// scales with the frame.
 fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -> Div {
-    let accent = tint.unwrap_or(color(theme::ACCENT));
+    let accent = tint.unwrap_or(Tone::Accent.solid());
     let fill = match (focus, active) {
         (true, true) => accent,
         (true, false) => accent.opacity(0.6),
-        (false, _) => color(theme::FAINT).opacity(0.7),
+        (false, _) => token::text_faint().opacity(0.7),
     };
     div()
         .absolute()

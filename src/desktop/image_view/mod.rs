@@ -11,7 +11,10 @@ use super::{
         meta, modal_button, toggle_pill, zpx,
     },
     input::pane_shortcut,
-    theme::{self, color, icon, size},
+    theme::{
+        icon, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{prelude::*, *};
 pub(crate) use load::is_image;
@@ -324,12 +327,12 @@ impl ImageView {
         div()
             .h(zpx(size::HEADER))
             .flex_none()
-            .px(zpx(12.))
+            .px(zpx(space::S12))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .border_b(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .text_size(zpx(size::SMALL))
             .child(
                 toggle_pill("image-fit", "Fit", self.viewport.mode == Mode::Fit).on_click(
@@ -360,7 +363,7 @@ impl ImageView {
                     .w(zpx(48.))
                     .flex_none()
                     .text_center()
-                    .text_color(color(theme::SUBTLE))
+                    .text_color(token::text_secondary())
                     .child(format!("{:.0}%", zoom * 100.)),
             )
             .child(
@@ -415,27 +418,25 @@ impl ImageView {
         div()
             .h(zpx(size::ROW))
             .flex_none()
-            .px(zpx(12.))
+            .px(zpx(space::S12))
             .flex()
             .items_center()
-            .gap(zpx(12.))
+            .gap(zpx(space::S12))
             .border_t(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(
                 meta(facts.join("  ·  "))
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(color(theme::MUTED)),
+                    .text_color(token::text_muted()),
             )
             .children(right.map(|text| {
-                meta(text)
-                    .flex_none()
-                    .text_color(color(if self.notice.is_some() {
-                        theme::ACCENT
-                    } else {
-                        theme::SUBTLE
-                    }))
+                meta(text).flex_none().text_color(if self.notice.is_some() {
+                    Tone::Accent.solid()
+                } else {
+                    token::text_secondary()
+                })
             }))
     }
 
@@ -450,7 +451,7 @@ impl ImageView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .bg(color(theme::PANE))
+            .bg(token::pane())
             .when(dragging, |stage| stage.cursor_grabbing())
             .when(!dragging, |stage| stage.cursor_grab())
             .child(
@@ -572,7 +573,7 @@ impl ImageView {
                     div()
                         .absolute()
                         .top(zpx(size::HEADER))
-                        .right(zpx(8.))
+                        .right(zpx(space::S8))
                         .child(
                             menu("image-menu", 240.)
                                 .child(
@@ -635,7 +636,7 @@ fn paint_backdrop(
         return;
     }
     let (base, other) = match backdrop {
-        Backdrop::Checker => (color(theme::RAISED), color(theme::BORDER)),
+        Backdrop::Checker => (token::raised(), token::border()),
         Backdrop::Dark => (rgb(0x0e0e10).into(), rgb(0x0e0e10).into()),
         Backdrop::Light => (rgb(0xf2f2f4).into(), rgb(0xf2f2f4).into()),
     };
@@ -678,7 +679,7 @@ impl Render for ImageView {
         match self.load {
             Load::Loading => {
                 self.loading
-                    .get_or_insert_with(|| cx.new(|cx| Spinner::new(20., color(theme::MUTED), cx)));
+                    .get_or_insert_with(|| cx.new(|cx| Spinner::new(20., token::text_muted(), cx)));
             }
             _ => self.loading = None,
         }
@@ -699,7 +700,7 @@ impl Render for ImageView {
                 .children(self.loading.clone()),
             Load::Failed(reason) => div().flex_1().child(
                 empty(icon::FILE, "Cannot open this image", reason.clone()).child(
-                    div().mt(zpx(16.)).child(
+                    div().mt(zpx(space::S16)).child(
                         modal_button("image-open-system", "Open in default app", None)
                             .on_click(move |_, _, cx| cx.open_with_system(&path)),
                     ),

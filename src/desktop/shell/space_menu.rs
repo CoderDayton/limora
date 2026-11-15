@@ -7,7 +7,10 @@ use crate::{
             glyph, line, menu, menu_item, menu_separator, meta, modal_button, modal_panel, zpx,
         },
         paths, spaces,
-        theme::{self, color, icon, size},
+        theme::{
+            self, icon, radius, size, space,
+            token::{self, Tone},
+        },
         workspace::State,
     },
 };
@@ -120,51 +123,51 @@ impl Shell {
             .child(self.dialog_header(format!("Remove “{name}”?"), cx))
             .child(
                 div()
-                    .px(zpx(12.))
-                    .py(zpx(10.))
+                    .px(zpx(space::S12))
+                    .py(zpx(space::S10))
                     .flex()
                     .items_center()
-                    .gap(zpx(10.))
-                    .rounded(zpx(size::CONTROL_RADIUS))
-                    .bg(color(theme::RAISED))
+                    .gap(zpx(space::S10))
+                    .rounded(zpx(radius::MD))
+                    .bg(token::raised())
                     .border(line())
-                    .border_color(color(theme::BORDER))
-                    .child(glyph(icon::FOLDER, size::ICON_SMALL, color(theme::MUTED)))
+                    .border_color(token::border())
+                    .child(glyph(icon::FOLDER, size::ICON_SMALL, token::text_muted()))
                     .child(meta(paths::tilde(path)).min_w_0().truncate()),
             )
             .child(
                 div()
                     .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child("The folder and its files stay on disk; only the space is removed."),
             )
             .when(live > 0, |dialog| {
                 let sessions = if live == 1 { "session" } else { "sessions" };
                 dialog.child(
                     div()
-                        .px(zpx(12.))
-                        .py(zpx(8.))
+                        .px(zpx(space::S12))
+                        .py(zpx(space::S8))
                         .flex()
                         .items_center()
-                        .gap(zpx(10.))
-                        .rounded(zpx(size::CONTROL_RADIUS))
-                        .bg(color(theme::DANGER).opacity(0.1))
+                        .gap(zpx(space::S10))
+                        .rounded(zpx(radius::MD))
+                        .bg(Tone::Danger.tint())
                         .text_size(zpx(size::SMALL))
-                        .text_color(color(theme::DANGER))
+                        .text_color(Tone::Danger.solid())
                         .child(glyph(
                             icon::TERMINAL,
                             size::ICON_SMALL,
-                            color(theme::DANGER),
+                            Tone::Danger.solid(),
                         ))
                         .child(format!("{live} running {sessions} in it will be ended.")),
                 )
             })
             .child(
                 div()
-                    .mt(zpx(4.))
+                    .mt(zpx(space::S4))
                     .flex()
                     .justify_end()
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .child(
                         modal_button("remove-cancel", "Cancel", None).on_click(
                             cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),

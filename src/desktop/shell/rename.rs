@@ -3,7 +3,7 @@ use super::{Rename, Shell};
 use crate::desktop::{
     components::{line, zpx},
     names,
-    theme::{self, color},
+    theme::{self, space, token},
     workspace,
 };
 use gpui::{
@@ -142,19 +142,19 @@ impl Shell {
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .px(zpx(6.))
+                .px(zpx(space::S6))
                 .rounded(zpx(5.))
-                .bg(color(theme::APP))
+                .bg(token::app())
                 .border(line())
-                .border_color(color(theme::ACCENT))
+                .border_color(token::focus())
                 .shadow(vec![BoxShadow {
-                    color: color(theme::ACCENT).opacity(0.18),
+                    color: theme::token::Tone::Accent.tint_strong(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(3.),
                     inset: false,
                 }])
-                .text_color(color(theme::TEXT))
+                .text_color(token::text())
                 .on_key_down(
                     cx.listener(|this, event, window, cx| this.rename_key(event, window, cx)),
                 )

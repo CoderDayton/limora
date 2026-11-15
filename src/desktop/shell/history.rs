@@ -8,7 +8,10 @@ use crate::desktop::{
     file_drag::DraggedFile,
     git_diff::Source,
     git_log::{Commit, Ref, RefKind},
-    theme::{self, color, size, token::Tone},
+    theme::{
+        self, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -30,8 +33,8 @@ impl Shell {
         if !self.snapshot.commits_read {
             return vec![
                 div()
-                    .px(zpx(16.))
-                    .pt(zpx(14.))
+                    .px(zpx(theme::space::S16))
+                    .pt(zpx(space::S14))
                     .child(skeleton(
                         "history-loading",
                         &[0.3, 0.9, 0.75, 0.85, 0.6, 0.8, 0.7],
@@ -60,7 +63,12 @@ impl Shell {
             } else {
                 "no matching commits"
             };
-            return vec![div().px(zpx(16.)).child(meta(empty)).into_any_element()];
+            return vec![
+                div()
+                    .px(zpx(theme::space::S16))
+                    .child(meta(empty))
+                    .into_any_element(),
+            ];
         }
         let now = SystemTime::now();
         let unpushed = commits.iter().filter(|(_, c)| c.unpushed).count();
@@ -106,14 +114,14 @@ impl Shell {
             .on_drag(drag, |commit, _, _, cx| {
                 gpui::AppContext::new(cx, |_| commit.clone())
             })
-            .mx(zpx(6.))
-            .px(zpx(10.))
+            .mx(zpx(space::S6))
+            .px(zpx(space::S10))
             .py(zpx(7.))
             .flex()
-            .gap(zpx(10.))
+            .gap(zpx(space::S10))
             .rounded(zpx(size::CONTROL_RADIUS - 1.))
             .cursor_pointer()
-            .hover(|row| row.bg(color(theme::RAISED)))
+            .hover(|row| row.bg(token::raised()))
             .child(rail(index == 0))
             .child(
                 div()
@@ -126,23 +134,23 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(zpx(10.))
+                            .gap(zpx(space::S10))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(zpx(size::META))
-                                    .text_color(color(theme::SUBTLE))
+                                    .text_color(token::text_secondary())
                                     .child(commit.summary.clone()),
                             )
-                            .child(small(age).flex_none().text_color(color(theme::FAINT))),
+                            .child(small(age).flex_none().text_color(token::text_faint())),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(zpx(10.))
+                            .gap(zpx(space::S10))
                             .overflow_hidden()
                             .children(commit.refs.iter().map(ref_pill))
                             .child(line_totals(commit.added, commit.removed)),
@@ -180,10 +188,10 @@ fn matches(commit: &Commit, wanted: &str) -> bool {
 }
 
 fn rail(head: bool) -> Div {
-    let accent = color(theme::ACCENT);
+    let accent = Tone::Accent.solid();
     div()
         .w(zpx(14.))
-        .pt(zpx(6.))
+        .pt(zpx(space::S6))
         .flex_none()
         .flex()
         .justify_center()
@@ -193,7 +201,7 @@ fn rail(head: bool) -> Div {
                 .rounded_full()
                 .border_2()
                 .border_color(accent)
-                .bg(if head { accent } else { color(theme::PANE) }),
+                .bg(if head { accent } else { token::pane() }),
         )
 }
 

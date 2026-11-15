@@ -267,7 +267,7 @@ impl Prepared {
 
 pub(super) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Window) -> Prepared {
     let mut result = Prepared {
-        background: super::theme::color(super::theme::PANE),
+        background: super::theme::token::pane(),
         quads: Vec::new(),
         lines: Vec::new(),
         glyphs: Vec::new(),
@@ -370,7 +370,7 @@ fn prepare_row(
             .selection
             .is_some_and(|selection| selection.contains(row, col));
         let background = if selected {
-            super::theme::color(super::theme::SELECTION)
+            super::theme::token::selected()
         } else {
             color(cell.background)
         };
@@ -428,7 +428,7 @@ fn link_underline(view: &TerminalView, result: &mut Prepared) {
     let Some((link, _)) = &view.hover else {
         return;
     };
-    let tint = super::theme::color(super::theme::ACCENT);
+    let tint = super::theme::token::Tone::Accent.solid();
     for &(row, col) in &link.cells {
         let origin = point(
             px(col as f32 * view.cell_width),

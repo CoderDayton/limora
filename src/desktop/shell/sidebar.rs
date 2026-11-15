@@ -12,7 +12,10 @@ use crate::desktop::{
         panel, zpx,
     },
     paths, programs,
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
     workspace::{self, Session, Space, State},
 };
 use gpui::{
@@ -104,9 +107,7 @@ const MAX_PIPS: usize = 2;
 fn pip(tint: Hsla, hidden: bool) -> Div {
     let pip = dot(tint).size(zpx(8.));
     if hidden {
-        pip.bg(color(theme::RAISED))
-            .border(zpx(1.5))
-            .border_color(tint)
+        pip.bg(token::raised()).border(zpx(1.5)).border_color(tint)
     } else {
         pip
     }
@@ -142,7 +143,7 @@ fn session_badge(session: &Session, open: bool) -> Div {
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(color(theme::RAISED))
+            .bg(token::raised())
             .child(pip(state_tint(session.state), hidden).size(zpx(light))),
     )
 }
@@ -152,7 +153,7 @@ impl Shell {
     fn hover_glow(&self, key: &str, tint: Hsla, cx: &mut gpui::App) -> Entity<Glow> {
         self.glows.get(
             crate::desktop::components::key("row-glow", key),
-            (tint, size::CONTROL_RADIUS),
+            (tint, radius::MD),
             cx,
         )
     }
@@ -188,17 +189,17 @@ impl Shell {
             })
             .collect();
         let body = panel()
-            .bg(color(theme::CHROME))
+            .bg(token::chrome())
             .id("sidebar-panel")
             .child(self.brand(cx))
             .child(
                 div()
                     .id("spaces-head")
-                    .mt(zpx(14.))
-                    .mb(zpx(6.))
+                    .mt(zpx(space::S14))
+                    .mb(zpx(space::S6))
                     .h(zpx(36.))
                     .pl(zpx(22.))
-                    .pr(zpx(12.))
+                    .pr(zpx(space::S12))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -209,11 +210,11 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(zpx(8.))
+                            .gap(zpx(space::S8))
                             .child(
                                 div()
                                     .text_size(zpx(size::SMALL - 1.5))
-                                    .text_color(color(theme::SUBTLE))
+                                    .text_color(token::text_secondary())
                                     .child("Spaces"),
                             )
                             .child(
@@ -223,9 +224,9 @@ impl Shell {
                                     .flex()
                                     .items_center()
                                     .rounded_full()
-                                    .bg(color(theme::RAISED))
+                                    .bg(token::raised())
                                     .text_size(zpx(size::LABEL - 1.))
-                                    .text_color(color(theme::MUTED))
+                                    .text_color(token::text_muted())
                                     .child(self.snapshot.spaces.len().to_string()),
                             ),
                     )
@@ -233,7 +234,7 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(zpx(2.))
+                            .gap(zpx(space::S2))
                             .child(self.sidebar_options(cx))
                             .child(self.action_button(
                                 "add-space",
@@ -249,16 +250,16 @@ impl Shell {
                     .id("spaces")
                     .flex_1()
                     .min_h_0()
-                    .px(zpx(12.))
-                    .pt(zpx(2.))
-                    .pb(zpx(10.))
+                    .px(zpx(space::S12))
+                    .pt(zpx(space::S2))
+                    .pb(zpx(space::S10))
                     .flex()
                     .flex_col()
-                    .gap(zpx(4.))
+                    .gap(zpx(space::S4))
                     .overflow_y_scroll()
                     .children(rows)
                     .when(self.snapshot.spaces.is_empty(), |list| {
-                        list.child(div().px(zpx(10.)).child(meta("no spaces yet")))
+                        list.child(div().px(zpx(space::S10)).child(meta("no spaces yet")))
                     })
                     // The rest of the list, where a drop goes last.
                     .child(
@@ -281,10 +282,10 @@ impl Shell {
 
     fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
-            .bg(color(theme::CHROME))
+            .bg(token::chrome())
             .pl(zpx(20.))
-            .pr(zpx(12.))
-            .gap(zpx(12.))
+            .pr(zpx(space::S12))
+            .gap(zpx(space::S12))
             .child(img(programs::logo()).w(zpx(46.)).h(zpx(34.)).flex_none())
             .child(drag_region(
                 div()
@@ -326,11 +327,11 @@ impl Shell {
         let name = div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color(if open || selected {
-                theme::TEXT
+            .text_color(if open || selected {
+                token::text()
             } else {
-                theme::SUBTLE
-            }))
+                token::text_secondary()
+            })
             .child(space.name.clone());
         let under = div()
             .overflow_hidden()
@@ -343,12 +344,12 @@ impl Shell {
             .id(group.clone())
             .group(group.clone())
             .relative()
-            .pl(zpx(8.))
-            .pr(zpx(6.))
+            .pl(zpx(space::S8))
+            .pr(zpx(space::S6))
             .flex()
             .items_center()
-            .gap(zpx(12.))
-            .rounded(zpx(size::CONTROL_RADIUS))
+            .gap(zpx(space::S12))
+            .rounded(zpx(radius::MD))
             .on_hover(row_hover_listener(group.clone(), cx))
             .child(space_badge(&space.name, space.icon.as_deref(), CARD_TILE))
             .child(
@@ -372,7 +373,7 @@ impl Shell {
                     .children(
                         self.space_pips(space, cx)
                             .filter(|_| !open)
-                            .map(|pips| pips.mr(zpx(4.))),
+                            .map(|pips| pips.mr(zpx(space::S4))),
                     )
                     .child(
                         // The slot holds the button and the gap after it, so
@@ -381,7 +382,7 @@ impl Shell {
                             .flex_none()
                             .flex()
                             .overflow_hidden()
-                            .child(div().flex_none().pr(zpx(4.)).child(self.space_more(
+                            .child(div().flex_none().pr(zpx(space::S4)).child(self.space_more(
                                 index,
                                 space,
                                 group.clone(),
@@ -406,11 +407,11 @@ impl Shell {
         let glow = div()
             .absolute()
             .inset_0()
-            .rounded(zpx(size::RADIUS))
+            .rounded(zpx(radius::XL))
             .with_spring(
                 spring("glow"),
                 SpringAnimation::new(SNAPPY).to(lit),
-                |glow, phase| glow.bg(color(theme::TEXT).opacity(0.035 * phase.0.clamp(0., 1.))),
+                |glow, phase| glow.bg(token::wash(token::text()).opacity(phase.0.clamp(0., 1.))),
             );
         let header = self.space_actions(header, space, open, cx);
         let header = self.drag_source(header, space, cx).with_spring(
@@ -449,11 +450,11 @@ impl Shell {
                         rows.child(
                             div()
                                 .h(zpx(EMPTY_ROW))
-                                .pl(zpx(14.))
+                                .pl(zpx(space::S14))
                                 .flex()
                                 .items_center()
                                 .text_size(zpx(size::SMALL))
-                                .text_color(color(theme::MUTED))
+                                .text_color(token::text_muted())
                                 .child("Nothing running here."),
                         )
                     }),
@@ -465,14 +466,14 @@ impl Shell {
         let card = div()
             .id(("space-card", index))
             .relative()
-            .my(zpx(4.))
-            .p(zpx(4.))
+            .my(zpx(space::S4))
+            .p(zpx(space::S4))
             .flex()
             .flex_col()
-            .rounded(zpx(size::RADIUS))
-            .bg(color(theme::RAISED))
+            .rounded(zpx(radius::XL))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER).opacity(0.6))
+            .border_color(token::border_subtle())
             .child(glow)
             .child(header)
             .child(body);
@@ -488,17 +489,17 @@ impl Shell {
             .min_h(zpx(17.))
             .flex()
             .items_center()
-            .gap(zpx(6.));
+            .gap(zpx(space::S6));
         let git = match self.space_git.get(&space.path) {
             None => return row,
             Some(Some(git)) if self.settings.flag("sidebar.git_stats") => git,
             Some(_) => {
                 return row
-                    .child(glyph(icon::FOLDER, 13., color(theme::MUTED)))
+                    .child(glyph(icon::FOLDER, 13., token::text_muted()))
                     .child(fine(paths::tilde(&space.path)).min_w_0());
             }
         };
-        row.child(glyph(icon::BRANCH, 13., color(theme::MUTED)))
+        row.child(glyph(icon::BRANCH, 13., token::text_muted()))
             .child(
                 fine(git.branch.clone().unwrap_or_else(|| "HEAD".into()))
                     .min_w_0()
@@ -508,14 +509,14 @@ impl Shell {
                 row.child(
                     fine(format!("+{}", git.added))
                         .flex_none()
-                        .text_color(color(theme::OK)),
+                        .text_color(Tone::Ok.solid()),
                 )
             })
             .when(git.removed > 0, |row| {
                 row.child(
                     fine(format!("−{}", git.removed))
                         .flex_none()
-                        .text_color(color(theme::DANGER)),
+                        .text_color(Tone::Danger.solid()),
                 )
             })
     }
@@ -544,7 +545,7 @@ impl Shell {
             .child(chevron(
                 crate::desktop::components::keyed("space-turn", &space.path),
                 open,
-                color(theme::MUTED),
+                token::text_muted(),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -637,7 +638,7 @@ impl Shell {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(zpx(4.))
+                .gap(zpx(space::S4))
                 .children(
                     lights
                         .into_iter()
@@ -754,7 +755,7 @@ impl Shell {
             };
             // A bell rang here while the user looked elsewhere.
             if self.rang.contains(&session.selector) {
-                let light = Some(color(theme::WARM));
+                let light = Some(Tone::Warm.solid());
                 return (format!("bell · {place}"), light, light);
             }
             let word = (self.settings.flag("sidebar.status_words") && session.state != State::Live)
@@ -786,34 +787,31 @@ impl Shell {
         // The text and badge fade; the detach icon at the right does not.
         let text_opacity = if detached { DETACHED_TEXT } else { 1. };
         let tint = if active {
-            theme::TEXT
+            token::text()
         } else if session.state == State::Ended {
-            theme::MUTED
+            token::text_muted()
         } else {
-            theme::SUBTLE
+            token::text_secondary()
         };
         let end = selector.clone();
         div()
             .id(group.clone())
             .group(group.clone())
-            .py(zpx(4.))
-            .pl(zpx(10.))
-            .pr(zpx(8.))
+            .py(zpx(space::S4))
+            .pl(zpx(space::S10))
+            .pr(zpx(space::S8))
             .flex()
             .items_center()
-            .gap(zpx(10.))
+            .gap(zpx(space::S10))
             .h(zpx(row_height(&under)))
             .flex_none()
-            .rounded(zpx(size::CONTROL_RADIUS))
+            .rounded(zpx(radius::MD))
             .cursor_pointer()
             // Three states: focused, on screen in a split, and not open.
-            .when(active, |row| row.bg(color(theme::ACCENT).opacity(0.2)))
-            .when(shown && !active, |row| {
-                row.bg(color(theme::TEXT).opacity(0.09))
-            })
-            // A plain grey a step above the open space's card, not a white wash.
+            .when(active, |row| row.bg(Tone::Accent.tint_strong()))
+            .when(shown && !active, |row| row.bg(token::hover_raised()))
             .map(|row| {
-                let glow = self.hover_glow(&group, color(0x2c2d32), cx);
+                let glow = self.hover_glow(&group, token::row_glow(), cx);
                 row.on_hover(Glow::hover(&glow)).child(glow)
             })
             .on_mouse_down(MouseButton::Right, {
@@ -839,7 +837,7 @@ impl Shell {
                             .truncate()
                             .text_size(zpx(size::SMALL))
                             .line_height(zpx(22.))
-                            .text_color(color(tint))
+                            .text_color(tint)
                             .opacity(text_opacity)
                             .child(self.tab_label(session)),
                     )
@@ -889,7 +887,7 @@ impl Shell {
                         div()
                             .absolute()
                             .group_hover(group.clone(), |icon| icon.opacity(0.))
-                            .child(glyph(icon::DETACH, size::ICON_SMALL, color(theme::MUTED)))
+                            .child(glyph(icon::DETACH, size::ICON_SMALL, token::text_muted()))
                     }))
                     .when(session.state != State::Ended, |slot| {
                         slot.child(

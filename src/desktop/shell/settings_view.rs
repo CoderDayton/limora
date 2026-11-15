@@ -6,7 +6,10 @@ use crate::desktop::{
     input::{self, shortcut_text},
     names, settings,
     settings_catalog::{self as catalog, CATEGORIES, Category, Control, Extra, Group, Item},
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -167,10 +170,10 @@ impl Shell {
             .max_h(relative(0.92))
             .flex()
             .overflow_hidden()
-            .rounded(zpx(size::RADIUS + 4.))
-            .bg(color(theme::PANE))
+            .rounded(zpx(radius::XXL))
+            .bg(token::pane())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .shadow_lg()
             .text_size(zpx(size::SMALL))
             .child(self.settings_rail(cx))
@@ -192,16 +195,16 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .gap(zpx(4.))
-            .p(zpx(12.))
-            .bg(color(theme::CHROME))
+            .gap(zpx(space::S4))
+            .p(zpx(space::S12))
+            .bg(token::chrome())
             .border_r(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(
                 div()
-                    .px(zpx(8.))
-                    .pt(zpx(6.))
-                    .pb(zpx(10.))
+                    .px(zpx(space::S8))
+                    .pt(zpx(space::S6))
+                    .pb(zpx(space::S10))
                     .text_size(zpx(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
@@ -210,21 +213,21 @@ impl Shell {
             .child(
                 div()
                     .id("settings-categories")
-                    .mt(zpx(8.))
+                    .mt(zpx(space::S8))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(zpx(2.))
+                    .gap(zpx(space::S2))
                     .children(rows),
             )
             .child(
                 div()
-                    .px(zpx(8.))
-                    .pt(zpx(8.))
+                    .px(zpx(space::S8))
+                    .pt(zpx(space::S8))
                     .text_size(zpx(size::META))
-                    .text_color(color(theme::FAINT))
+                    .text_color(token::text_faint())
                     .child("Saved as you go to settings.json"),
             )
     }
@@ -258,7 +261,7 @@ impl Shell {
                             .py(zpx(40.))
                             .flex()
                             .justify_center()
-                            .text_color(color(theme::MUTED))
+                            .text_color(token::text_muted())
                             .child("Nothing matches. Try “font”, “cursor” or “notify”.")
                             .into_any_element(),
                     ]
@@ -276,11 +279,11 @@ impl Shell {
             .child(
                 div()
                     .px(zpx(32.))
-                    .pt(zpx(24.))
-                    .pb(zpx(16.))
+                    .pt(zpx(space::S24))
+                    .pb(zpx(space::S16))
                     .flex()
                     .items_start()
-                    .gap(zpx(16.))
+                    .gap(zpx(space::S16))
                     .child(
                         div()
                             .flex_1()
@@ -293,8 +296,8 @@ impl Shell {
                             )
                             .child(
                                 div()
-                                    .mt(zpx(4.))
-                                    .text_color(color(theme::MUTED))
+                                    .mt(zpx(space::S4))
+                                    .text_color(token::text_muted())
                                     .child(blurb),
                             ),
                     )
@@ -332,15 +335,15 @@ impl Shell {
             .child(
                 div()
                     .px(zpx(20.))
-                    .pt(zpx(16.))
-                    .pb(zpx(14.))
+                    .pt(zpx(space::S16))
+                    .pb(zpx(space::S14))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(group.title))
                     .when(!group.hint.is_empty(), |head| {
                         head.child(
                             div()
-                                .mt(zpx(2.))
+                                .mt(zpx(space::S2))
                                 .text_size(zpx(size::META))
-                                .text_color(color(theme::MUTED))
+                                .text_color(token::text_muted())
                                 .child(group.hint),
                         )
                     }),
@@ -390,31 +393,39 @@ fn group_card() -> gpui::Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(zpx(size::RADIUS))
-        .bg(color(theme::BACKDROP))
+        .rounded(zpx(radius::XL))
+        .bg(token::backdrop())
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
 }
 
 fn search_box(query: &str) -> impl IntoElement {
     let empty = query.is_empty();
     div()
         .h(zpx(36.))
-        .px(zpx(10.))
+        .px(zpx(space::S10))
         .flex()
         .items_center()
-        .gap(zpx(8.))
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::RAISED))
+        .gap(zpx(space::S8))
+        .rounded(zpx(radius::MD))
+        .bg(token::raised())
         .border(line())
-        .border_color(color(if empty { theme::BORDER } else { theme::ACCENT }))
-        .child(glyph(icon::SEARCH, size::ICON_SMALL, color(theme::MUTED)))
+        .border_color(if empty {
+            token::border()
+        } else {
+            token::focus()
+        })
+        .child(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_color(color(if empty { theme::FAINT } else { theme::TEXT }))
+                .text_color(if empty {
+                    token::text_faint()
+                } else {
+                    token::text()
+                })
                 .child(if empty {
                     "Type to search".to_owned()
                 } else {
@@ -422,7 +433,7 @@ fn search_box(query: &str) -> impl IntoElement {
                 }),
         )
         .when(!empty, |field| {
-            field.child(div().w(px(1.5)).h(zpx(18.)).bg(color(theme::ACCENT)))
+            field.child(div().w(px(1.5)).h(zpx(18.)).bg(Tone::Accent.solid()))
         })
 }
 
@@ -433,23 +444,24 @@ fn category_row(
     changed: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let tint = color(if chosen { theme::TEXT } else { theme::MUTED });
+    let tint = if chosen {
+        token::text()
+    } else {
+        token::text_muted()
+    };
     div()
         .id(SharedString::from(format!("settings-category-{index}")))
         .h(zpx(36.))
-        .px(zpx(10.))
+        .px(zpx(space::S10))
         .flex()
         .items_center()
-        .gap(zpx(10.))
-        .rounded(zpx(size::CONTROL_RADIUS))
+        .gap(zpx(space::S10))
+        .rounded(zpx(radius::MD))
         .cursor_pointer()
         .text_color(tint)
-        .when(chosen, |row| row.bg(color(theme::RAISED)))
+        .when(chosen, |row| row.bg(token::raised()))
         .when(!chosen, |row| {
-            row.hover(|row| {
-                row.bg(color(theme::RAISED).opacity(0.6))
-                    .text_color(color(theme::TEXT))
-            })
+            row.hover(|row| row.bg(token::raised_soft()).text_color(token::text()))
         })
         .child(glyph(category.icon, 18., tint))
         .child(div().flex_1().min_w_0().truncate().child(category.name))
@@ -458,7 +470,7 @@ fn category_row(
                 div()
                     .font_family(theme::MONO)
                     .text_size(zpx(size::LABEL))
-                    .text_color(color(theme::ACCENT))
+                    .text_color(Tone::Accent.solid())
                     .child(changed.to_string()),
             )
         })

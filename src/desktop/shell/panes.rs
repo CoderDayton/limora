@@ -11,7 +11,10 @@ use crate::desktop::{
     diff_view,
     git_diff::Source,
     paths,
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
     workspace::State,
 };
 use gpui::{
@@ -231,26 +234,26 @@ impl Render for DraggedPane {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::PANE))
+            .rounded(zpx(radius::MD))
+            .bg(token::pane())
             .border(line())
-            .border_color(color(theme::ACCENT))
+            .border_color(token::focus())
             .shadow_lg()
             .opacity(0.92)
             .font_family(theme::look::font())
             .font_weight(theme::look::weight())
-            .text_color(color(theme::TEXT));
+            .text_color(token::text());
         let head = div()
             .h(zpx(HEADER))
             .flex_none()
-            .px(zpx(10.))
+            .px(zpx(space::S10))
             .flex()
             .items_center()
             .text_size(zpx(size::LABEL))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(self.title.clone());
         let Some(lifted) = self.lifted.clone() else {
-            return card.px(zpx(2.)).child(head).into_any_element();
+            return card.px(zpx(space::S2)).child(head).into_any_element();
         };
         let grab_x = self.grab_x;
         card.child(head)
@@ -596,13 +599,13 @@ impl Shell {
             .relative()
             .h(zpx(HEADER))
             .flex_none()
-            .pl(zpx(10.))
-            .pr(zpx(4.))
+            .pl(zpx(space::S10))
+            .pr(zpx(space::S4))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .border_b(line())
-            .border_color(color(theme::BORDER).opacity(0.7))
+            .border_color(token::border_subtle())
             .cursor_grab()
             .text_size(zpx(size::LABEL))
             .children(session.map(|session| program_badge(session, 14.)))
@@ -613,12 +616,16 @@ impl Shell {
                         .max_w(relative(0.5))
                         .truncate()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(if focused { theme::TEXT } else { theme::SUBTLE }))
+                        .text_color(if focused {
+                            token::text()
+                        } else {
+                            token::text_secondary()
+                        })
                         .child(title),
                 )
             })
             .when(self.unsaved(selector, cx), |head| {
-                head.child(dot(color(theme::WARM)).size(zpx(7.)))
+                head.child(dot(Tone::Warm.solid()).size(zpx(7.)))
             })
             .when(show_folder, |head| {
                 let folder = match (session, file_tabs::file_path(selector)) {
@@ -628,7 +635,7 @@ impl Shell {
                         .map(|(cwd, _)| places(cwd))
                         .unwrap_or_default(),
                 };
-                head.child(fitted(folder, color(theme::MUTED).opacity(0.75)))
+                head.child(fitted(folder, token::text_muted().opacity(0.75)))
             })
             .when(!show_folder, |head| head.child(div().flex_1()))
             .when_some(
@@ -652,11 +659,11 @@ impl Shell {
                         .relative()
                         .h(zpx(HEAD_BUTTON))
                         .flex_none()
-                        .pl(zpx(6.))
+                        .pl(zpx(space::S6))
                         .when(!working, |status| status.pr(zpx(5.)))
                         .flex()
                         .items_center()
-                        .gap(zpx(4.))
+                        .gap(zpx(space::S4))
                         .bg(self.center_fill())
                         .children(notice.map(|(label, tint)| status_badge(label, tint)))
                         .when(working, |status| {
@@ -668,7 +675,7 @@ impl Shell {
                                     .justify_center()
                                     .child(self.spinners.get(
                                         crate::desktop::components::key("pane-working", selector),
-                                        (crate::desktop::components::WORKING, color(theme::WARM)),
+                                        (crate::desktop::components::WORKING, Tone::Warm.solid()),
                                         cx,
                                     )),
                             )
@@ -728,11 +735,11 @@ impl Shell {
             .top_0()
             .bottom_0()
             .right(zpx(4.))
-            .pl(zpx(6.))
+            .pl(zpx(space::S6))
             .bg(self.center_fill())
             .flex()
             .items_center()
-            .gap(zpx(4.))
+            .gap(zpx(space::S4))
             .child(fade)
             .child(self.head_button(selector, "split-right", icon::SPLIT_RIGHT, cx, split(false)))
             .child(self.head_button(selector, "split-down", icon::SPLIT_DOWN, cx, split(true)))
@@ -775,8 +782,8 @@ impl Shell {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
-            .child(glyph(mark, 17., color(theme::MUTED)))
+            .hover(|button| button.bg(token::hover_raised()))
+            .child(glyph(mark, 17., token::text_muted()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.open(pane.clone(), window, cx);
@@ -907,8 +914,12 @@ impl Shell {
                             .min_w(px(32.))
                             .max_w(relative(1.))
                             .rounded_full()
-                            .bg(color(theme::TEXT).opacity(if dragging { 0.38 } else { 0.2 }))
-                            .hover(|thumb| thumb.bg(color(theme::TEXT).opacity(0.32))),
+                            .bg(if dragging {
+                                token::thumb_drag()
+                            } else {
+                                token::thumb()
+                            })
+                            .hover(|thumb| thumb.bg(token::thumb_hover())),
                     )
                     .child(div().w(px(0.)).flex_grow(1. - at)),
             )
@@ -1081,12 +1092,12 @@ fn pane_frame(focused: bool) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(zpx(size::CONTROL_RADIUS))
+        .rounded(zpx(radius::MD))
         .border(line())
         .border_color(if focused {
-            color(theme::ACCENT).opacity(0.7)
+            token::focus_ring()
         } else {
-            color(theme::BORDER)
+            token::border()
         })
 }
 
@@ -1096,9 +1107,9 @@ fn focus_ring() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(size::CONTROL_RADIUS))
+        .rounded(zpx(radius::MD))
         .border(zpx(1.5))
-        .border_color(color(theme::ACCENT).opacity(0.7))
+        .border_color(token::focus_ring())
 }
 
 /// Over the pane a drop would swap with, tinted in the accent.
@@ -1106,10 +1117,10 @@ fn drop_mark() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::ACCENT).opacity(0.18))
+        .rounded(zpx(radius::MD))
+        .bg(Tone::Accent.tint_strong())
         .border(zpx(2.))
-        .border_color(color(theme::ACCENT).opacity(0.8))
+        .border_color(token::focus_ring())
 }
 
 /// Where a split would put the dragged pane: its whole new place in the tab.

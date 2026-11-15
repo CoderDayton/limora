@@ -3,12 +3,15 @@ use super::{Shell, agents::AgentSummary};
 use crate::desktop::{
     components::{Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
     paths::{shorten, tilde},
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
     workspace::SpaceGit,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    AnyElement, Bounds, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder,
 };
 use std::{cell::Cell, rc::Rc};
@@ -39,16 +42,16 @@ pub(super) fn status_button(id: impl Into<ElementId>, open: bool) -> Stateful<Di
     div()
         .id(id)
         .h(zpx(26.))
-        .px(zpx(8.))
+        .px(zpx(space::S8))
         .flex()
         .items_center()
-        .rounded(zpx(size::CONTROL_RADIUS - 2.))
+        .rounded(zpx(radius::SM))
         .cursor_pointer()
-        .when(open, |button| button.bg(color(theme::RAISED)))
-        .hover(|button| button.bg(color(theme::RAISED)))
+        .when(open, |button| button.bg(token::raised()))
+        .hover(|button| button.bg(token::raised()))
 }
 
-fn mark(symbol: &'static str, n: usize, tint: u32) -> Option<Div> {
+fn mark(symbol: &'static str, n: usize, tint: Hsla) -> Option<Div> {
     (n > 0).then(|| {
         status_item(tint)
             .gap(zpx(1.))
@@ -84,16 +87,17 @@ impl Shell {
     fn git_status(&self) -> Option<Div> {
         let show = |key| self.settings.flag(key);
         let git = self.snapshot.cwd_git.as_ref()?;
-        let group = status_item(theme::MUTED)
-            .gap(zpx(12.))
-            .when(show("status.branch"), |group| {
+        let group = status_item(token::text_muted()).gap(zpx(space::S12)).when(
+            show("status.branch"),
+            |group| {
                 group.child(
-                    status_item(theme::MUTED)
-                        .gap(zpx(6.))
-                        .child(glyph(icon::BRANCH, size::ICON_SMALL, color(theme::MUTED)))
+                    status_item(token::text_muted())
+                        .gap(zpx(space::S6))
+                        .child(glyph(icon::BRANCH, size::ICON_SMALL, token::text_muted()))
                         .child(git.branch.clone().unwrap_or_else(|| "HEAD".into())),
                 )
-            });
+            },
+        );
         if !show("status.changed") {
             return Some(group);
         }
@@ -107,17 +111,17 @@ impl Shell {
     fn symbol_marks(&self, group: Div, git: &SpaceGit) -> Div {
         let files = &self.snapshot.git;
         let marks = [
-            mark("⇡", git.ahead, theme::MUTED),
-            mark("⇣", git.behind, theme::MUTED),
-            mark("=", files.conflicted, theme::DANGER),
-            mark("+", files.staged, theme::OK),
-            mark("!", files.modified, theme::WARM),
-            mark("?", files.untracked, theme::MUTED),
-            mark("$", git.stashes, theme::MUTED),
+            mark("⇡", git.ahead, token::text_muted()),
+            mark("⇣", git.behind, token::text_muted()),
+            mark("=", files.conflicted, Tone::Danger.solid()),
+            mark("+", files.staged, Tone::Ok.solid()),
+            mark("!", files.modified, Tone::Warm.solid()),
+            mark("?", files.untracked, token::text_muted()),
+            mark("$", git.stashes, token::text_muted()),
         ];
         group.child(
-            status_item(theme::MUTED)
-                .gap(zpx(8.))
+            status_item(token::text_muted())
+                .gap(zpx(space::S8))
                 .children(marks.into_iter().flatten()),
         )
     }
@@ -125,47 +129,47 @@ impl Shell {
     fn detailed_marks(&self, group: Div, git: &SpaceGit) -> Div {
         let files = &self.snapshot.git;
         let upstream = [
-            mark("⇡", git.ahead, theme::MUTED),
-            mark("⇣", git.behind, theme::MUTED),
+            mark("⇡", git.ahead, token::text_muted()),
+            mark("⇣", git.behind, token::text_muted()),
         ];
         group
             .children(upstream.into_iter().flatten())
             .when(git.files > 0, |group| {
                 group
                     .child(
-                        status_item(theme::WARM)
-                            .gap(zpx(4.))
+                        status_item(Tone::Warm.solid())
+                            .gap(zpx(space::S4))
                             .child("~")
                             .child(git.files.to_string()),
                     )
                     .child(
-                        status_item(theme::MUTED)
-                            .gap(zpx(6.))
+                        status_item(token::text_muted())
+                            .gap(zpx(space::S6))
                             .child(
                                 div()
-                                    .text_color(color(theme::OK))
+                                    .text_color(Tone::Ok.solid())
                                     .child(format!("+{}", git.added)),
                             )
                             .child(
                                 div()
-                                    .text_color(color(theme::DANGER))
+                                    .text_color(Tone::Danger.solid())
                                     .child(format!("−{}", git.removed)),
                             ),
                     )
             })
             .when(files.conflicted > 0, |group| {
                 group.child(
-                    status_item(theme::DANGER)
-                        .gap(zpx(4.))
+                    status_item(Tone::Danger.solid())
+                        .gap(zpx(space::S4))
                         .child(div().font_weight(gpui::FontWeight::BOLD).child("!"))
                         .child(files.conflicted.to_string()),
                 )
             })
             .when(git.stashes > 0, |group| {
                 group.child(
-                    status_item(theme::MUTED)
+                    status_item(token::text_muted())
                         .gap(zpx(5.))
-                        .child(glyph(icon::STASH, size::ICON_SMALL, color(theme::MUTED)))
+                        .child(glyph(icon::STASH, size::ICON_SMALL, token::text_muted()))
                         .child(git.stashes.to_string()),
                 )
             })
@@ -187,8 +191,8 @@ impl Shell {
         div()
             .id("agents")
             .flex_none()
-            .rounded(zpx(size::CONTROL_RADIUS - 2.))
-            .hover(|item| item.bg(color(theme::RAISED)))
+            .rounded(zpx(radius::SM))
+            .hover(|item| item.bg(token::raised()))
             .tooltip(Tooltip::build(summary.describe().into(), hint))
             .child(mark)
             .when_some(target, |item, target| {
@@ -222,23 +226,23 @@ impl Shell {
             }))
             .flex_none()
             // The directory chip's own padding lines its icon up with the edge.
-            .pl(zpx(8.))
-            .pr(zpx(6.))
+            .pl(zpx(space::S8))
+            .pr(zpx(space::S6))
             .flex()
             .items_center()
-            .gap(zpx(16.))
+            .gap(zpx(theme::space::S16))
             .border_t(line())
-            .border_color(color(theme::BORDER))
-            .bg(color(theme::PANE))
+            .border_color(token::border())
+            .bg(token::pane())
             .font_family(theme::MONO)
             .text_size(zpx(if compact { size::LABEL } else { size::META }))
-            .text_color(color(theme::MUTED))
+            .text_color(token::text_muted())
             .when_some(agents, |bar, agents| bar.child(agents).child(divider(18.)))
             .children(directory)
             .when(self.snapshot.core_error.is_some(), |bar| {
                 bar.child(
-                    status_item(theme::DANGER)
-                        .child(dot(color(theme::DANGER)))
+                    status_item(Tone::Danger.solid())
+                        .child(dot(Tone::Danger.solid()))
                         .child("core unreachable"),
                 )
             })
@@ -248,7 +252,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(color(theme::SUBTLE))
+                    .text_color(token::text_secondary())
                     .children(notice),
             )
             .children(self.server_item(cx))

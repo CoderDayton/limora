@@ -6,12 +6,7 @@ use super::{
     panes::{DropZone, PaneDrop},
     tabs::Mode,
 };
-use crate::desktop::{
-    diff_view,
-    file_drag::DraggedFile,
-    git_diff::Source,
-    theme::{self, color},
-};
+use crate::desktop::{diff_view, file_drag::DraggedFile, git_diff::Source, theme};
 use gpui::{Context, DragMoveEvent, InteractiveElement, IntoElement, Styled, Window, div};
 use std::path::{Path, PathBuf};
 
@@ -115,7 +110,7 @@ impl Shell {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(color(theme::ACCENT).opacity(0.04))
+            .bg(theme::token::wash(theme::token::focus()))
             .on_drop(cx.listener(move |this, dragged: &DraggedFile, window, cx| {
                 this.drop_file_on_pane(dragged, &target, window, cx)
             }))

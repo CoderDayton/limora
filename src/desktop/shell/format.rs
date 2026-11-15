@@ -2,7 +2,7 @@
 use crate::desktop::{
     components::zpx,
     programs,
-    theme::{self, color},
+    theme::token::{self, Tone},
     workspace::{Session, State},
 };
 use gpui::{Div, Hsla, ParentElement, Styled, div, img};
@@ -113,9 +113,9 @@ pub(super) fn short_age(age: Duration) -> String {
 
 pub(super) fn state_tint(state: State) -> Hsla {
     match state {
-        State::Live => color(theme::OK),
-        State::Ended => color(theme::FAINT),
-        State::Recovered => color(theme::RECOVERED),
+        State::Live => Tone::Ok.solid(),
+        State::Ended => token::text_faint(),
+        State::Recovered => Tone::Recovered.solid(),
     }
 }
 

@@ -6,7 +6,10 @@ use crate::desktop::{
         slider as track, zpx,
     },
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
-    theme::{self, color, icon, size},
+    theme::{
+        self, color, icon, radius, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -58,23 +61,19 @@ impl Shell {
         let name = div()
             .flex()
             .items_center()
-            .gap(zpx(8.))
-            .child(div().text_color(color(theme::TEXT)).child(item.label))
+            .gap(zpx(space::S8))
+            .child(div().text_color(token::text()).child(item.label))
             .when(changed, |name| {
-                name.child(div().size(zpx(6.)).rounded_full().bg(color(theme::ACCENT)))
+                name.child(div().size(zpx(6.)).rounded_full().bg(Tone::Accent.solid()))
                     .child(
                         div()
                             .id(id(item.key, "reset"))
-                            .px(zpx(6.))
-                            .rounded(zpx(4.))
+                            .px(zpx(space::S6))
+                            .rounded(zpx(radius::XS))
                             .cursor_pointer()
                             .text_size(zpx(size::META))
-                            .text_color(color(theme::MUTED))
-                            .hover(|reset| {
-                                reset
-                                    .bg(color(theme::RAISED))
-                                    .text_color(color(theme::TEXT))
-                            })
+                            .text_color(token::text_muted())
+                            .hover(|reset| reset.bg(token::raised()).text_color(token::text()))
                             .child("Reset")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -87,27 +86,27 @@ impl Shell {
                     div()
                         .ml_auto()
                         .text_size(zpx(size::META))
-                        .text_color(color(theme::ACCENT))
+                        .text_color(Tone::Accent.solid())
                         .child(category),
                 )
             });
         band()
-            .py(zpx(12.))
+            .py(zpx(space::S12))
             .flex()
             .flex_col()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(zpx(24.))
+                    .gap(zpx(space::S24))
                     .child(div().flex_1().min_w_0().child(name).when(
                         !item.hint.is_empty(),
                         |text| {
                             text.child(
                                 div()
-                                    .mt(zpx(2.))
+                                    .mt(zpx(space::S2))
                                     .text_size(zpx(size::META))
-                                    .text_color(color(theme::MUTED))
+                                    .text_color(token::text_muted())
                                     .child(item.hint),
                             )
                         },
@@ -156,7 +155,7 @@ impl Shell {
                     icon::CHEVRON_DOWN
                 },
                 size::ICON_SMALL,
-                color(theme::MUTED),
+                token::text_muted(),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let ui = &mut this.settings_ui;
@@ -176,11 +175,11 @@ impl Shell {
     ) -> impl IntoElement {
         let current = self.settings.pref(item);
         div()
-            .pt(zpx(10.))
+            .pt(zpx(space::S10))
             .flex()
             .flex_wrap()
             .justify_end()
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .children(options.iter().map(|option| {
                 let chosen = current.as_str() == Some(option);
                 pill(id(item.key, option), *option, chosen).on_click(cx.listener(
@@ -207,9 +206,9 @@ impl Shell {
             .map(|(_, draft)| draft.clone());
         let editing = draft.is_some();
         let (text, tint) = match draft {
-            Some(draft) => (draft, theme::TEXT),
-            None if value.is_empty() => (placeholder.to_owned(), theme::FAINT),
-            None => (value.to_owned(), theme::TEXT),
+            Some(draft) => (draft, token::text()),
+            None if value.is_empty() => (placeholder.to_owned(), token::text_faint()),
+            None => (value.to_owned(), token::text()),
         };
         let start = value.to_owned();
         field(id(item.key, "text"), editing)
@@ -217,20 +216,14 @@ impl Shell {
             .cursor_text()
             .font_family(theme::MONO)
             .text_size(zpx(size::META))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(color(tint))
-                    .child(text),
-            )
+            .child(div().min_w_0().truncate().text_color(tint).child(text))
             .when(editing, |field| {
                 field.child(
                     div()
                         .flex_none()
                         .w(px(1.5))
                         .h(zpx(16.))
-                        .bg(color(theme::ACCENT)),
+                        .bg(Tone::Accent.solid()),
                 )
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -248,20 +241,20 @@ impl Shell {
         outlined(theme::radius::SM, theme::token::raised())
             .id(id(item.key, "keys"))
             .h(zpx(30.))
-            .px(zpx(10.))
+            .px(zpx(space::S10))
             .flex()
             .items_center()
             .border_b(px(2.))
-            .when(recording, |keys| keys.border_color(color(theme::ACCENT)))
+            .when(recording, |keys| keys.border_color(token::focus()))
             .cursor_pointer()
             .font_family(theme::MONO)
             .text_size(zpx(size::META))
-            .text_color(color(if recording {
-                theme::ACCENT
+            .text_color(if recording {
+                Tone::Accent.solid()
             } else {
-                theme::TEXT
-            }))
-            .hover(|keys| keys.border_color(color(theme::ACCENT)))
+                token::text()
+            })
+            .hover(|keys| keys.border_color(token::focus()))
             .child(if recording {
                 "Press keys…".to_owned()
             } else {
@@ -284,7 +277,7 @@ impl Shell {
     ) -> AnyElement {
         outlined_button(id(item.key, "action"))
             .h(zpx(32.))
-            .px(zpx(14.))
+            .px(zpx(space::S14))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.run_settings_action(item.key, window, cx)
@@ -323,17 +316,17 @@ impl Shell {
         let weight = FontWeight(text.weight);
         let bold = FontWeight(text.bold);
         let cursor = Some(text.cursor);
-        let span = |text: &'static str, tint: u32| div().text_color(color(tint)).child(text);
+        let span = |text: &'static str, tint: Hsla| div().text_color(tint).child(text);
         let text_line = |parts: Vec<Div>| div().flex().gap(px(font_size * 0.6)).children(parts);
         let cursor = match cursor.as_deref() {
             Some("bar") => div().w(px(2.)).h(px(font_size * 1.1)),
             Some("underline") => div().w(px(font_size * 0.6)).h(px(2.)).mt(px(font_size)),
             _ => div().w(px(font_size * 0.6)).h(px(font_size * 1.1)),
         }
-        .bg(color(theme::TEXT));
+        .bg(token::text());
         band()
-            .bg(color(theme::CHROME))
-            .py(zpx(14.))
+            .bg(token::chrome())
+            .py(zpx(space::S14))
             .font_family(SharedString::from(text.family))
             .text_size(px(font_size))
             .font_weight(weight)
@@ -341,36 +334,36 @@ impl Shell {
             .flex()
             .flex_col()
             .child(text_line(vec![
-                span("limora", theme::ACCENT),
-                span("on", theme::MUTED),
-                span("main", theme::OK),
-                span("~12 ?3 +204 -37", theme::MUTED),
+                span("limora", Tone::Accent.solid()),
+                span("on", token::text_muted()),
+                span("main", Tone::Ok.solid()),
+                span("~12 ?3 +204 -37", token::text_muted()),
             ]))
             .child(text_line(vec![
-                span("$ cargo build --release", theme::TEXT).font_weight(bold),
+                span("$ cargo build --release", token::text()).font_weight(bold),
             ]))
             .child(text_line(vec![
-                span("   Compiling limora v0.1.0", theme::TEXT),
-                span("ok", theme::OK),
-                span("-> != === => 0O 1lI {}", theme::SUBTLE),
+                span("   Compiling limora v0.1.0", token::text()),
+                span("ok", Tone::Ok.solid()),
+                span("-> != === => 0O 1lI {}", token::text_secondary()),
             ]))
             .child(text_line(vec![
-                span("bold", theme::TEXT).font_weight(bold),
-                span("regular", theme::TEXT),
-                span("dim", theme::MUTED),
-                span("日本語 ✓ ✗", theme::TEXT),
+                span("bold", token::text()).font_weight(bold),
+                span("regular", token::text()),
+                span("dim", token::text_muted()),
+                span("日本語 ✓ ✗", token::text()),
             ]))
-            .child(text_line(vec![span("❯", theme::ACCENT), cursor]))
+            .child(text_line(vec![span("❯", Tone::Accent.solid()), cursor]))
     }
 
     /// Cards for each terminal colour scheme.
     pub(super) fn scheme_picker(&self, _group: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.settings.pref(&catalog::SCHEME);
         band()
-            .py(zpx(16.))
+            .py(zpx(theme::space::S16))
             .flex()
             .flex_wrap()
-            .gap(zpx(12.))
+            .gap(zpx(space::S12))
             .children(
                 SCHEMES
                     .iter()
@@ -380,23 +373,27 @@ impl Shell {
                             .id(id("scheme", name))
                             .w(zpx(160.))
                             .overflow_hidden()
-                            .rounded(zpx(size::CONTROL_RADIUS))
+                            .rounded(zpx(radius::MD))
                             .border_2()
-                            .border_color(color(if chosen { theme::ACCENT } else { theme::BORDER }))
+                            .border_color(if chosen {
+                                Tone::Accent.solid()
+                            } else {
+                                token::border()
+                            })
                             .cursor_pointer()
-                            .hover(|card| card.border_color(color(theme::MUTED)))
+                            .hover(|card| card.border_color(token::text_muted()))
                             .child(
                                 div()
                                     .bg(color(background))
-                                    .px(zpx(10.))
-                                    .py(zpx(8.))
+                                    .px(zpx(space::S10))
+                                    .py(zpx(space::S8))
                                     .font_family(theme::MONO)
                                     .text_size(zpx(size::LABEL))
                                     .child(div().text_color(color(foreground)).child("$ ls"))
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(zpx(8.))
+                                            .gap(zpx(space::S8))
                                             .child(div().text_color(color(accent)).child("src/"))
                                             .child(
                                                 div().text_color(color(foreground)).child("README"),
@@ -405,9 +402,9 @@ impl Shell {
                             )
                             .child(
                                 div()
-                                    .px(zpx(10.))
-                                    .py(zpx(6.))
-                                    .bg(color(theme::RAISED))
+                                    .px(zpx(space::S10))
+                                    .py(zpx(space::S6))
+                                    .bg(token::raised())
                                     .text_size(zpx(size::META))
                                     .child(name),
                             )
@@ -424,23 +421,23 @@ fn field(id: SharedString, active: bool) -> Stateful<Div> {
     outlined(theme::radius::MD, theme::token::raised())
         .id(id)
         .h(zpx(34.))
-        .px(zpx(10.))
+        .px(zpx(space::S10))
         .flex()
         .items_center()
-        .gap(zpx(8.))
-        .when(active, |field| field.border_color(color(theme::ACCENT)))
+        .gap(zpx(space::S8))
+        .when(active, |field| field.border_color(token::focus()))
 }
 
 fn band() -> Div {
     div()
         .border_t(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .px(zpx(20.))
 }
 
 pub(super) fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement {
-    let (off_fill, on_fill) = (color(theme::RAISED), color(theme::ACCENT));
-    let (off_knob, on_knob) = (color(theme::MUTED), color(theme::APP));
+    let (off_fill, on_fill) = (token::raised(), Tone::Accent.solid());
+    let (off_knob, on_knob) = (token::text_muted(), token::app());
     div()
         .id(id(item.key, "toggle"))
         .w(zpx(40.))
@@ -449,7 +446,7 @@ pub(super) fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> 
         .rounded_full()
         .cursor_pointer()
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .on_click(cx.listener(move |this, _, window, cx| {
             this.change_pref(item, Some((!on).into()), window, cx);
         }))
@@ -491,7 +488,7 @@ fn slider(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell>
     div()
         .flex()
         .items_center()
-        .gap(zpx(12.))
+        .gap(zpx(space::S12))
         .child(track(
             id(item.key, "slider"),
             value,
@@ -518,7 +515,7 @@ fn stepper(item: &'static Item, value: f32, range: Range, cx: &mut Context<Shell
     div()
         .flex()
         .items_center()
-        .gap(zpx(6.))
+        .gap(zpx(space::S6))
         .child(button("less", "−", -1., cx))
         .child(value_chip(shown(value, &range)))
         .child(button("more", "+", 1., cx))
@@ -533,7 +530,7 @@ fn swatches(
 ) -> AnyElement {
     div()
         .flex()
-        .gap(zpx(8.))
+        .gap(zpx(space::S8))
         .children(colors.iter().map(|&rgb| {
             let saved = format!("#{rgb:06x}");
             let chosen = value.eq_ignore_ascii_case(&saved);
@@ -544,7 +541,7 @@ fn swatches(
                 .bg(color(rgb))
                 .border_2()
                 .border_color(if chosen {
-                    color(theme::TEXT)
+                    token::text()
                 } else {
                     Hsla::transparent_black()
                 })
@@ -560,7 +557,7 @@ fn value_chip(text: String) -> impl IntoElement {
     outlined(theme::radius::SM, theme::token::raised())
         .w(zpx(76.))
         .h(zpx(26.))
-        .px(zpx(8.))
+        .px(zpx(space::S8))
         .flex()
         .items_center()
         .justify_center()

@@ -4,7 +4,10 @@ use super::{Shell, status_bar::status_button};
 use crate::desktop::{
     components::{glyph, line, menu_separator, meta, meter, zpx},
     programs,
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
     usage::{self, Limit, Provider, Usage},
 };
 use gpui::{
@@ -25,20 +28,20 @@ const ROW_INDENT: f32 = ROW_ICON_BOX + 10.;
 
 /// Text tint for a share used: warm near a limit, red at it.
 fn tint(used: f32) -> Hsla {
-    color(if used >= 90. {
-        theme::DANGER
+    if used >= 90. {
+        Tone::Danger.solid()
     } else if used >= 70. {
-        theme::WARN
+        Tone::Warn.solid()
     } else {
-        theme::TEXT
-    })
+        token::text()
+    }
 }
 
 fn fill(used: f32) -> Hsla {
     if used >= 70. {
         tint(used)
     } else {
-        color(theme::MUTED)
+        token::text_muted()
     }
 }
 
@@ -122,9 +125,9 @@ impl Shell {
 
     fn refresh_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         let tint = if self.usage_loading {
-            theme::FAINT
+            token::text_faint()
         } else {
-            theme::MUTED
+            token::text_muted()
         };
         div()
             .id(id)
@@ -133,10 +136,10 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(zpx(size::CONTROL_RADIUS - 2.))
+            .rounded(zpx(radius::SM))
             .cursor_pointer()
-            .hover(|button| button.bg(color(theme::TEXT).opacity(0.06)))
-            .child(glyph(icon::REFRESH, size::ICON_SMALL, color(tint)))
+            .hover(|button| button.bg(token::hover()))
+            .child(glyph(icon::REFRESH, size::ICON_SMALL, tint))
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.refresh_usage(cx);
@@ -156,10 +159,10 @@ impl Shell {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(zpx(2.))
+                .gap(zpx(space::S2))
                 .child(
                     status_button("usage", self.usage_open)
-                        .gap(zpx(14.))
+                        .gap(zpx(space::S14))
                         .children(entries)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_usage(window, cx))),
                 )
@@ -192,25 +195,25 @@ impl Shell {
             .track_focus(&self.usage_focus)
             .on_key_down(cx.listener(Self::usage_key))
             .w(zpx(POPOVER_WIDTH))
-            .p(zpx(6.))
+            .p(zpx(space::S6))
             .flex()
             .flex_col()
-            .gap(zpx(4.))
-            .rounded(zpx(size::CONTROL_RADIUS + 4.))
-            .bg(color(theme::RAISED))
+            .gap(zpx(space::S4))
+            .rounded(zpx(radius::XL))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .shadow_lg()
             .font_family(theme::SANS)
             .text_size(zpx(size::SMALL))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(
                 div()
-                    .pl(zpx(10.))
-                    .pt(zpx(4.))
+                    .pl(zpx(space::S10))
+                    .pt(zpx(space::S4))
                     .flex()
                     .items_center()
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .child(div().flex_1().text_size(zpx(size::BODY)).child("Usage"))
                     .children(updated.map(meta))
                     .child(self.refresh_button("usage-popover-refresh", cx)),
@@ -239,7 +242,7 @@ impl Shell {
         let heading = div()
             .flex()
             .items_center()
-            .gap(zpx(10.))
+            .gap(zpx(space::S10))
             .child(
                 div()
                     .size(zpx(ROW_ICON_BOX))
@@ -247,18 +250,18 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(zpx(size::CONTROL_RADIUS - 2.))
-                    .bg(color(theme::PANE))
+                    .rounded(zpx(radius::SM))
+                    .bg(token::pane())
                     .child(provider_icon(provider, ROW_ICON)),
             )
             .child(div().flex_none().child(provider.name()))
             .children(read.plan.clone().map(|plan| {
                 meta(plan)
                     .flex_none()
-                    .px(zpx(6.))
+                    .px(zpx(space::S6))
                     .rounded(zpx(5.))
                     .border(line())
-                    .border_color(color(theme::BORDER))
+                    .border_color(token::border())
             }))
             .child(
                 div()
@@ -266,7 +269,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .text_size(zpx(size::META))
-                    .text_color(color(theme::FAINT))
+                    .text_color(token::text_faint())
                     .children(resets.map(|left| format!("Resets in {left}"))),
             )
             .child(glyph(
@@ -276,7 +279,7 @@ impl Shell {
                     icon::CHEVRON_RIGHT
                 },
                 size::ICON_SMALL,
-                color(theme::MUTED),
+                token::text_muted(),
             ));
         let strip = (!open && read.error.is_none()).then(|| limit_strip(&read.limits));
         let details = open.then(|| limit_details(&read.limits, now));
@@ -284,20 +287,20 @@ impl Shell {
             div()
                 .pl(zpx(ROW_INDENT))
                 .text_size(zpx(size::META))
-                .text_color(color(theme::WARN))
+                .text_color(Tone::Warn.solid())
                 .child(error)
         });
         div()
             .id(("usage-row", index))
-            .px(zpx(10.))
-            .py(zpx(8.))
+            .px(zpx(space::S10))
+            .py(zpx(space::S8))
             .flex()
             .flex_col()
-            .gap(zpx(6.))
-            .rounded(zpx(size::CONTROL_RADIUS - 2.))
+            .gap(zpx(space::S6))
+            .rounded(zpx(radius::SM))
             .cursor_pointer()
-            .when(open, |row| row.bg(color(theme::TEXT).opacity(0.04)))
-            .hover(|row| row.bg(color(theme::TEXT).opacity(0.06)))
+            .when(open, |row| row.bg(token::wash(token::text())))
+            .hover(|row| row.bg(token::hover()))
             .child(heading)
             .children(strip)
             .children(details)
@@ -321,35 +324,36 @@ fn bar_entry(read: &Usage, now: u64) -> impl IntoElement + use<> {
         .gap(zpx(7.))
         .child(provider_icon(read.provider, size::ICON));
     if read.error.is_some() {
-        return entry.child(div().text_color(color(theme::FAINT)).child("—"));
+        return entry.child(div().text_color(token::text_faint()).child("—"));
     }
     let shown: Vec<&Limit> = read
         .limits
         .iter()
         .filter(|limit| !limit.scoped || limit.used >= 70.)
         .collect();
-    let bars = div().w(zpx(30.)).flex().flex_col().gap(zpx(2.)).children(
-        read.limits
-            .iter()
-            .filter(|limit| !limit.scoped)
-            .map(|limit| meter(limit.used, fill(limit.used)).w_full().h(zpx(3.))),
+    let bars = div()
+        .w(zpx(30.))
+        .flex()
+        .flex_col()
+        .gap(zpx(space::S2))
+        .children(
+            read.limits
+                .iter()
+                .filter(|limit| !limit.scoped)
+                .map(|limit| meter(limit.used, fill(limit.used)).w_full().h(zpx(3.))),
+        );
+    let shares = div().flex().items_center().gap(zpx(space::S4)).children(
+        shown.iter().enumerate().flat_map(|(index, limit)| {
+            let separator = (index > 0).then(|| div().text_color(token::text_faint()).child("/"));
+            separator
+                .into_iter()
+                .chain([div().text_color(tint(limit.used)).child(share_text(limit))])
+        }),
     );
-    let shares =
-        div()
-            .flex()
-            .items_center()
-            .gap(zpx(4.))
-            .children(shown.iter().enumerate().flat_map(|(index, limit)| {
-                let separator =
-                    (index > 0).then(|| div().text_color(color(theme::FAINT)).child("/"));
-                separator
-                    .into_iter()
-                    .chain([div().text_color(tint(limit.used)).child(share_text(limit))])
-            }));
     let resets = read
         .tightest()
         .and_then(|limit| usage::until(limit.resets_at, now))
-        .map(|left| div().text_color(color(theme::FAINT)).child(left));
+        .map(|left| div().text_color(token::text_faint()).child(left));
     entry.child(bars).child(shares).children(resets)
 }
 
@@ -360,13 +364,13 @@ fn limit_strip(limits: &[Limit]) -> impl IntoElement + use<> {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(zpx(12.))
-        .gap_y(zpx(4.))
+        .gap_x(zpx(space::S12))
+        .gap_y(zpx(space::S4))
         .children(limits.iter().map(|limit| {
             div()
                 .flex()
                 .items_center()
-                .gap(zpx(6.))
+                .gap(zpx(space::S6))
                 .child(meta(limit.short.clone()))
                 .child(meter(limit.used, fill(limit.used)).w(zpx(40.)))
                 .child(
@@ -382,10 +386,10 @@ fn limit_strip(limits: &[Limit]) -> impl IntoElement + use<> {
 fn limit_details(limits: &[Limit], now: u64) -> impl IntoElement + use<> {
     div()
         .pl(zpx(ROW_INDENT))
-        .pt(zpx(2.))
+        .pt(zpx(space::S2))
         .flex()
         .flex_col()
-        .gap(zpx(10.))
+        .gap(zpx(space::S10))
         .children(limits.iter().map(|limit| {
             div()
                 .flex()
@@ -398,7 +402,7 @@ fn limit_details(limits: &[Limit], now: u64) -> impl IntoElement + use<> {
                         .flex()
                         .justify_between()
                         .text_size(zpx(size::META))
-                        .text_color(color(theme::MUTED))
+                        .text_color(token::text_muted())
                         .child(format!("{} used", percent(limit.used)))
                         .children(
                             usage::until(limit.resets_at, now)

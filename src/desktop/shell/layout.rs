@@ -4,7 +4,7 @@
 use super::{Shell, state};
 use crate::desktop::{
     components::{dismiss_layer, icon_button, line, zpx},
-    theme::{self, color, size},
+    theme::{self, size, token},
 };
 use gpui::{
     AnyElement, AppContext, Context, DragMoveEvent, InteractiveElement, IntoElement, ParentElement,
@@ -94,7 +94,7 @@ impl Shell {
                     wrap.border_l(line())
                 }
             })
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(panel)
             .child(grip)
             .into_any_element()
@@ -157,12 +157,12 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(theme::APP))
+            .bg(token::app())
             .font_family(theme::look::font())
             .font_weight(theme::look::weight())
             .text_size(zpx(size::BODY))
             .line_height(zpx(size::BODY_LINE))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(
                 div()
                     .flex_1()

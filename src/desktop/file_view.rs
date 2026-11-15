@@ -12,7 +12,10 @@ use super::{
     language_servers,
     links::{self, Target},
     settings::Settings,
-    theme::{self, color, icon, size},
+    theme::{
+        self, color, icon, size, space,
+        token::{self, Tone},
+    },
 };
 use anyhow::{Context as _, Result, bail};
 
@@ -715,14 +718,14 @@ impl FileView {
         let bar = || {
             div()
                 .flex_none()
-                .px(zpx(12.))
-                .py(zpx(6.))
+                .px(zpx(space::S12))
+                .py(zpx(space::S6))
                 .flex()
                 .items_center()
-                .gap(zpx(10.))
+                .gap(zpx(space::S10))
                 .border_b(line())
-                .border_color(color(theme::BORDER))
-                .bg(color(theme::RAISED))
+                .border_color(token::border())
+                .bg(token::raised())
                 .text_size(zpx(size::SMALL))
         };
         if self.conflict {
@@ -731,11 +734,11 @@ impl FileView {
                     .child(
                         div()
                             .flex_1()
-                            .text_color(color(theme::WARN))
+                            .text_color(Tone::Warn.solid())
                             .child("The file changed on disk."),
                     )
                     .child(
-                        modal_button("reload", "Reload", Some(theme::token::Tone::Accent))
+                        modal_button("reload", "Reload", Some(Tone::Accent))
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     )
                     .child(
@@ -745,7 +748,7 @@ impl FileView {
             );
         }
         let error = self.error.clone()?;
-        Some(bar().child(div().text_color(color(theme::DANGER)).child(error)))
+        Some(bar().child(div().text_color(Tone::Danger.solid()).child(error)))
     }
 }
 
@@ -768,7 +771,7 @@ impl Render for FileView {
                 let path = self.path.clone();
                 div().flex_1().track_focus(&self.focus).child(
                     empty(icon::FILE, "Cannot open this file here", reason.clone()).child(
-                        div().mt(zpx(16.)).child(
+                        div().mt(zpx(space::S16)).child(
                             modal_button("open-system", "Open in default app", None)
                                 .on_click(move |_, _, cx| cx.open_with_system(&path)),
                         ),
@@ -794,26 +797,26 @@ pub(super) fn editor_theme() -> EditorTheme {
     let light = theme::look::light();
     let hue = |dark: u32, bright: u32| color(if light { bright } else { dark });
     EditorTheme {
-        background: color(theme::PANE),
-        foreground: color(theme::TEXT),
-        gutter: color(theme::PANE),
-        muted: color(theme::FAINT),
-        selection: color(theme::SELECTION),
-        search: color(theme::WARM).opacity(0.25),
-        caret: color(theme::ACCENT),
-        active_line: color(theme::RAISED).opacity(0.6),
-        popup: color(theme::RAISED),
-        popup_selected: color(theme::SELECTION),
-        popup_border: color(theme::BORDER),
-        popup_text: color(theme::SUBTLE),
+        background: token::pane(),
+        foreground: token::text(),
+        gutter: token::pane(),
+        muted: token::text_faint(),
+        selection: token::selected(),
+        search: token::highlight(),
+        caret: Tone::Accent.solid(),
+        active_line: token::raised_soft(),
+        popup: token::raised(),
+        popup_selected: token::selected(),
+        popup_border: token::border(),
+        popup_text: token::text_secondary(),
         popup_font: theme::SANS.into(),
-        code_background: color(theme::PANE),
-        link: color(theme::ACCENT),
-        error: color(theme::DANGER),
-        warning: color(theme::WARN),
+        code_background: token::pane(),
+        link: Tone::Accent.solid(),
+        error: Tone::Danger.solid(),
+        warning: Tone::Warn.solid(),
         info: hue(0x8fb4f2, 0x2f63b8),
-        hint: color(theme::MUTED),
-        comment: color(theme::MUTED),
+        hint: token::text_muted(),
+        comment: token::text_muted(),
         string: hue(0xa6dba0, 0x2f7d3a),
         number: hue(0xf2d48f, 0x8a6a00),
         keyword: hue(0xc6a5f2, 0x7a3fc2),

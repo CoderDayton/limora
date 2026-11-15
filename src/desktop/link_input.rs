@@ -4,7 +4,7 @@
 use super::{
     components::{menu, menu_item, menu_separator, zpx},
     links::{self, Hovered, Target},
-    theme::{self, color, icon, size},
+    theme::{self, icon, radius, size, token},
     *,
 };
 use gpui::{AnyElement, anchored, deferred};
@@ -223,18 +223,18 @@ fn link_tip(target: &Target) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(zpx(1.))
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .bg(color(theme::RAISED))
+        .rounded(zpx(radius::MD))
+        .bg(token::raised())
         .border_1()
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .shadow_md()
         .font_family(theme::look::font())
         .text_size(zpx(size::META))
         .child(
             div()
                 .truncate()
-                .text_color(color(theme::TEXT))
+                .text_color(token::text())
                 .child(target.label()),
         )
-        .child(div().text_color(color(theme::MUTED)).child(hint))
+        .child(div().text_color(token::text_muted()).child(hint))
 }

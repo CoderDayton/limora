@@ -6,7 +6,7 @@ use super::{
 use crate::desktop::{
     PaneCommand,
     components::{Tooltip, glyph, menu, menu_item, menu_separator, zpx},
-    theme::{self, color, icon, size},
+    theme::{color, icon, size, space, token},
 };
 use gpui::{
     Context, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
@@ -143,18 +143,18 @@ impl Shell {
         }));
         div()
             .px(zpx(9.))
-            .pt(zpx(4.))
-            .pb(zpx(6.))
+            .pt(zpx(space::S4))
+            .pb(zpx(space::S6))
             .flex()
             .flex_col()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .child(
                 div()
                     .text_size(zpx(size::LABEL))
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child("Tab colour"),
             )
-            .child(div().flex().gap(zpx(4.)).children(swatches))
+            .child(div().flex().gap(zpx(space::S4)).children(swatches))
     }
 
     fn colour_tab(&mut self, tab: u64, choice: Option<TabColor>, cx: &mut Context<Self>) {
@@ -174,7 +174,7 @@ fn swatch(
     name: &'static str,
 ) -> gpui::Stateful<gpui::Div> {
     let ring = if chosen {
-        color(theme::TEXT)
+        token::text()
     } else {
         gpui::transparent_black()
     };
@@ -200,11 +200,11 @@ fn swatch(
                 .size(zpx(SWATCH - 2.))
                 .rounded_full()
                 .border(zpx(1.5))
-                .border_color(color(theme::MUTED))
+                .border_color(token::text_muted())
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(glyph(icon::CLOSE, SWATCH - 8., color(theme::MUTED)))
+                .child(glyph(icon::CLOSE, SWATCH - 8., token::text_muted()))
                 .into_any_element(),
         })
         .tooltip(Tooltip::build(name.into(), None))

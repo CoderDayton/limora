@@ -11,7 +11,10 @@ use crate::desktop::{
     },
     editor::core::search::{Matcher, SearchOptions},
     file_search::{self, Hit, MAX_HITS, Mode, Query},
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, Hsla, IntoElement, KeyDownEvent, ParentElement,
@@ -245,7 +248,7 @@ impl Shell {
                 div()
                     .flex()
                     .items_center()
-                    .gap(zpx(4.))
+                    .gap(zpx(space::S4))
                     .when(self.find.active(), |trailing| trailing.child(toggles))
                     .child(self.filters_button(cx)),
             )
@@ -270,7 +273,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .gap(zpx(8.))
+                .gap(zpx(space::S8))
                 .child(self.text_field(Field::Include, cx))
                 .child(self.text_field(Field::Exclude, cx))
         })
@@ -280,7 +283,7 @@ impl Shell {
         let hits = &self.find.hits;
         if let Some(error) = &self.find.error {
             return vec![
-                note(meta(format!("invalid regex: {error}")).text_color(color(theme::DANGER)))
+                note(meta(format!("invalid regex: {error}")).text_color(Tone::Danger.solid()))
                     .into_any_element(),
             ];
         }
@@ -302,7 +305,7 @@ impl Shell {
             Mode::Names => format!("{}{more} files", hits.len()),
             Mode::Contents => format!("{}{more} results in {} files", hits.len(), files.len()),
         };
-        let mut rows = vec![note(meta(summary)).pb(zpx(4.)).into_any_element()];
+        let mut rows = vec![note(meta(summary)).pb(zpx(space::S4)).into_any_element()];
         for (index, group) in files.into_iter().enumerate() {
             match self.find.query.mode {
                 Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
@@ -321,16 +324,16 @@ impl Shell {
     ) -> AnyElement {
         let link = hit_link(hit);
         list_row(("name-hit", index))
-            .px(zpx(10.))
+            .px(zpx(space::S10))
             .h(zpx(size::ROW))
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .text_size(zpx(size::SMALL))
             .child(crate::desktop::components::file_glyph(
                 &hit.path,
                 size::ICON,
                 false,
             ))
-            .child(marked(&hit.name, text, theme::TEXT))
+            .child(marked(&hit.name, text, token::text()))
             .child(folder_label(&hit.folder))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_file(link.clone(), window, cx);
@@ -350,11 +353,11 @@ impl Shell {
         let folded = self.find.folded.contains(&first.path);
         let path = first.path.clone();
         let header = list_row(("file-hit", index))
-            .px(zpx(8.))
+            .px(zpx(space::S8))
             .h(zpx(size::ROW))
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .text_size(zpx(size::SMALL))
-            .child(chevron(("fold", index), !folded, color(theme::FAINT)))
+            .child(chevron(("fold", index), !folded, token::text_faint()))
             .child(crate::desktop::components::file_glyph(
                 &first.path,
                 size::ICON,
@@ -364,7 +367,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(color(theme::TEXT))
+                    .text_color(token::text())
                     .child(first.name.clone()),
             )
             .child(folder_label(&first.folder))
@@ -372,14 +375,14 @@ impl Shell {
                 div()
                     .flex_none()
                     .min_w(zpx(20.))
-                    .px(zpx(6.))
-                    .rounded(zpx(10.))
-                    .bg(color(theme::RAISED))
+                    .px(zpx(space::S6))
+                    .rounded(zpx(radius::LG))
+                    .bg(token::raised())
                     .flex()
                     .justify_center()
                     .text_size(zpx(size::META))
                     .font_family(theme::MONO)
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child(group.len().to_string()),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -398,10 +401,10 @@ impl Shell {
             let link = hit_link(hit);
             Some(
                 list_row(SharedString::from(format!("line-hit-{index}-{at}")))
-                    .pl(zpx(14.))
-                    .pr(zpx(8.))
+                    .pl(zpx(space::S14))
+                    .pr(zpx(space::S8))
                     .h(zpx(24.))
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .font_family(theme::MONO)
                     .text_size(zpx(size::META))
                     .child(
@@ -410,10 +413,10 @@ impl Shell {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .text_color(color(theme::FAINT))
+                            .text_color(token::text_faint())
                             .child(number.to_string()),
                     )
-                    .child(marked(line, text, theme::SUBTLE))
+                    .child(marked(line, text, token::text_secondary()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_file(link.clone(), window, cx);
                     }))
@@ -425,7 +428,7 @@ impl Shell {
 }
 
 fn note(text: Div) -> Div {
-    div().px(zpx(16.)).child(text)
+    div().px(zpx(theme::space::S16)).child(text)
 }
 
 /// A folder path after a file name, shown faint and cut short.
@@ -434,7 +437,7 @@ fn folder_label(folder: &str) -> Div {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_color(color(theme::FAINT))
+        .text_color(token::text_faint())
         .child(if folder.is_empty() {
             String::new()
         } else {
@@ -443,8 +446,7 @@ fn folder_label(folder: &str) -> Div {
 }
 
 /// `line` with the first match of `text` picked out in the accent.
-fn marked(line: &str, text: Option<&Matcher>, tint: u32) -> Div {
-    let tint: Hsla = color(tint);
+fn marked(line: &str, text: Option<&Matcher>, tint: Hsla) -> Div {
     let row = div()
         .flex()
         .flex_1()
@@ -459,8 +461,8 @@ fn marked(line: &str, text: Option<&Matcher>, tint: u32) -> Div {
                 div()
                     .flex_none()
                     .rounded(zpx(3.))
-                    .bg(color(theme::ACCENT).opacity(0.3))
-                    .text_color(color(theme::TEXT))
+                    .bg(Tone::Accent.edge())
+                    .text_color(token::text())
                     .child(line[start..end].to_owned()),
             )
             .child(div().flex_none().child(line[end..].to_owned())),

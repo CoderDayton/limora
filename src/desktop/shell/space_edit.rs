@@ -3,7 +3,7 @@ use super::{Dialog, Shell};
 use crate::desktop::{
     components::{glyph, label, line, modal_button, modal_panel, zpx},
     names, spaces,
-    theme::{self, SPACE_ICONS, color, size},
+    theme::{self, SPACE_ICONS, radius, size, space, token},
     workspace,
 };
 use gpui::{
@@ -58,16 +58,16 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(zpx(size::CONTROL_RADIUS))
+                .rounded(zpx(radius::MD))
                 .cursor_pointer()
                 .border(line())
-                .border_color(color(if on { theme::ACCENT } else { theme::BORDER }))
+                .border_color(if on { token::focus() } else { token::border() })
                 .bg(if on {
-                    color(theme::ACCENT).opacity(0.16)
+                    token::Tone::Accent.tint_strong()
                 } else {
-                    color(theme::APP)
+                    token::app()
                 })
-                .hover(|option| option.bg(color(theme::RAISED)))
+                .hover(|option| option.bg(token::raised()))
         };
         let letter = option("space-icon-none".into(), chosen.is_none())
             .text_size(zpx(18.))
@@ -80,7 +80,7 @@ impl Shell {
                 SharedString::from(format!("space-icon-{key}")),
                 chosen.as_deref() == Some(key.as_str()),
             )
-            .child(glyph(path, size::ICON, color(theme::TEXT)))
+            .child(glyph(path, size::ICON, token::text()))
             .on_click(
                 cx.listener(move |this, _, _, cx| this.pick_space_icon(Some(key.clone()), cx)),
             )
@@ -96,25 +96,25 @@ impl Shell {
             .child(
                 div()
                     .h(zpx(size::ROW + 6.))
-                    .px(zpx(12.))
+                    .px(zpx(space::S12))
                     .flex()
                     .items_center()
-                    .rounded(zpx(size::CONTROL_RADIUS))
-                    .bg(color(theme::APP))
+                    .rounded(zpx(radius::MD))
+                    .bg(token::app())
                     .border(line())
-                    .border_color(color(theme::ACCENT))
+                    .border_color(token::focus())
                     .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::TEXT))
+                    .text_color(token::text())
                     .child(format!("{name}▏")),
             )
-            .child(label("ICON").mt(zpx(4.)))
-            .child(div().flex().flex_wrap().gap(zpx(6.)).children(cells))
+            .child(label("ICON").mt(zpx(space::S4)))
+            .child(div().flex().flex_wrap().gap(zpx(space::S6)).children(cells))
             .child(
                 div()
-                    .mt(zpx(4.))
+                    .mt(zpx(space::S4))
                     .flex()
                     .justify_end()
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .child(
                         modal_button("edit-cancel", "Cancel", None).on_click(
                             cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),

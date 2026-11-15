@@ -9,7 +9,10 @@ use crate::desktop::{
         zpx,
     },
     editor::core::search::SearchOptions,
-    theme::{self, color, icon, size},
+    theme::{
+        icon, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{prelude::*, *};
 
@@ -241,7 +244,7 @@ impl FileView {
         let query_row = div()
             .flex()
             .items_center()
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .child(
                 button(
                     "find-toggle-replace",
@@ -260,7 +263,7 @@ impl FileView {
             .child(
                 self.field(false, cx)
                     .invalid(self.find.error.is_some())
-                    .prefix(glyph(icon::SEARCH, size::ICON_SMALL, color(theme::MUTED)))
+                    .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
                     .suffix(toggles),
             )
             .child(
@@ -269,7 +272,11 @@ impl FileView {
                     .max_w(zpx(180.))
                     .truncate()
                     .text_size(zpx(size::META))
-                    .text_color(color(if bad { theme::DANGER } else { theme::MUTED }))
+                    .text_color(if bad {
+                        Tone::Danger.solid()
+                    } else {
+                        token::text_muted()
+                    })
                     .child(status),
             )
             .child(
@@ -288,14 +295,14 @@ impl FileView {
         Some(
             div()
                 .flex_none()
-                .px(zpx(8.))
-                .py(zpx(6.))
+                .px(zpx(space::S8))
+                .py(zpx(space::S6))
                 .flex()
                 .flex_col()
-                .gap(zpx(6.))
+                .gap(zpx(space::S6))
                 .border_b(line())
-                .border_color(color(theme::BORDER))
-                .bg(color(theme::RAISED))
+                .border_color(token::border())
+                .bg(token::raised())
                 .child(query_row)
                 .when(replace, |bar| bar.child(self.replace_row(cx))),
         )
@@ -305,7 +312,7 @@ impl FileView {
         div()
             .flex()
             .items_center()
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .pl(zpx(30.))
             .child(self.field(true, cx))
             .child(
@@ -341,15 +348,15 @@ fn text_button(id: &'static str, text: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .h(zpx(size::ROW))
-        .px(zpx(10.))
+        .px(zpx(space::S10))
         .flex()
         .items_center()
         .rounded(zpx(size::CONTROL_RADIUS))
         .border(line())
-        .border_color(color(theme::BORDER))
+        .border_color(token::border())
         .text_size(zpx(size::SMALL))
-        .text_color(color(theme::SUBTLE))
+        .text_color(token::text_secondary())
         .cursor_pointer()
-        .hover(|button| button.bg(color(theme::TEXT).opacity(0.08)))
+        .hover(|button| button.bg(token::hover_raised()))
         .child(text)
 }

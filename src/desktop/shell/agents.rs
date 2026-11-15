@@ -2,11 +2,7 @@
 //! the user has not looked at yet.
 use super::Shell;
 use crate::desktop::sound::{self, Sound};
-use crate::desktop::{
-    components::Mood,
-    theme::{self, color},
-    workspace::Session,
-};
+use crate::desktop::{components::Mood, theme::token::Tone, workspace::Session};
 use crate::terminal::status::{Kind, Records, State};
 use gpui::{App, Context, Hsla, Window};
 use std::time::Instant;
@@ -61,13 +57,16 @@ impl Agent {
 
     /// The light beside the session; none once nothing is going on.
     pub fn tint(&self) -> Option<Hsla> {
-        Some(color(match (self.state, self.unread) {
-            (State::Blocked, _) => theme::WARN,
-            (State::Error, true) => theme::DANGER,
-            (_, true) => theme::ACCENT,
-            (State::Working, _) => theme::OK,
-            _ => return None,
-        }))
+        Some(
+            match (self.state, self.unread) {
+                (State::Blocked, _) => Tone::Warn,
+                (State::Error, true) => Tone::Danger,
+                (_, true) => Tone::Accent,
+                (State::Working, _) => Tone::Ok,
+                _ => return None,
+            }
+            .solid(),
+        )
     }
 
     pub fn label(&self) -> String {
@@ -316,7 +315,7 @@ impl Shell {
             .or_else(|| {
                 let panes = self.tabs[index].panes();
                 let rang = panes.iter().any(|pane| self.rang.contains(*pane));
-                rang.then(|| color(theme::WARM))
+                rang.then(|| Tone::Warm.solid())
             })
     }
 
@@ -447,7 +446,7 @@ mod tests {
         assert!(agent.unread && agent.wants_you());
         assert_eq!(
             (agent.label(), agent.tint()),
-            ("done".into(), Some(color(theme::ACCENT)))
+            ("done".into(), Some(Tone::Accent.solid()))
         );
         let seen = Agent::of(&records, 2).unwrap();
         assert_eq!((seen.label(), seen.tint()), ("idle".into(), None));
@@ -469,7 +468,7 @@ mod tests {
         records.apply(report("", State::Working), 5);
         let agent = Agent::of(&records, 1).unwrap();
         assert_eq!(agent.state, State::Working);
-        assert_eq!(agent.tint(), Some(color(theme::OK)));
+        assert_eq!(agent.tint(), Some(Tone::Ok.solid()));
     }
 
     #[test]

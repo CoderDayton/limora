@@ -5,7 +5,7 @@ use crate::desktop::{
     components::{icon_button, line, menu, menu_item, menu_separator, zpx},
     settings,
     settings_catalog::CATEGORIES,
-    theme::{self, color, icon},
+    theme::{icon, space, token},
 };
 use gpui::{Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div};
 
@@ -19,12 +19,12 @@ impl Shell {
         div()
             .h(zpx(FOOTER_ROW))
             .flex_none()
-            .px(zpx(10.))
+            .px(zpx(space::S10))
             .flex()
             .items_center()
-            .gap(zpx(2.))
+            .gap(zpx(space::S2))
             .border_t(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(
                 icon_button("open-settings", icon::SETTINGS)
                     .tooltip("Settings")

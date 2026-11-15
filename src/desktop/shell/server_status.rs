@@ -10,10 +10,13 @@ use crate::desktop::{
     file_view::FileView,
     language_servers::uri_path,
     paths::tilde,
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size, space,
+        token::{self, Tone},
+    },
 };
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    Context, Entity, Hsla, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder,
 };
 
@@ -22,13 +25,13 @@ const MENU_WIDTH: f32 = 320.;
 const LOG_LINES: usize = 4;
 
 /// The dot's tint and the word after the name.
-fn look(status: &ServerStatus) -> (u32, Option<&'static str>) {
+fn look(status: &ServerStatus) -> (Hsla, Option<&'static str>) {
     match status {
-        ServerStatus::Ready => (theme::OK, None),
-        ServerStatus::Starting => (theme::WARM, Some("starting")),
-        ServerStatus::Failed(_) => (theme::DANGER, Some("failed")),
-        ServerStatus::Stopped => (theme::MUTED, Some("stopped")),
-        ServerStatus::Disabled => (theme::MUTED, Some("off")),
+        ServerStatus::Ready => (Tone::Ok.solid(), None),
+        ServerStatus::Starting => (Tone::Warm.solid(), Some("starting")),
+        ServerStatus::Failed(_) => (Tone::Danger.solid(), Some("failed")),
+        ServerStatus::Stopped => (token::text_muted(), Some("stopped")),
+        ServerStatus::Disabled => (token::text_muted(), Some("off")),
     }
 }
 
@@ -50,11 +53,11 @@ impl Shell {
                 .flex_none()
                 .child(measure(&self.server_at))
                 .child(
-                    status_item(theme::MUTED)
-                        .gap(zpx(6.))
-                        .child(dot(color(tint)))
+                    status_item(token::text_muted())
+                        .gap(zpx(space::S6))
+                        .child(dot(tint))
                         .child(info.name)
-                        .children(word.map(|word| div().text_color(color(tint)).child(word))),
+                        .children(word.map(|word| div().text_color(tint).child(word))),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     let open = !this.server_open;
@@ -109,11 +112,11 @@ impl Shell {
                 .px(zpx(9.))
                 .flex()
                 .flex_col()
-                .gap(zpx(2.))
+                .gap(zpx(space::S2))
                 .child(
                     div()
                         .text_size(zpx(size::LABEL))
-                        .text_color(color(theme::FAINT))
+                        .text_color(token::text_faint())
                         .child(label),
                 )
                 .child(meta(value))
@@ -124,33 +127,33 @@ impl Shell {
                 .child(
                     div()
                         .px(zpx(9.))
-                        .pt(zpx(4.))
-                        .pb(zpx(2.))
+                        .pt(zpx(space::S4))
+                        .pb(zpx(space::S2))
                         .flex()
                         .items_center()
-                        .gap(zpx(8.))
-                        .child(dot(color(tint)))
+                        .gap(zpx(space::S8))
+                        .child(dot(tint))
                         .child(
                             div()
                                 .text_size(zpx(size::BODY))
-                                .text_color(color(theme::TEXT))
+                                .text_color(token::text())
                                 .child(info.name.clone()),
                         ),
                 )
                 .child(
                     div()
                         .px(zpx(9.))
-                        .pb(zpx(4.))
+                        .pb(zpx(space::S4))
                         .text_size(zpx(size::SMALL))
-                        .text_color(color(tint))
+                        .text_color(tint)
                         .child(state),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(zpx(6.))
-                        .pb(zpx(4.))
+                        .gap(zpx(space::S6))
+                        .pb(zpx(space::S4))
                         .child(row("Project", tilde(&uri_path(&info.root_uri))))
                         .child(row("Language", info.language_id.clone()))
                         .child(row("Command", command)),
@@ -161,15 +164,15 @@ impl Shell {
                     menu.child(
                         div()
                             .mx(zpx(9.))
-                            .mb(zpx(4.))
-                            .p(zpx(6.))
-                            .rounded(zpx(size::CONTROL_RADIUS - 2.))
-                            .bg(color(theme::PANE))
+                            .mb(zpx(space::S4))
+                            .p(zpx(space::S6))
+                            .rounded(zpx(radius::SM))
+                            .bg(token::pane())
                             .flex()
                             .flex_col()
                             .font_family(theme::MONO)
                             .text_size(zpx(size::LABEL))
-                            .text_color(color(theme::SUBTLE))
+                            .text_color(token::text_secondary())
                             .children(lines.map(|line| div().truncate().child(line))),
                     )
                 })

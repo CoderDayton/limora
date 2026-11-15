@@ -1,6 +1,6 @@
 use super::{
-    ACCENT, APP, BORDER, CHROME, DANGER, FAINT, MUTED, OK, PANE, RAISED, SELECTION, SUBTLE, TEXT,
-    WARM, WARN, color,
+    ACCENT, APP, BACKDROP, BORDER, CHROME, DANGER, FAINT, MUTED, OK, PANE, RAISED, RECOVERED,
+    SELECTION, SUBTLE, TEXT, WARM, WARN, color,
 };
 use gpui::Hsla;
 
@@ -16,12 +16,32 @@ pub fn pane() -> Hsla {
     color(PANE)
 }
 
+pub fn backdrop() -> Hsla {
+    color(BACKDROP)
+}
+
 pub fn raised() -> Hsla {
     color(RAISED)
 }
 
 pub fn scrim() -> Hsla {
     gpui::black().opacity(0.55)
+}
+
+pub fn raised_soft() -> Hsla {
+    color(RAISED).opacity(0.6)
+}
+
+pub fn raised_faint() -> Hsla {
+    color(RAISED).opacity(0.35)
+}
+
+pub fn row_glow() -> Hsla {
+    color(RAISED).blend(color(BORDER).opacity(0.5))
+}
+
+pub fn wash(c: Hsla) -> Hsla {
+    c.opacity(0.04)
 }
 
 pub fn hover() -> Hsla {
@@ -76,8 +96,32 @@ pub fn border_faint() -> Hsla {
     color(RAISED).blend(color(BORDER).opacity(0.25))
 }
 
+pub fn border_subtle() -> Hsla {
+    color(BORDER).opacity(0.6)
+}
+
 pub fn focus() -> Hsla {
     color(ACCENT)
+}
+
+pub fn focus_ring() -> Hsla {
+    color(ACCENT).opacity(0.7)
+}
+
+pub fn highlight() -> Hsla {
+    color(WARM).opacity(0.25)
+}
+
+pub fn thumb() -> Hsla {
+    color(TEXT).opacity(0.2)
+}
+
+pub fn thumb_hover() -> Hsla {
+    color(TEXT).opacity(0.32)
+}
+
+pub fn thumb_drag() -> Hsla {
+    color(TEXT).opacity(0.38)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +132,7 @@ pub enum Tone {
     Warn,
     Warm,
     Danger,
+    Recovered,
 }
 
 impl Tone {
@@ -99,6 +144,7 @@ impl Tone {
             Tone::Warn => WARN,
             Tone::Warm => WARM,
             Tone::Danger => DANGER,
+            Tone::Recovered => RECOVERED,
         })
     }
 
@@ -107,7 +153,7 @@ impl Tone {
     }
 
     pub fn tint_strong(self) -> Hsla {
-        self.solid().opacity(0.22)
+        self.solid().opacity(0.2)
     }
 
     pub fn edge(self) -> Hsla {
@@ -121,8 +167,15 @@ mod tests {
 
     #[test]
     fn tones_shade_from_one_colour() {
-        let solids =
-            [Tone::Accent, Tone::Ok, Tone::Warn, Tone::Warm, Tone::Danger].map(Tone::solid);
+        let solids = [
+            Tone::Accent,
+            Tone::Ok,
+            Tone::Warn,
+            Tone::Warm,
+            Tone::Danger,
+            Tone::Recovered,
+        ]
+        .map(Tone::solid);
         for (i, a) in solids.iter().enumerate() {
             assert!(solids[i + 1..].iter().all(|b| a != b));
         }

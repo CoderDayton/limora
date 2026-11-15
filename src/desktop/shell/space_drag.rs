@@ -4,7 +4,10 @@ use super::Shell;
 use crate::desktop::{
     components::{line, zpx},
     spaces,
-    theme::{self, color, size},
+    theme::{
+        self, radius, size, space,
+        token::{self, Tone},
+    },
     workspace::Space,
 };
 use gpui::{
@@ -41,20 +44,20 @@ impl Render for DraggedSpace {
         div()
             .w(zpx(size::SIDEBAR - 32.))
             .h(zpx(size::SPACE_ROW))
-            .px(zpx(10.))
+            .px(zpx(space::S10))
             .flex()
             .items_center()
-            .gap(zpx(12.))
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::RAISED))
+            .gap(zpx(space::S12))
+            .rounded(zpx(radius::MD))
+            .bg(token::raised())
             .border(line())
-            .border_color(color(theme::ACCENT))
+            .border_color(token::focus())
             .shadow_lg()
             .opacity(0.95)
             .font_family(theme::look::font())
             .font_weight(theme::look::weight())
             .text_size(zpx(size::BODY))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(super::sidebar::space_badge(
                 &self.name,
                 self.icon.as_deref(),
@@ -112,7 +115,7 @@ impl Shell {
                     .right(zpx(2.))
                     .h(zpx(3.))
                     .rounded(zpx(1.5))
-                    .bg(color(theme::ACCENT))
+                    .bg(Tone::Accent.solid())
                     .child(
                         div()
                             .absolute()
@@ -120,9 +123,9 @@ impl Shell {
                             .top(zpx(-3.))
                             .size(zpx(9.))
                             .rounded_full()
-                            .bg(color(theme::CHROME))
+                            .bg(token::chrome())
                             .border(zpx(2.))
-                            .border_color(color(theme::ACCENT)),
+                            .border_color(Tone::Accent.solid()),
                     );
                 // Centred in the 12px between two cards.
                 row.child(if after {

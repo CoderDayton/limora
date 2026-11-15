@@ -61,6 +61,7 @@ pub mod space {
     pub const S10: f32 = 10.;
     pub const S12: f32 = 12.;
     pub const S14: f32 = 14.;
+    pub const S16: f32 = 16.;
     pub const S24: f32 = 24.;
 }
 
@@ -114,7 +115,6 @@ pub mod size {
     pub const INDENT: f32 = 16.;
     pub const SIDEBAR: f32 = 272.;
     pub const FILES: f32 = 312.;
-    pub const RADIUS: f32 = super::radius::XL;
     /// Controls inset 4px inside a card: 12 − 4.
     pub const CONTROL_RADIUS: f32 = super::radius::MD;
     /// Window padding and the gap between cards.

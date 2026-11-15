@@ -6,7 +6,7 @@ use crate::desktop::{
         zpx,
     },
     spaces,
-    theme::{self, color, icon, size},
+    theme::{icon, radius, size, space, token},
 };
 use gpui::{
     Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions,
@@ -103,7 +103,7 @@ impl Shell {
         div()
             .flex()
             .items_center()
-            .gap(zpx(12.))
+            .gap(zpx(space::S12))
             .child(modal_title(title))
             .child(
                 icon_button("dialog-close", icon::CLOSE)
@@ -136,7 +136,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child("A space is a folder. New tabs in it start there."),
             )
             .child(
@@ -147,17 +147,17 @@ impl Shell {
                     "A project, a git repo, or any folder",
                     true,
                 )
-                .bg(color(theme::RAISED))
-                .border_color(color(theme::BORDER))
+                .bg(token::raised())
+                .border_color(token::border())
                 .child(key_hint("Enter"))
                 .on_click(cx.listener(|this, _, window, cx| this.browse_folder(window, cx))),
             )
-            .child(label("OTHER WAYS TO ADD").mt(zpx(4.)))
+            .child(label("OTHER WAYS TO ADD").mt(zpx(space::S4)))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(zpx(4.))
+                    .gap(zpx(space::S4))
                     .child(option(
                         "add-clone",
                         icon::BRANCH,
@@ -220,31 +220,34 @@ fn option(
     hint: &'static str,
     enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let tint = if enabled { theme::TEXT } else { theme::FAINT };
+    let tint = if enabled {
+        token::text()
+    } else {
+        token::text_faint()
+    };
     div()
         .id(id)
-        .px(zpx(14.))
-        .py(zpx(12.))
+        .px(zpx(space::S14))
+        .py(zpx(space::S12))
         .flex()
         .items_center()
-        .gap(zpx(14.))
-        .rounded(zpx(size::CONTROL_RADIUS + 2.))
+        .gap(zpx(space::S14))
+        .rounded(zpx(radius::LG))
         .border(line())
-        .border_color(color(theme::BORDER).opacity(0.))
+        .border_color(token::border().opacity(0.))
         .when(enabled, |row| {
-            row.cursor_pointer()
-                .hover(|row| row.bg(color(theme::TEXT).opacity(0.06)))
+            row.cursor_pointer().hover(|row| row.bg(token::hover()))
         })
         .child(
             div()
                 .size(zpx(40.))
                 .flex_none()
-                .rounded(zpx(size::CONTROL_RADIUS))
-                .bg(color(theme::APP))
+                .rounded(zpx(radius::MD))
+                .bg(token::app())
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(glyph(glyph_icon, size::ICON, color(tint))),
+                .child(glyph(glyph_icon, size::ICON, tint)),
         )
         .child(
             div()
@@ -252,11 +255,7 @@ fn option(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .text_color(color(tint))
-                        .child(SharedString::from(name)),
-                )
+                .child(div().text_color(tint).child(SharedString::from(name)))
                 .child(meta(hint)),
         )
 }

@@ -9,7 +9,7 @@ use super::{
 use crate::desktop::{
     components::{icon_button, menu, menu_separator, zpx},
     settings_catalog::{self as catalog, Control},
-    theme::{self, color, icon, size},
+    theme::{icon, size, space, token},
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Styled, deferred, div,
@@ -22,12 +22,12 @@ const FILTERS: [&str; 2] = ["sidebar.hide_idle", "sidebar.hide_empty"];
 
 fn heading(text: &'static str) -> Div {
     div()
-        .px(zpx(8.))
-        .pt(zpx(8.))
-        .pb(zpx(2.))
+        .px(zpx(space::S8))
+        .pt(zpx(space::S8))
+        .pb(zpx(space::S2))
         .text_size(zpx(size::LABEL))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(theme::MUTED))
+        .text_color(token::text_muted())
         .child(text)
 }
 
@@ -39,13 +39,13 @@ impl Shell {
         let label = div()
             .min_w_0()
             .text_size(zpx(size::SMALL - 1.))
-            .text_color(color(theme::TEXT))
+            .text_color(token::text())
             .child(item.label);
-        let row = div().px(zpx(8.)).py(zpx(5.)).flex();
+        let row = div().px(zpx(space::S8)).py(zpx(5.)).flex();
         Some(match item.control {
             Control::Choice(options) => row
                 .flex_col()
-                .gap(zpx(6.))
+                .gap(zpx(space::S6))
                 .child(label)
                 .child(
                     div()
@@ -56,7 +56,7 @@ impl Shell {
             _ => row
                 .items_center()
                 .justify_between()
-                .gap(zpx(12.))
+                .gap(zpx(space::S12))
                 .child(label)
                 .child(toggle(item, self.settings.flag(key), cx))
                 .into_any_element(),
@@ -69,8 +69,8 @@ impl Shell {
         let filtered = FILTERS.iter().any(|key| self.settings.flag(key));
         let mut popup = menu("sidebar-menu", MENU_WIDTH).child(
             div()
-                .px(zpx(8.))
-                .pt(zpx(6.))
+                .px(zpx(space::S8))
+                .pt(zpx(space::S6))
                 .text_size(zpx(size::BODY))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Sidebar options"),

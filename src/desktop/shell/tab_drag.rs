@@ -7,7 +7,10 @@ use super::{
 };
 use crate::desktop::{
     components::{count_badge, dot, glyph, zpx},
-    theme::{self, color, icon, size},
+    theme::{
+        self, icon, radius, size,
+        token::{self, Tone},
+    },
 };
 use gpui::{
     App, AppContext, Context, DragMoveEvent, InteractiveElement, IntoElement, ParentElement,
@@ -35,8 +38,8 @@ impl Render for TabPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // The strip's fill behind it, so it reads as it does there.
         div()
-            .rounded(zpx(size::CONTROL_RADIUS))
-            .bg(color(theme::PANE))
+            .rounded(zpx(radius::MD))
+            .bg(token::pane())
             .font_family(theme::look::font())
             .font_weight(theme::look::weight())
             .children(self.tab.as_ref().map(|tab| {
@@ -58,7 +61,7 @@ impl Render for TabPreview {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(glyph(trailing, size::ICON_SMALL, color(theme::FAINT)))
+                            .child(glyph(trailing, size::ICON_SMALL, token::text_faint()))
                     }))
             }))
     }
@@ -133,7 +136,7 @@ impl Shell {
                     .bottom(zpx(4.))
                     .w(zpx(2.))
                     .rounded(zpx(1.))
-                    .bg(color(theme::ACCENT));
+                    .bg(Tone::Accent.solid());
                 // Centred in the gap between tabs.
                 element.child(if after {
                     bar.right(zpx(-3.))

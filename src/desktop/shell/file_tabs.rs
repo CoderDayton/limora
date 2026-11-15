@@ -14,7 +14,7 @@ use crate::desktop::{
     image_view::{ImageView, is_image},
     open, paths,
     settings::Settings,
-    theme::{self, color, icon, size},
+    theme::{self, icon, radius, size, space, token},
 };
 use gpui::{
     AnyView, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
@@ -445,30 +445,30 @@ impl Shell {
             .child(self.dialog_header(title, cx))
             .children(files.iter().filter_map(|key| file_path(key)).map(|path| {
                 div()
-                    .px(zpx(12.))
-                    .py(zpx(8.))
+                    .px(zpx(space::S12))
+                    .py(zpx(space::S8))
                     .flex()
                     .items_center()
-                    .gap(zpx(10.))
-                    .rounded(zpx(size::CONTROL_RADIUS))
-                    .bg(color(theme::RAISED))
+                    .gap(zpx(space::S10))
+                    .rounded(zpx(radius::MD))
+                    .bg(token::raised())
                     .border(line())
-                    .border_color(color(theme::BORDER))
-                    .child(glyph(icon::FILE, size::ICON_SMALL, color(theme::MUTED)))
+                    .border_color(token::border())
+                    .child(glyph(icon::FILE, size::ICON_SMALL, token::text_muted()))
                     .child(meta(paths::tilde(path)).min_w_0().truncate())
             }))
             .child(
                 div()
                     .text_size(zpx(size::SMALL))
-                    .text_color(color(theme::MUTED))
+                    .text_color(token::text_muted())
                     .child("Edits that are not saved are lost when the tab closes."),
             )
             .child(
                 div()
-                    .mt(zpx(4.))
+                    .mt(zpx(space::S4))
                     .flex()
                     .justify_end()
-                    .gap(zpx(8.))
+                    .gap(zpx(space::S8))
                     .child(
                         modal_button("unsaved-cancel", "Cancel", None).on_click(
                             cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),

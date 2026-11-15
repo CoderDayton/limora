@@ -9,11 +9,14 @@ use crate::desktop::{
     file_drag::DraggedFile,
     git_diff::Source,
     settings_catalog as catalog,
-    theme::{self, color, icon, size, token::Tone},
+    theme::{
+        self, icon, size, space,
+        token::{self, Tone},
+    },
     workspace::{Badge, Entry},
 };
 use gpui::{
-    AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveElement,
+    AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, InteractiveElement,
     IntoElement, ParentElement, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
@@ -24,11 +27,11 @@ const MENU_WIDTH: f32 = 268.;
 type MenuAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// The colour of a file's git letter.
-pub(in crate::desktop) fn badge_tint(badge: Badge) -> u32 {
+pub(in crate::desktop) fn badge_tint(badge: Badge) -> Hsla {
     match badge {
-        Badge::Modified => theme::WARM,
-        Badge::Added | Badge::Untracked => theme::OK,
-        Badge::Deleted | Badge::Conflicted => theme::DANGER,
+        Badge::Modified => Tone::Warm.solid(),
+        Badge::Added | Badge::Untracked => Tone::Ok.solid(),
+        Badge::Deleted | Badge::Conflicted => Tone::Danger.solid(),
     }
 }
 
@@ -44,20 +47,20 @@ pub(super) fn line_totals(added: usize, removed: usize) -> Div {
     div()
         .flex_none()
         .flex()
-        .gap(zpx(6.))
+        .gap(zpx(space::S6))
         .font_family(theme::MONO)
         .text_size(zpx(size::LABEL - 0.5))
         .when(added > 0, |totals| {
             totals.child(
                 div()
-                    .text_color(color(theme::OK))
+                    .text_color(Tone::Ok.solid())
                     .child(format!("+{added}")),
             )
         })
         .when(removed > 0, |totals| {
             totals.child(
                 div()
-                    .text_color(color(theme::DANGER))
+                    .text_color(Tone::Danger.solid())
                     .child(format!("−{removed}")),
             )
         })
@@ -149,7 +152,7 @@ impl Shell {
                         Some(
                             div()
                                 .w_full()
-                                .px(zpx(6.))
+                                .px(zpx(space::S6))
                                 .child(this.file_row(index, &entry, cx))
                                 .into_any_element(),
                         )
@@ -159,7 +162,7 @@ impl Shell {
         )
         .track_scroll(&self.files_scroll)
         .size_full()
-        .pb(zpx(10.));
+        .pb(zpx(space::S10));
         let body = panel()
             .child(self.files_header(window, cx))
             .child(self.files_tabs(cx))
@@ -169,9 +172,9 @@ impl Shell {
                     .id("file-tree")
                     .flex_1()
                     .min_h_0()
-                    .pt(zpx(6.))
+                    .pt(zpx(space::S6))
                     .when(!tree, |list| {
-                        list.pb(zpx(10.)).overflow_y_scroll().children(rows)
+                        list.pb(zpx(space::S10)).overflow_y_scroll().children(rows)
                     })
                     .when(tree && count > 0, |list| {
                         list.on_scroll(
@@ -180,7 +183,11 @@ impl Shell {
                         .child(tree_list)
                     })
                     .when(tree && self.snapshot.files.is_empty(), |tree| {
-                        tree.child(div().px(zpx(16.)).child(meta("no folder to show")))
+                        tree.child(
+                            div()
+                                .px(zpx(theme::space::S16))
+                                .child(meta("no folder to show")),
+                        )
                     }),
             );
         body.w(zpx(self.files_width)).flex_none()
@@ -188,9 +195,9 @@ impl Shell {
 
     fn files_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
-            .pl(zpx(16.))
-            .pr(zpx(8.))
-            .gap(zpx(2.))
+            .pl(zpx(theme::space::S16))
+            .pr(zpx(space::S8))
+            .gap(zpx(space::S2))
             .child(drag_region(div().flex_1().h_full()))
             .child(self.action_button(
                 "hide-files",
@@ -211,7 +218,7 @@ impl Shell {
             .h(zpx(32.))
             .flex()
             .items_center()
-            .gap(zpx(2.))
+            .gap(zpx(space::S2))
             .child(self.files_title())
             .when(view == FilesView::Files, |row| {
                 row.child(self.action_button(
@@ -248,14 +255,14 @@ impl Shell {
             .child(self.files_more(cx));
         div()
             .flex_none()
-            .px(zpx(12.))
-            .pt(zpx(10.))
-            .pb(zpx(12.))
+            .px(zpx(space::S12))
+            .pt(zpx(space::S10))
+            .pb(zpx(space::S12))
             .flex()
             .flex_col()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .border_b(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .child(row)
             .when(view == FilesView::Files, |heading| {
                 heading
@@ -297,14 +304,14 @@ impl Shell {
             .overflow_hidden()
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
                     .text_size(zpx(size::SMALL - 1.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(theme::TEXT))
+                    .text_color(token::text())
                     .child(title),
             )
             .when(
@@ -315,7 +322,7 @@ impl Shell {
                             .flex_none()
                             .font_family(theme::MONO)
                             .text_size(zpx(size::LABEL - 0.5))
-                            .text_color(color(theme::MUTED))
+                            .text_color(token::text_muted())
                             .child(format!("⇡{ahead}")),
                     )
                 },
@@ -421,12 +428,12 @@ impl Shell {
         div()
             .h(zpx(44.))
             .flex_none()
-            .px(zpx(6.))
+            .px(zpx(space::S6))
             .flex()
             .items_center()
             .overflow_hidden()
             .border_b(line())
-            .border_color(color(theme::BORDER))
+            .border_color(token::border())
             .children(tabs.map(|tab| self.files_tab(tab, cx)))
     }
 
@@ -436,12 +443,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.files_view == view;
-        let tint = color(if on { theme::TEXT } else { theme::MUTED });
+        let tint = if on {
+            token::text()
+        } else {
+            token::text_muted()
+        };
         div()
             .id(id)
             .h_full()
             .flex_none()
-            .px(zpx(8.))
+            .px(zpx(space::S8))
             .relative()
             .flex()
             .items_center()
@@ -462,7 +473,7 @@ impl Shell {
                     .bottom(zpx(-1.))
                     .h(zpx(2.))
                     .rounded(zpx(1.))
-                    .bg(color(theme::TEXT))
+                    .bg(token::text())
                     .with_spring(
                         crate::desktop::components::keyed(id, "underline"),
                         SpringAnimation::new(SNAPPY).to(on),
@@ -482,7 +493,7 @@ impl Shell {
             .with_spring(
                 crate::desktop::components::keyed(id, "label"),
                 SpringAnimation::new(SNAPPY).to(on),
-                |tab, phase| tab.text_color(mix(color(theme::MUTED), color(theme::TEXT), phase.0)),
+                |tab, phase| tab.text_color(mix(token::text_muted(), token::text(), phase.0)),
             )
             .into_any_element()
     }
@@ -501,7 +512,7 @@ impl Shell {
         if groups.iter().all(|(_, _, changes, _)| changes.is_empty()) {
             return vec![
                 div()
-                    .px(zpx(16.))
+                    .px(zpx(space::S16))
                     .child(meta("no changes"))
                     .into_any_element(),
             ];
@@ -543,7 +554,7 @@ impl Shell {
             .parent()
             .map(|folder| folder.to_string_lossy().into_owned())
             .filter(|folder| !folder.is_empty());
-        let tint = color(badge_tint(badge));
+        let tint = badge_tint(badge);
         let drag = self.diff_drag(&path, Source::Uncommitted);
         let glyph = file_glyph(&path, size::ICON_SMALL - 1., false);
         div()
@@ -552,15 +563,15 @@ impl Shell {
             .on_drag(drag, |file, _, _, cx| {
                 gpui::AppContext::new(cx, |_| file.clone())
             })
-            .mx(zpx(6.))
-            .px(zpx(10.))
+            .mx(zpx(space::S6))
+            .px(zpx(space::S10))
             .h(zpx(size::ROW - 2.))
             .flex()
             .items_center()
-            .gap(zpx(8.))
+            .gap(zpx(space::S8))
             .rounded(zpx(size::CONTROL_RADIUS - 1.))
             .text_size(zpx(size::SMALL - 1.))
-            .hover(|row| row.bg(color(theme::RAISED)))
+            .hover(|row| row.bg(token::raised()))
             .child(glyph)
             .child(
                 div()
@@ -568,13 +579,13 @@ impl Shell {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(zpx(6.))
+                    .gap(zpx(space::S6))
                     .child(div().flex_none().text_color(tint).child(name))
                     .children(folder.map(|folder| {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(color(theme::FAINT))
+                            .text_color(token::text_faint())
                             .child(folder)
                     })),
             )
@@ -614,25 +625,29 @@ impl Shell {
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let dim = entry.ignored && self.settings.flag("files.dim_ignored");
-        let tint = color(if dim { theme::FAINT } else { theme::SUBTLE });
+        let tint = if dim {
+            token::text_faint()
+        } else {
+            token::text_secondary()
+        };
         let badge = entry.badge.map(|badge| {
             meta(badge.letter())
                 .flex_none()
-                .text_color(color(badge_tint(badge)))
+                .text_color(badge_tint(badge))
         });
         let row = div()
             .id(("file", index))
             .h(zpx(size::ROW - 2.))
             .w_full()
             .pl(zpx(10. + entry.depth as f32 * size::INDENT))
-            .pr(zpx(10.))
+            .pr(zpx(space::S10))
             .flex()
             .items_center()
-            .gap(zpx(6.))
+            .gap(zpx(space::S6))
             .rounded(zpx(size::CONTROL_RADIUS - 1.))
             .text_size(zpx(size::SMALL - 1.))
             .text_color(tint)
-            .hover(|row| row.bg(color(theme::RAISED)))
+            .hover(|row| row.bg(token::raised()))
             .child(
                 div()
                     .w(zpx(size::ICON_SMALL))
@@ -642,7 +657,7 @@ impl Shell {
                             // By path, so a row that shifts keeps its own turn.
                             crate::desktop::components::keyed("dir", &entry.path),
                             entry.expanded,
-                            color(theme::FAINT),
+                            token::text_faint(),
                         ))
                     }),
             )
@@ -654,7 +669,11 @@ impl Shell {
                         icon::FOLDER
                     },
                     size::ICON,
-                    color(if dim { theme::FAINT } else { theme::MUTED }),
+                    if dim {
+                        token::text_faint()
+                    } else {
+                        token::text_muted()
+                    },
                 )
             } else {
                 crate::desktop::components::file_glyph(&entry.path, size::ICON, dim)
