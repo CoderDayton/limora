@@ -7,6 +7,7 @@ use super::{
 };
 use crate::desktop::{
     components::{count_badge, dot, glyph, zpx},
+    file_drag::DraggedFile,
     theme::{
         self, icon, radius, size,
         token::{self, Tone},
@@ -68,6 +69,20 @@ impl Render for TabPreview {
 }
 
 impl Shell {
+    pub(super) fn put_tab_beside(&mut self, pane: &str, beside: Option<(u64, bool)>) {
+        let Some((target, after)) = beside else {
+            return;
+        };
+        let lone = self
+            .tabs
+            .iter()
+            .find(|tab| tab.panes() == [pane])
+            .map(|tab| tab.id);
+        if let Some(id) = lone {
+            tabs::move_tab(&mut self.tabs, id, target, after);
+        }
+    }
+
     /// The drag preview for tab `id`, as it looks in the strip now.
     fn tab_preview(&self, id: u64, cx: &App) -> Option<TabPreview> {
         let index = self.tabs.iter().position(|tab| tab.id == id)?;
@@ -91,11 +106,19 @@ impl Shell {
     ) -> Stateful<gpui::Div> {
         let key = self.tabs[index].id;
         let dragging = cx.has_active_drag();
-        let source = dragging && self.tab_drop.is_some_and(|drop| drop.source == key);
+        let source = dragging && self.tab_drop.is_some_and(|drop| drop.source == Some(key));
         let mark = self
             .tab_drop
-            .filter(|drop| dragging && drop.target == key && drop.source != key)
-            .map(|drop| drop.after);
+            .filter(|drop| dragging && drop.target == key && drop.source != Some(key))
+            .map(|drop| {
+                let strip = self.space_tabs();
+                let end = if drop.after {
+                    strip.last()
+                } else {
+                    strip.first()
+                };
+                (drop.after, end == Some(&index))
+            });
         let shell = cx.entity().downgrade();
         element
             .when(self.renaming.is_none(), |element| {
@@ -107,7 +130,7 @@ impl Shell {
                             .update(cx, |this, cx| {
                                 this.tab_menu = None;
                                 this.tab_drop = Some(TabDrop {
-                                    source,
+                                    source: Some(source),
                                     target: source,
                                     after: false,
                                 });
@@ -129,20 +152,8 @@ impl Shell {
                 )
             })
             .when(source, |element| element.opacity(0.4))
-            .when_some(mark, |element, after| {
-                let bar = div()
-                    .absolute()
-                    .top(zpx(4.))
-                    .bottom(zpx(4.))
-                    .w(zpx(2.))
-                    .rounded(zpx(1.))
-                    .bg(Tone::Accent.solid());
-                // Centred in the gap between tabs.
-                element.child(if after {
-                    bar.right(zpx(-3.))
-                } else {
-                    bar.left(zpx(-3.))
-                })
+            .when_some(mark, |element, (after, end)| {
+                element.child(drop_bar(after, end))
             })
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
@@ -158,6 +169,11 @@ impl Shell {
                         drop.after = after;
                         cx.notify();
                     }
+                }),
+            )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedFile>, _, cx| {
+                    this.drag_file_over_tab(key, event, cx)
                 }),
             )
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -177,11 +193,25 @@ impl Shell {
     }
 }
 
-/// A tab drag under way: the dragged tab, and the tab and side it would
-/// land beside.
+fn drop_bar(after: bool, end: bool) -> gpui::Div {
+    let bar = div()
+        .absolute()
+        .top(zpx(4.))
+        .bottom(zpx(4.))
+        .w(zpx(2.))
+        .rounded(zpx(1.))
+        .bg(Tone::Accent.solid());
+    let offset = zpx(if end { 0. } else { -3. });
+    if after {
+        bar.right(offset)
+    } else {
+        bar.left(offset)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TabDrop {
-    pub source: u64,
+    pub source: Option<u64>,
     pub target: u64,
     pub after: bool,
 }

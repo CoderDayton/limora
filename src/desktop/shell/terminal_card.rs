@@ -17,6 +17,7 @@ use super::{
 };
 use crate::desktop::{
     components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
+    file_drag::DraggedFile,
     theme::{
         color, icon, radius, size, space,
         token::{self, Tone},
@@ -110,6 +111,10 @@ impl Shell {
             .gap(zpx(space::S4))
             .border_b(line())
             .border_color(token::border())
+            .on_drag_move(cx.listener(|this, event, _, cx| this.drag_file_off_strip(event, cx)))
+            .on_drop(cx.listener(|this, dragged: &DraggedFile, window, cx| {
+                this.drop_file_on_strip(dragged, window, cx)
+            }))
             .when(!self.sidebar, |bar| {
                 bar.child(control(self.action_button(
                     "show-sidebar",
@@ -142,7 +147,9 @@ impl Shell {
                 cx,
                 |this, window, cx| this.new_tab(window, cx),
             )))
-            .child(drag_region(div().flex_1().h_full()))
+            .child(drag_region(div().flex_1().h_full().on_drag_move(
+                cx.listener(|this, event, _, cx| this.drag_file_past_tabs(event, cx)),
+            )))
             .when(!self.files, |bar| {
                 bar.child(control(self.action_button(
                     "show-files",

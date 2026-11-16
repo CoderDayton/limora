@@ -123,8 +123,6 @@ pub(super) struct PaneDrop {
     pub(super) target: String,
     pub(super) zone: DropZone,
     pub(super) rect: Option<tabs::Rect>,
-    /// A file from the Files panel, not a pane, is being dragged.
-    pub(super) file: bool,
 }
 
 /// What a dragged pane looked like when picked up: its terminal's text, so
@@ -533,8 +531,6 @@ impl Shell {
             .is_some_and(|drop| drop.target == selector && drop.zone == DropZone::Swap)
             && cx.has_active_drag();
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
-        let file_target = selector.to_owned();
-        let file_split = self.file_split_over(selector, cx);
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(focused)
                 .id(crate::desktop::components::keyed("pane", selector))
@@ -545,16 +541,8 @@ impl Shell {
                 .child(div().flex_1().min_h_0().children(view))
                 .when(swap, |cell| cell.child(drop_mark()))
                 .when(focused, |cell| cell.child(focus_ring()))
-                // Over an edge, a file splits the pane; the cover keeps the
-                // terminal under it from typing the path as well.
-                .when_some(file_split, |cell, target| {
-                    cell.child(self.file_split_cover(target, cx))
-                })
                 .on_drag_move(cx.listener(move |this, event, window, cx| {
                     this.drag_over_pane(&target, event, window, cx)
-                }))
-                .on_drag_move(cx.listener(move |this, event, window, cx| {
-                    this.drag_file_over_pane(&file_target, event, window, cx)
                 }))
                 .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                     this.drop_pane(dragged, &dropped_on, window, cx)
@@ -839,14 +827,12 @@ impl Shell {
                         target: target.to_owned(),
                         zone,
                         rect: Some(rect),
-                        file: false,
                     })
             }
             (Some(_), None) => (moved != target).then(|| PaneDrop {
                 target: target.to_owned(),
                 zone,
                 rect: None,
-                file: false,
             }),
             (None, _) => None,
         };

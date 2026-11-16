@@ -495,11 +495,12 @@ impl Shell {
     pub(super) fn start_in(
         &mut self,
         folder: PathBuf,
+        beside: Option<(u64, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let space = self.space_path.clone();
-        self.start_session(Some(folder), space, None, window, cx);
+        self.start_session(Some(folder), space, Place::Tab(beside), window, cx);
     }
 
     /// Start a session in the focused space: in a new tab, or beside the
@@ -509,17 +510,22 @@ impl Shell {
             .current_space()
             .map(|space| space.path.clone())
             .or_else(|| self.snapshot.cwd.clone());
-        self.start_session(cwd, None, split, window, cx);
+        let place = split.map_or(Place::Tab(None), Place::Split);
+        self.start_session(cwd, None, place, window, cx);
     }
 
     fn start_session(
         &mut self,
         cwd: Option<PathBuf>,
         space: Option<PathBuf>,
-        split: Option<Axis>,
+        place: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (split, beside) = match place {
+            Place::Tab(beside) => (None, beside),
+            Place::Split(axis) => (Some(axis), None),
+        };
         if let Some(axis) = split
             && let Some(index) = self.active_tab()
         {
@@ -556,7 +562,9 @@ impl Shell {
                         .and_then(|started| started.selector())
                         .ok();
                     if let Some(selector) = selector {
+                        let pane = selector.clone();
                         this.place_new(selector, space, split, window, cx);
+                        this.put_tab_beside(&pane, beside);
                     }
                 }
                 Err(error) => {
@@ -769,4 +777,10 @@ impl Shell {
         }
         self.refresh(cx);
     }
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Tab(Option<(u64, bool)>),
+    Split(Axis),
 }

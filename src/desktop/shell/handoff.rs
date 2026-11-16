@@ -248,7 +248,7 @@ impl Shell {
                 this.space_path = Some(path.clone());
                 match pick {
                     Some(selector) => this.open(selector, window, cx),
-                    None => this.start_in(path, window, cx),
+                    None => this.start_in(path, None, window, cx),
                 }
             });
         })

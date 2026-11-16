@@ -153,7 +153,7 @@ impl Shell {
             SidebarAction::NewTab { space, folder } => {
                 self.open_worktree(&space, &folder, cx);
                 self.space_path = Some(space);
-                self.start_in(folder, window, cx);
+                self.start_in(folder, None, window, cx);
             }
             SidebarAction::OpenWorktree { space, worktree } => {
                 self.open_worktree(&space, &worktree, cx)

@@ -1083,7 +1083,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                     choice(
                         "files.open_as",
                         "Open files and diffs as",
-                        "A split goes beside the focused pane when there is room, else in a new tab. Drag a file onto a pane's edge to split there.",
+                        "A split goes beside the focused pane when there is room, else in a new tab.",
                         "tab",
                         &[("tab", "New tab"), ("split", "Split")],
                     ),
