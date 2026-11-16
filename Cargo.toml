@@ -28,8 +28,8 @@ uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(unix)'.dependencies]
 # GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.
-gpui = { package = "gpui-fast", version = "=0.1.14" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.14", features = ["wayland", "x11"] }
+gpui = { package = "gpui-fast", version = "=0.1.15" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["wayland", "x11"] }
 # Wakes the native view on output instead of polling; already locked via GPUI.
 async-channel = "2.5"
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
@@ -58,7 +58,7 @@ raw-window-handle = "0.6"
 [dev-dependencies]
 tempfile = "3"
 # Headless GPUI windows for the code editor's tests.
-gpui = { package = "gpui-fast", version = "=0.1.14", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.15", features = ["test-support"] }
 
 # With --target (CI builds Intel Macs on Apple Silicon), stripping a macOS
 # proc-macro loses what rustc loads from it: "can't find crate". Build-time
