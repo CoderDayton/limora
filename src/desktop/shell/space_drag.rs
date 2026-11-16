@@ -98,6 +98,7 @@ impl Shell {
         row: Stateful<Div>,
         index: usize,
         space: &Space,
+        gap: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let drag = self.space_drag(cx);
@@ -127,11 +128,11 @@ impl Shell {
                             .border(zpx(2.))
                             .border_color(Tone::Accent.solid()),
                     );
-                // Centred in the 12px between two cards.
+                let offset = -(gap + 3.) / 2.;
                 row.child(if after {
-                    mark.bottom(zpx(-7.5))
+                    mark.bottom(zpx(offset))
                 } else {
-                    mark.top(zpx(-7.5))
+                    mark.top(zpx(offset))
                 })
             })
             .on_drag_move(

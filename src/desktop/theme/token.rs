@@ -44,6 +44,10 @@ pub fn wash(c: Hsla) -> Hsla {
     c.opacity(0.04)
 }
 
+pub fn inset() -> Hsla {
+    color(TEXT).opacity(0.035)
+}
+
 pub fn hover() -> Hsla {
     color(TEXT).opacity(0.06)
 }

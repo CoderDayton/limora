@@ -43,7 +43,7 @@ impl Shell {
         let can_down = index.is_some_and(|index| index < last);
         let hidden = index
             .and_then(|index| self.snapshot.spaces.get(index))
-            .map_or(0, super::worktree_rows::hidden_count);
+            .map_or(0, super::sidebar::hidden_count);
         let unhide = path.to_path_buf();
         menu("space-menu", MENU_WIDTH)
             .child(

@@ -977,6 +977,13 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "left",
                         &[("left", "Left"), ("right", "Right")],
                     ),
+                    choice(
+                        "sidebar.layout",
+                        "Layout",
+                        "Cards group each space's tabs in a card, Tree draws them as an outline, and Rail shows one space at a time beside a column of space tiles.",
+                        "cards",
+                        &[("cards", "Cards"), ("tree", "Tree"), ("rail", "Rail")],
+                    ),
                     toggle(
                         "sidebar.git_stats",
                         "Show branch and changed lines",

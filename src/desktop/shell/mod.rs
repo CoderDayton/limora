@@ -40,7 +40,6 @@ mod tabs;
 mod terminal_card;
 mod usage_bar;
 mod window_chrome;
-mod worktree_rows;
 mod zoom;
 
 use super::components::InputState;

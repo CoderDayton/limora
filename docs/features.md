@@ -34,6 +34,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 ## The window
 
 - **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. [Desktop](desktop.md#spaces)
+- **Sidebar layouts.** Cards, an outline tree, or a rail of space tiles with one space shown; all three draw the same worktree groups and tabs. [Desktop](desktop.md#spaces)
 - **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
 - **Files.** The focused session's folder with git badges and file-type icons. [Desktop](desktop.md#files-and-the-status-bar)
 - **Inline images.** Kitty graphics in the terminal, including images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)
