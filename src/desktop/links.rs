@@ -111,34 +111,31 @@ impl Line {
 
 /// The web addresses and existing files in the logical line through `row`.
 pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
-    let (mut first, mut last) = (row, row);
-    while first > 0 && frame.wraps.get(first - 1) == Some(&true) {
-        first -= 1;
-    }
-    while frame.wraps.get(last) == Some(&true) && last + 1 < frame.cells.len() {
-        last += 1;
-    }
+    let (first, last) = span(frame.cells.len(), &frame.wraps, row, |index| {
+        visible(frame, index)
+            .into_iter()
+            .map(|(_, shown)| shown)
+            .collect()
+    });
     let mut text = String::new();
     let mut cells = Vec::new();
-    for (index, line) in frame
-        .cells
-        .get(first..=last)
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-    {
-        for (column, cell) in line.iter().enumerate() {
-            if cell.width == 0 {
+    for index in first..=last {
+        let hard = index > first && frame.wraps.get(index - 1) != Some(&true);
+        if hard {
+            while text.ends_with(char::is_whitespace) {
+                text.pop();
+                cells.pop();
+            }
+        }
+        let mut leading = hard;
+        for (column, shown) in visible(frame, index) {
+            if leading && shown.trim().is_empty() {
                 continue;
             }
-            let shown = if cell.text.is_empty() {
-                " "
-            } else {
-                &cell.text
-            };
+            leading = false;
             for ch in shown.chars() {
                 text.push(ch);
-                cells.push((first + index, column));
+                cells.push((index, column));
             }
         }
     }
@@ -155,6 +152,69 @@ pub(super) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
         })
         .collect();
     Line { first, last, links }
+}
+
+fn visible(frame: &Frame, row: usize) -> Vec<(usize, String)> {
+    frame.cells.get(row).map_or_else(Vec::new, |line| {
+        line.iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.width != 0)
+            .map(|(column, cell)| {
+                let shown = if cell.text.is_empty() {
+                    " ".to_owned()
+                } else {
+                    cell.text.clone()
+                };
+                (column, shown)
+            })
+            .collect()
+    })
+}
+
+const CALL_ROWS: usize = 4;
+
+fn span(len: usize, wraps: &[bool], row: usize, text: impl Fn(usize) -> String) -> (usize, usize) {
+    let soft = |index: usize| wraps.get(index) == Some(&true);
+    let end = |start: usize| {
+        let (mut last, mut joined) = (start, text(start));
+        loop {
+            if soft(last) && last + 1 < len {
+                last += 1;
+                joined.push_str(&text(last));
+            } else if last + 1 < len && last - start < CALL_ROWS && opens_call(&joined) {
+                last += 1;
+                let kept = joined.trim_end().len();
+                joined.truncate(kept);
+                joined.push_str(text(last).trim_start());
+            } else {
+                return last;
+            }
+        }
+    };
+    let start = (row.saturating_sub(CALL_ROWS)..row)
+        .filter(|&start| start == 0 || !soft(start - 1))
+        .find(|&start| end(start) >= row)
+        .unwrap_or(row);
+    let mut first = start;
+    while first > 0 && soft(first - 1) {
+        first -= 1;
+    }
+    (first, end(first).max(row))
+}
+
+fn opens_call(text: &str) -> bool {
+    let word = text
+        .trim_end()
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or_default();
+    let Some(at) = word.find('(') else {
+        return false;
+    };
+    let name = &word[..at];
+    name.starts_with(|ch: char| ch.is_ascii_uppercase())
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric())
+        && word.matches('(').count() > word.matches(')').count()
 }
 
 /// The OSC 8 hyperlink at a cell, spanning its neighbours on the row that
@@ -484,6 +544,37 @@ mod tests {
         );
         // Plain words and version numbers are not paths.
         assert!(kinds("hello world 1.2.3").is_empty());
+    }
+
+    #[test]
+    fn a_call_its_program_wrapped_joins_its_rows() {
+        let rows = [
+            "● Read(/tmp/a/compare/   ",
+            "       original-vs-now.png)",
+            "  ⎿  Read image",
+            "x",
+        ];
+        let text = |index: usize| rows[index].to_owned();
+        let hard = [false; 4];
+        assert_eq!(span(4, &hard, 0, text), (0, 1));
+        assert_eq!(span(4, &hard, 1, text), (0, 1));
+        assert_eq!(span(4, &hard, 2, text), (2, 2));
+
+        let plain = ["see /tmp/a/compare/", "pic.png"];
+        assert_eq!(
+            span(2, &[false; 2], 0, |index| plain[index].to_owned()),
+            (0, 0)
+        );
+        let closed = ["Read(/tmp/a.rs)", "next"];
+        assert_eq!(
+            span(2, &[false; 2], 1, |index| closed[index].to_owned()),
+            (1, 1)
+        );
+        let soft = ["Read(/tmp/a/very", "/long/", "name.png)"];
+        assert_eq!(
+            span(3, &[true, false, false], 1, |index| soft[index].to_owned()),
+            (0, 2)
+        );
     }
 
     #[test]
