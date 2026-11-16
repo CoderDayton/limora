@@ -2,6 +2,8 @@
 mod agent_hooks;
 mod assets;
 mod bench;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod clipboard;
 mod components;
 mod diff_view;
 pub mod editor;

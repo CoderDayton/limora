@@ -306,12 +306,26 @@ impl ImageView {
         let Load::Ready(loaded) = &self.load else {
             return;
         };
-        match loaded.encoded.clone() {
-            Some(image) => {
-                cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                self.flash("Image copied", cx);
-            }
-            None => self.flash("This format cannot be copied", cx),
+        let Some(image) = loaded.encoded.clone() else {
+            self.flash("This format cannot be copied", cx);
+            return;
+        };
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        cx.spawn(async move |this, cx| {
+            let copied = cx
+                .background_executor()
+                .spawn(async move { super::clipboard::copy_image(&image) })
+                .await;
+            let _ = this.update(cx, |this, cx| match copied {
+                Ok(()) => this.flash("Image copied", cx),
+                Err(_) => this.flash("The image could not be copied", cx),
+            });
+        })
+        .detach();
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        {
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            self.flash("Image copied", cx);
         }
     }
 

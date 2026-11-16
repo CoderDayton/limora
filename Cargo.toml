@@ -54,6 +54,7 @@ wayland-client = "0.31"
 x11rb = { version = "0.13", features = ["randr"] }
 # GPUI's X11 window id, to find the monitor it is on.
 raw-window-handle = "0.6"
+clipboard-rs = { version = "0.3.5", default-features = false, features = ["wayland"] }
 
 [dev-dependencies]
 tempfile = "3"
