@@ -2,8 +2,8 @@
 use super::Shell;
 use crate::desktop::{
     components::{
-        Steps, glyph, line, outlined, outlined_button, pill, segmented, slider as track, switch,
-        zpx,
+        Steps, glyph, line, menu, menu_option, meta, outlined, outlined_button, pill, segmented,
+        slider as track, switch, zpx,
     },
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
     theme::{
@@ -13,9 +13,14 @@ use crate::desktop::{
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, deferred, div,
     prelude::FluentBuilder, px,
 };
+
+const COMBO_FROM: usize = 8;
+const POPUP_WIDTH: f32 = 240.;
+const POPUP_ROWS: f32 = 7.5;
+const DIALOG_POPUP: usize = 4;
 
 fn id(key: &str, part: &str) -> SharedString {
     SharedString::from(format!("{key}-{part}"))
@@ -57,7 +62,6 @@ impl Shell {
     ) -> AnyElement {
         let changed =
             !matches!(item.control, Control::Action(_)) && self.settings.pref_changed(item);
-        let open = self.settings_ui.open_select == Some(item.key);
         let name = div()
             .flex()
             .items_center()
@@ -113,13 +117,6 @@ impl Shell {
                     ))
                     .child(div().flex_none().child(self.control(item, cx))),
             )
-            .when(open, |row| {
-                if let Control::Select(options) = item.control {
-                    row.child(self.select_options(item, options, cx))
-                } else {
-                    row
-                }
-            })
             .into_any_element()
     }
 
@@ -143,11 +140,30 @@ impl Shell {
     }
 
     fn select(&self, item: &'static Item, value: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Control::Select(options) = item.control else {
+            return div().into_any_element();
+        };
         let open = self.settings_ui.open_select == Some(item.key);
-        field(id(item.key, "select"), open)
+        let combo = options.len() >= COMBO_FROM;
+        let query = self
+            .settings_ui
+            .editing
+            .as_ref()
+            .filter(|(key, _)| open && combo && *key == item.key)
+            .map(|(_, draft)| draft.clone());
+        let typing = query.is_some();
+        let (text, tint) = match query.as_deref() {
+            Some("") => (value.to_owned(), token::text_faint()),
+            Some(typed) => (typed.to_owned(), token::text()),
+            None => (value.to_owned(), token::text()),
+        };
+        let trigger = field(id(item.key, "select"), open)
             .min_w(zpx(200.))
             .cursor_pointer()
-            .child(div().flex_1().truncate().child(value.to_owned()))
+            .child(div().flex_1().truncate().text_color(tint).child(text))
+            .when(typing, |field| {
+                field.child(div().w(px(1.5)).h(zpx(18.)).bg(Tone::Accent.solid()))
+            })
             .child(glyph(
                 if open {
                     icon::CHEVRON_UP
@@ -159,36 +175,80 @@ impl Shell {
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let ui = &mut this.settings_ui;
-                ui.open_select = (ui.open_select != Some(item.key)).then_some(item.key);
-                ui.editing = None;
+                let opening = ui.open_select != Some(item.key);
+                ui.open_select = opening.then_some(item.key);
+                ui.editing = (opening && combo).then(|| (item.key, String::new()));
                 cx.notify();
-            }))
+            }));
+        div()
+            .relative()
+            .child(trigger)
+            .when(open, |wrap| {
+                wrap.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top(zpx(space::S4 + 34.))
+                            .right_0()
+                            .child(self.select_popup(item, options, query.as_deref(), cx)),
+                    )
+                    .with_priority(DIALOG_POPUP),
+                )
+            })
             .into_any_element()
     }
 
-    /// An open dropdown's choices, under its row.
-    fn select_options(
+    fn select_popup(
         &self,
         item: &'static Item,
         options: &'static [&'static str],
+        query: Option<&str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let current = self.settings.pref(item);
-        div()
-            .pt(zpx(space::S10))
-            .flex()
-            .flex_wrap()
-            .justify_end()
-            .gap(zpx(space::S6))
-            .children(options.iter().map(|option| {
+        let shown = matches(options, query.unwrap_or_default());
+        menu(id(item.key, "menu"), POPUP_WIDTH)
+            .max_h(zpx(size::ROW * POPUP_ROWS))
+            .overflow_y_scroll()
+            .when(shown.is_empty(), |popup| {
+                popup.child(meta("No match").px(zpx(space::S10)))
+            })
+            .children(shown.into_iter().map(|option| {
                 let chosen = current.as_str() == Some(option);
-                pill(id(item.key, option), *option, chosen).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.settings_ui.open_select = None;
-                        this.change_pref(item, Some((*option).into()), window, cx);
-                    },
+                menu_option(id(item.key, option), option, chosen).on_click(cx.listener(
+                    move |this, _, window, cx| this.pick_option(item, option, window, cx),
                 ))
             }))
+    }
+
+    pub(super) fn pick_option(
+        &mut self,
+        item: &'static Item,
+        option: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_ui.open_select = None;
+        self.settings_ui.editing = None;
+        self.change_pref(item, Some(option.into()), window, cx);
+    }
+
+    pub(super) fn pick_first_match(
+        &mut self,
+        key: &str,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = catalog::item(key) else {
+            return;
+        };
+        let Control::Select(options) = item.control else {
+            return;
+        };
+        if let Some(first) = matches(options, query).first() {
+            self.pick_option(item, first, window, cx);
+        }
     }
 
     fn setting_text(
@@ -428,6 +488,17 @@ fn field(id: SharedString, active: bool) -> Stateful<Div> {
         .when(active, |field| field.border_color(token::focus()))
 }
 
+fn matches(options: &'static [&'static str], query: &str) -> Vec<&'static str> {
+    let needle = query.trim().to_lowercase();
+    let lowered = |option: &str| option.to_lowercase();
+    let (first, rest): (Vec<_>, Vec<_>) = options
+        .iter()
+        .copied()
+        .filter(|option| needle.is_empty() || lowered(option).contains(&needle))
+        .partition(|option| lowered(option).starts_with(&needle));
+    first.into_iter().chain(rest).collect()
+}
+
 fn band() -> Div {
     div()
         .border_t(line())
@@ -571,5 +642,16 @@ mod tests {
             unit: "px",
         };
         assert_eq!(shown(17.5, &half), "17.5 px");
+    }
+
+    #[test]
+    fn a_combo_lists_prefix_matches_first_and_all_with_no_query() {
+        const NAMES: &[&str] = &["Claude Code", "Codex", "OpenCode", "Qwen Code"];
+        assert_eq!(matches(NAMES, ""), NAMES);
+        assert_eq!(
+            matches(NAMES, " COD "),
+            ["Codex", "Claude Code", "OpenCode", "Qwen Code"]
+        );
+        assert!(matches(NAMES, "zzz").is_empty());
     }
 }

@@ -2,7 +2,7 @@
 //! Rows come from `settings_catalog`; their controls are in `settings_controls`.
 use super::Shell;
 use crate::desktop::{
-    components::{glyph, icon_button, line, zpx},
+    components::{dismiss_layer, glyph, icon_button, line, zpx},
     input::{self, shortcut_text},
     names, settings,
     settings_catalog::{self as catalog, CATEGORIES, Category, Control, Extra, Group, Item},
@@ -122,11 +122,16 @@ impl Shell {
         }
         if let Some((target, draft)) = self.settings_ui.editing.as_mut() {
             match key {
-                "escape" => self.settings_ui.editing = None,
+                "escape" => {
+                    self.settings_ui.editing = None;
+                    self.settings_ui.open_select = None;
+                }
                 "enter" => {
                     let (target, draft) = (*target, draft.clone());
                     self.settings_ui.editing = None;
-                    if let Some(item) = catalog::item(target) {
+                    if self.settings_ui.open_select == Some(target) {
+                        self.pick_first_match(target, &draft, window, cx);
+                    } else if let Some(item) = catalog::item(target) {
                         self.change_pref(item, Some(draft.into()), window, cx);
                     }
                 }
@@ -178,6 +183,16 @@ impl Shell {
             .text_size(zpx(size::SMALL))
             .child(self.settings_rail(cx))
             .child(self.settings_main(cx))
+            .when(self.settings_ui.open_select.is_some(), |window| {
+                let shell = cx.entity().downgrade();
+                window.child(dismiss_layer("select-backdrop", move |_, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.settings_ui.open_select = None;
+                        this.settings_ui.editing = None;
+                        cx.notify();
+                    });
+                }))
+            })
     }
 
     fn settings_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {

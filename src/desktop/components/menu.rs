@@ -151,6 +151,27 @@ pub(crate) fn menu_item(
         .child(text.into())
 }
 
+pub(crate) fn menu_option(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    chosen: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(zpx(size::ROW))
+        .px(zpx(space::S10))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(zpx(radius::MD))
+        .cursor_pointer()
+        .text_size(zpx(size::SMALL))
+        .text_color(token::text())
+        .when(chosen, |option| option.bg(token::selected()))
+        .hover(|option| option.bg(token::hover()))
+        .child(text.into())
+}
+
 /// A thin rule between groups of [`menu_item`]s.
 pub(crate) fn menu_separator() -> Div {
     div()
