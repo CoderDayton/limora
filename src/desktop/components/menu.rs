@@ -4,26 +4,74 @@ use crate::desktop::theme::{
     token::{self, Tone},
 };
 use gpui::{
-    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, Styled, Window, deferred, div, prelude::FluentBuilder as _,
+    AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation, SpringAnimationElement,
+    SpringConfig, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, deferred,
+    div, prelude::FluentBuilder as _,
 };
 use std::rc::Rc;
 
-/// A popup menu's panel; callers position it and add [`menu_item`]s.
-pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Stateful<Div> {
-    div()
-        .id(id)
+const POP: SpringConfig = SpringConfig::new(620., 50., 1.);
+const POP_RISE: f32 = 6.;
+
+pub(crate) struct Menu {
+    id: ElementId,
+    panel: Stateful<Div>,
+}
+
+pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
+    let id = id.into();
+    let panel = div()
+        .id(id.clone())
         .occlude()
         .w(zpx(width))
-        .p(zpx(space::S4))
+        .p(zpx(space::S6))
         .flex()
         .flex_col()
         .gap(zpx(space::S2))
-        .rounded(zpx(radius::LG))
+        .rounded(zpx(radius::XL))
         .bg(token::raised())
         .border(line())
-        .border_color(token::border())
-        .shadow_lg()
+        .border_color(token::border_subtle())
+        .shadow_lg();
+    Menu { id, panel }
+}
+
+impl Styled for Menu {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.panel.style()
+    }
+}
+
+impl InteractiveElement for Menu {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.panel.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Menu {}
+
+impl ParentElement for Menu {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.panel.extend(elements);
+    }
+}
+
+impl IntoElement for Menu {
+    type Element = SpringAnimationElement<Stateful<Div>>;
+
+    fn into_element(self) -> Self::Element {
+        let pop = ElementId::Name(format!("{}-pop", self.id).into());
+        self.panel.with_spring(
+            pop,
+            SpringAnimation::new(POP).to(true).from(false),
+            |panel, phase| {
+                panel
+                    .opacity(phase.0.clamp(0., 1.))
+                    .mt(zpx(-POP_RISE * (1. - phase.0)))
+            },
+        )
+    }
 }
 
 pub(crate) fn more_menu(
@@ -76,10 +124,10 @@ pub(crate) fn menu_item(
     text: impl Into<SharedString>,
     danger: bool,
 ) -> Stateful<Div> {
-    let tint = if danger {
-        Tone::Danger.solid()
+    let (tint, mark) = if danger {
+        (Tone::Danger.solid(), Tone::Danger.solid())
     } else {
-        token::text_secondary()
+        (token::text(), token::text_secondary())
     };
     div()
         .id(id)
@@ -88,7 +136,7 @@ pub(crate) fn menu_item(
         .flex()
         .items_center()
         .gap(zpx(space::S10))
-        .rounded(zpx(radius::SM))
+        .rounded(zpx(radius::MD))
         .cursor_pointer()
         .text_size(zpx(size::SMALL))
         .text_color(tint)
@@ -99,7 +147,7 @@ pub(crate) fn menu_item(
                 token::hover()
             })
         })
-        .child(glyph(icon, size::ICON_SMALL, tint))
+        .child(glyph(icon, size::ICON_SMALL, mark))
         .child(text.into())
 }
 
@@ -107,7 +155,6 @@ pub(crate) fn menu_item(
 pub(crate) fn menu_separator() -> Div {
     div()
         .my(zpx(space::S4))
-        .mx(zpx(space::S4))
         .h(line())
-        .bg(token::border())
+        .bg(token::border_subtle())
 }

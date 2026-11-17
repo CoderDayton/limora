@@ -156,7 +156,7 @@ impl Shell {
             .collect()
     }
 
-    pub(super) fn new_tab_agents(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn new_tab_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.new_tab_menu;
         div()
             .h_full()
@@ -164,10 +164,9 @@ impl Shell {
             .items_center()
             .relative()
             .child(
-                icon_button("new-tab-agents", icon::CHEVRON_DOWN)
-                    .compact()
+                icon_button("new-tab", icon::PLUS)
                     .toggled(open)
-                    .when(!open, |button| button.tooltip("New shell or agent"))
+                    .when(!open, |button| button.tooltip("New tab"))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_new_tab_menu(cx))),
             )
             .when(open, |anchor| {

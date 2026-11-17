@@ -4,7 +4,7 @@ use super::{
     rows::{Light, SpaceRow},
 };
 use crate::desktop::{
-    components::{chevron, glyph, hover_button, keyed, zpx},
+    components::{chevron, glyph, hover_button, icon_button, keyed, zpx},
     paths,
     theme::{
         icon, size, space,
@@ -128,6 +128,22 @@ impl Shell {
             menu_open,
         )
         .on_click(self.click(SidebarAction::ToggleSpaceMenu(space.path.clone()), cx))
+    }
+
+    pub(super) fn space_new_worktree(
+        &self,
+        space: &Space,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        space.common.as_ref()?;
+        let path = space.path.clone();
+        Some(
+            icon_button(keyed("space-new-worktree", &space.path), icon::PLUS)
+                .tooltip("Create new worktree")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_new_worktree(path.clone(), window, cx)
+                })),
+        )
     }
 
     pub(super) fn space_menu_at(
