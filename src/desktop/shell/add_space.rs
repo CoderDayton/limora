@@ -29,6 +29,7 @@ impl Shell {
     ) {
         if dialog == Dialog::Settings {
             self.reset_settings_ui();
+            self.look_for_agents(cx);
         }
         self.dialog = Some(dialog);
         self.launcher = false;
@@ -120,6 +121,8 @@ impl Shell {
             Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
             Dialog::Unsaved(files, _) => self.unsaved_dialog(files, cx).into_any_element(),
             Dialog::Running(programs, _) => self.running_dialog(programs, cx).into_any_element(),
+            Dialog::NewWorktree => self.new_worktree_dialog(cx).into_any_element(),
+            Dialog::RemoveWorktree => self.remove_worktree_dialog(cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

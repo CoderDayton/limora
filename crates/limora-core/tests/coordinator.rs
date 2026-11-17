@@ -49,6 +49,7 @@ impl Harness {
                 cwd: self.root.path().to_str().unwrap().into(),
                 size: Size::new(30, 6)?,
                 command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                typed: None,
             },
         )
     }
@@ -1509,6 +1510,28 @@ fn session_name(value: &Value) -> Result<(PathBuf, String)> {
         .context("name")?
         .to_owned();
     Ok((directory, name))
+}
+
+#[test]
+fn a_new_shell_types_its_command_at_the_first_prompt_and_stays_after_it() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let bin = fake_claude(root)?;
+    lc_in(root, &bin, &["restart"])?;
+    let started = limora_core::cli::start_typing(
+        root,
+        Some(root.to_path_buf()),
+        Size::new(100, 30)?,
+        vec!["/bin/sh".into()],
+        "echo typed-$((40 + 2)); exit_code=7\r".into(),
+    )?;
+    let (directory, name) = session_name(&started)?;
+    wait(|| Ok(screen_text(root, &name)?.contains("typed-42")))?;
+    lc_json(root, &["send", &name, "echo still-$exit_code"])?;
+    wait(|| Ok(screen_text(root, &name)?.contains("still-7")))?;
+    let process = &limora_core::core::worker::status(&directory)?["process"];
+    assert_eq!(process["command"], json!(["/bin/sh"]));
+    Ok(())
 }
 
 #[test]

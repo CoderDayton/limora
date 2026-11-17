@@ -1,5 +1,6 @@
 //! Optional native GPUI desktop, attached to the independent core.
 mod agent_hooks;
+mod agent_launch;
 mod assets;
 mod bench;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

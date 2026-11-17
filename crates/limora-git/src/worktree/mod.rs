@@ -1,6 +1,10 @@
+mod create;
 mod list;
+mod remove;
 
+pub use create::{Branches, branches, check_branch, create, folder, slug};
 pub use list::{belongs, identity, list, main_checkout};
+pub use remove::{Check, Removed, check, delete_branch, remove};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

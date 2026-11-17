@@ -54,6 +54,7 @@ pub(super) struct State {
     /// Per session, the newest finished agent report the user has seen
     /// (Unix milliseconds); a newer one is unread.
     pub seen: BTreeMap<String, u64>,
+    pub agent: Option<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -79,6 +80,7 @@ impl Default for State {
             unfolded: BTreeSet::new(),
             folded: BTreeSet::new(),
             seen: BTreeMap::new(),
+            agent: None,
             other: Map::new(),
         }
     }

@@ -27,6 +27,10 @@ pub(crate) fn toggle_pill(
     label: impl Into<SharedString>,
     on: bool,
 ) -> Stateful<Div> {
+    chip(id, on).child(label.into())
+}
+
+pub(crate) fn chip(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -45,7 +49,6 @@ pub(crate) fn toggle_pill(
         })
         .cursor_pointer()
         .hover(|pill| pill.bg(token::raised()))
-        .child(label.into())
 }
 
 pub(crate) fn pill(

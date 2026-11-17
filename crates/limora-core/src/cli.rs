@@ -130,7 +130,7 @@ enum Command {
         seed: Option<PathBuf>,
         #[arg(long, requires = "seed", default_value = "")]
         banner: String,
-        #[arg(long = "type", requires = "seed")]
+        #[arg(long = "type")]
         typed: Option<String>,
         #[arg(last = true)]
         command: Vec<String>,
@@ -337,12 +337,15 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
             typed,
             command,
         } => {
-            let seed = seed.map(|from| worker::Seed {
-                from,
-                banner,
+            let seed = seed.map(|from| worker::Seed { from, banner });
+            worker::run(
+                &directory,
+                &cwd,
+                Size::new(cols, rows)?,
+                command,
+                seed,
                 typed,
-            });
-            worker::run(&directory, &cwd, Size::new(cols, rows)?, command, seed)?
+            )?
         }
         Command::Recording(_) => unreachable!("handled before the root is known"),
     }
@@ -915,7 +918,61 @@ pub fn start_session(
     cwd: Option<PathBuf>,
     size: Size,
     request_id: Option<String>,
+    command: Vec<String>,
+) -> Result<Value> {
+    start_request(root, cwd, size, request_id, command, None)
+}
+
+#[cfg(unix)]
+pub fn start_typing(
+    root: &Path,
+    cwd: Option<PathBuf>,
+    size: Size,
+    command: Vec<String>,
+    typed: String,
+) -> Result<Value> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let first = start_request(
+        root,
+        cwd.clone(),
+        size,
+        Some(id.clone()),
+        command.clone(),
+        Some(typed.clone()),
+    );
+    match first {
+        Err(error) if older_core(&error) => {
+            let started = start_request(root, cwd, size, Some(id), command, None)?;
+            let directory = started["directory"]
+                .as_str()
+                .context("the start reply names the session's folder")?;
+            protocol::request(
+                Path::new(directory),
+                Request::Input {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    bytes: typed.into_bytes(),
+                },
+            )
+            .context("the session started but its command was not typed")?;
+            Ok(started)
+        }
+        other => other,
+    }
+}
+
+#[cfg(unix)]
+fn older_core(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("unknown field `typed`")
+}
+
+#[cfg(unix)]
+fn start_request(
+    root: &Path,
+    cwd: Option<PathBuf>,
+    size: Size,
+    request_id: Option<String>,
     mut command: Vec<String>,
+    typed: Option<String>,
 ) -> Result<Value> {
     let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let cwd = match cwd {
@@ -937,6 +994,7 @@ pub fn start_session(
                 .into(),
             size,
             command,
+            typed,
         },
     )
     .with_context(|| format!("start {id}; repeat with --request-id {id} if unsure it started"))
@@ -970,6 +1028,21 @@ pub fn print_json(value: &impl Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_core_without_typed_starts_is_told_apart_from_other_failures() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldStart {
+            command: Vec<String>,
+        }
+        let refused = serde_json::from_str::<OldStart>(r#"{"command":[],"typed":"x\r"}"#)
+            .map(|start| start.command.len())
+            .context("coordinator request");
+        assert!(older_core(&refused.unwrap_err()));
+        assert!(!older_core(&anyhow::anyhow!("/nope is not a folder")));
+    }
 
     fn entry(name: &str, title: &str, phase: &str, connected: bool) -> Recording {
         Recording {

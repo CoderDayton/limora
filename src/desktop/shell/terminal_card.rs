@@ -147,6 +147,7 @@ impl Shell {
                 cx,
                 |this, window, cx| this.new_tab(window, cx),
             )))
+            .child(self.new_tab_agents(cx))
             .child(drag_region(div().flex_1().h_full().on_drag_move(
                 cx.listener(|this, event, _, cx| this.drag_file_past_tabs(event, cx)),
             )))

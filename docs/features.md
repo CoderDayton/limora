@@ -26,6 +26,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 ## Agents
 
+- **Start one.** The tab strip's chevron, the empty pane and New worktree list the installed coding agents (16 known, found on your login shell's PATH); an agent starts typed into a new shell, with your extra arguments per agent. [Desktop](desktop.md#tabs)
 - **Status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab. [Desktop](desktop.md#agent-status)
 - **Alerts.** A chime when an agent finishes and another when it needs you, with a volume setting; an agent's report and its own bell or notification for the same moment alert once. [Desktop](desktop.md#agent-status)
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes. [Desktop](desktop.md#plan-usage)
@@ -35,6 +36,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 - **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. [Desktop](desktop.md#spaces)
 - **Sidebar layouts.** Cards, an outline tree, or a rail of space tiles with one space shown; all three draw the same worktree groups and tabs. [Desktop](desktop.md#spaces)
+- **Worktrees.** Ones made by an agent or in a terminal show under their space within a second. New worktree… makes one on a new or existing branch and opens a shell or an agent in it; Remove worktree… refuses uncommitted changes unless you choose to discard them, and keeps the branch unless asked. [Desktop](desktop.md#spaces)
 - **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
 - **Files.** The focused session's folder with git badges and file-type icons. [Desktop](desktop.md#files-and-the-status-bar)
 - **Inline images.** Kitty graphics in the terminal, including images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)

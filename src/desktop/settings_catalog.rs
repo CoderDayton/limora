@@ -195,6 +195,16 @@ const fn text(
     }
 }
 
+const fn agent_args(key: &'static str, label: &'static str) -> Item {
+    text(
+        key,
+        label,
+        "Typed after the program's name, as you would in a shell.",
+        "",
+        "--flag value",
+    )
+}
+
 const fn shortcut(key: &'static str, label: &'static str, default: &'static str) -> Item {
     Item {
         key,
@@ -1032,6 +1042,13 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "A worktree made outside Limora appears under its space, marked new. Off, it is added hidden.",
                         true,
                     ),
+                    text(
+                        "worktrees.folder",
+                        "New worktrees folder",
+                        "A new worktree goes in this folder, under the project's name and then the branch's.",
+                        "~/.limora/worktrees",
+                        "~/.limora/worktrees",
+                    ),
                 ],
             ),
             group(
@@ -1207,9 +1224,56 @@ pub(super) const CATEGORIES: &[Category] = &[
     },
     Category {
         name: "Agents",
-        blurb: "Recognising coding agents and telling you when they need you.",
+        blurb: "Starting and recognising coding agents, and telling you when they need you.",
         icon: icon::AGENT,
         groups: &[
+            group(
+                "Starting agents",
+                "Agents start in a new shell, typed at its first prompt, so quitting one leaves the shell. Only installed agents are listed.",
+                &[
+                    select(
+                        "agents.default",
+                        "Agent picked first",
+                        "Where an agent is picked, as in the New worktree dialog.",
+                        "Last used",
+                        &[
+                            "Last used",
+                            "Claude Code",
+                            "Codex",
+                            "OpenCode",
+                            "Gemini CLI",
+                            "Cursor Agent",
+                            "Copilot CLI",
+                            "Amp",
+                            "Droid",
+                            "Qwen Code",
+                            "Kimi",
+                            "Crush",
+                            "Goose",
+                            "Aider",
+                            "Hermes",
+                            "Pi",
+                            "omp",
+                        ],
+                    ),
+                    agent_args("agents.args.claude", "Claude Code arguments"),
+                    agent_args("agents.args.codex", "Codex arguments"),
+                    agent_args("agents.args.opencode", "OpenCode arguments"),
+                    agent_args("agents.args.gemini", "Gemini CLI arguments"),
+                    agent_args("agents.args.cursor", "Cursor Agent arguments"),
+                    agent_args("agents.args.copilot", "Copilot CLI arguments"),
+                    agent_args("agents.args.amp", "Amp arguments"),
+                    agent_args("agents.args.droid", "Droid arguments"),
+                    agent_args("agents.args.qwen", "Qwen Code arguments"),
+                    agent_args("agents.args.kimi", "Kimi arguments"),
+                    agent_args("agents.args.crush", "Crush arguments"),
+                    agent_args("agents.args.goose", "Goose arguments"),
+                    agent_args("agents.args.aider", "Aider arguments"),
+                    agent_args("agents.args.hermes", "Hermes arguments"),
+                    agent_args("agents.args.pi", "Pi arguments"),
+                    agent_args("agents.args.omp", "omp arguments"),
+                ],
+            ),
             group(
                 "Detection",
                 "",

@@ -5,6 +5,7 @@
 //! `sidebar`, `terminal_card`, `files`, and `status_bar`, with the
 //! `add_space` dialog over them).
 mod add_space;
+mod agent_picker;
 mod agents;
 mod display;
 mod empty_pane;
@@ -40,6 +41,7 @@ mod tabs;
 mod terminal_card;
 mod usage_bar;
 mod window_chrome;
+mod worktree;
 mod zoom;
 
 use super::components::InputState;
@@ -84,6 +86,8 @@ enum Dialog {
     Unsaved(Vec<String>, file_tabs::Closing),
     /// Stop these running programs, by name, as their pane or tab closes.
     Running(Vec<String>, file_tabs::Closing),
+    NewWorktree,
+    RemoveWorktree,
 }
 
 /// What an inline rename edits.
@@ -200,6 +204,11 @@ pub(super) struct Shell {
     cwd_seen: Option<PathBuf>,
     dialog: Option<Dialog>,
     space_edit: Option<space_edit::SpaceEdit>,
+    worktree_draft: Option<worktree::Draft>,
+    worktree_removal: Option<worktree::Removal>,
+    new_tab_menu: bool,
+    agents_probing: bool,
+    last_agent: Option<String>,
     settings_ui: settings_view::SettingsUi,
     dialog_focus: FocusHandle,
     /// The space whose menu is open.
@@ -479,6 +488,11 @@ impl Shell {
             sidebar_menu: false,
             row_hover: None,
             space_edit: None,
+            worktree_draft: None,
+            worktree_removal: None,
+            new_tab_menu: false,
+            agents_probing: false,
+            last_agent: saved.agent,
             settings_ui: settings_view::SettingsUi::default(),
             usage_detail: None,
             usage_focus: cx.focus_handle(),
@@ -529,6 +543,7 @@ impl Shell {
             unfolded: self.unfolded.iter().cloned().collect(),
             folded: self.folded.iter().cloned().collect(),
             seen: self.seen.clone().into_iter().collect(),
+            agent: self.last_agent.clone(),
             other: self.state_other.clone(),
         }
     }
@@ -577,6 +592,10 @@ impl Shell {
     /// Refresh the workspace periodically, and follow the window's monitor.
     fn watch(window: &mut Window, cx: &mut Context<Self>) {
         crate::desktop::bench::watch(window, cx);
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| this.look_for_agents(cx));
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             loop {
                 if this

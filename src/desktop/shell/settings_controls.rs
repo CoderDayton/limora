@@ -2,8 +2,8 @@
 use super::Shell;
 use crate::desktop::{
     components::{
-        SNAPPY, Steps, glyph, line, mix, outlined, outlined_button, pill, segmented,
-        slider as track, zpx,
+        Steps, glyph, line, outlined, outlined_button, pill, segmented, slider as track, switch,
+        zpx,
     },
     settings_catalog::{self as catalog, Control, Item, Range, SCHEMES},
     theme::{
@@ -12,9 +12,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 fn id(key: &str, part: &str) -> SharedString {
@@ -436,37 +436,14 @@ fn band() -> Div {
 }
 
 pub(super) fn toggle(item: &'static Item, on: bool, cx: &mut Context<Shell>) -> AnyElement {
-    let (off_fill, on_fill) = (token::raised(), Tone::Accent.solid());
-    let (off_knob, on_knob) = (token::text_muted(), token::app());
-    div()
-        .id(id(item.key, "toggle"))
-        .w(zpx(40.))
-        .h(zpx(22.))
-        .relative()
-        .rounded_full()
-        .cursor_pointer()
-        .border(line())
-        .border_color(token::border())
-        .on_click(cx.listener(move |this, _, window, cx| {
+    switch(
+        id(item.key, "toggle"),
+        on,
+        cx.listener(move |this, _, window, cx| {
             this.change_pref(item, Some((!on).into()), window, cx);
-        }))
-        .with_spring(
-            id(item.key, "toggle-fill"),
-            SpringAnimation::new(SNAPPY).to(on),
-            move |track, phase| {
-                let t = phase.0.clamp(0., 1.);
-                track.bg(mix(off_fill, on_fill, t)).child(
-                    div()
-                        .absolute()
-                        .top(zpx(2.))
-                        .left(zpx(2. + 18. * phase.0))
-                        .size(zpx(16.))
-                        .rounded_full()
-                        .bg(mix(off_knob, on_knob, t)),
-                )
-            },
-        )
-        .into_any_element()
+        }),
+    )
+    .into_any_element()
 }
 
 pub(super) fn choice(

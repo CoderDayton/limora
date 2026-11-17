@@ -45,6 +45,10 @@ impl Shell {
             .and_then(|index| self.snapshot.spaces.get(index))
             .map_or(0, super::sidebar::hidden_count);
         let unhide = path.to_path_buf();
+        let git = index
+            .and_then(|index| self.snapshot.spaces.get(index))
+            .is_some_and(|space| space.common.is_some());
+        let branch_off = path.to_path_buf();
         menu("space-menu", MENU_WIDTH)
             .child(
                 menu_item("space-edit", icon::PENCIL, "Edit", false).on_click(cx.listener(
@@ -70,6 +74,15 @@ impl Shell {
                     }),
                 ),
             )
+            .when(git, |menu| {
+                menu.child(
+                    menu_item("space-worktree", icon::BRANCH, "New worktree…", false).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.show_new_worktree(branch_off.clone(), window, cx)
+                        }),
+                    ),
+                )
+            })
             .when(hidden > 0, |menu| {
                 let label = format!("Show hidden worktrees ({hidden})");
                 menu.child(

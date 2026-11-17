@@ -339,6 +339,7 @@ fn start(
     cwd: String,
     size: crate::terminal::Size,
     command: Vec<String>,
+    typed: Option<String>,
 ) -> Result<Value> {
     let request_id = uuid::Uuid::parse_str(&request_id)?.to_string();
     alone(state, &request_id, || {
@@ -347,7 +348,14 @@ fn start(
             return reused(&path);
         }
         let _place = Reservation::take(state, &request_id)?;
-        worker::launch(&path, Path::new(&cwd), size, command, None)
+        worker::launch(
+            &path,
+            Path::new(&cwd),
+            size,
+            command,
+            None,
+            typed.as_deref(),
+        )
     })
 }
 
@@ -484,9 +492,9 @@ fn revive_alone(
     let seed = worker::Seed {
         from: old.to_path_buf(),
         banner: plan.banner,
-        typed: plan.typed,
     };
-    let mut receipt = worker::launch(&path, &plan.cwd, size, plan.command, Some(&seed))?;
+    let typed = plan.typed.as_deref();
+    let mut receipt = worker::launch(&path, &plan.cwd, size, plan.command, Some(&seed), typed)?;
     mark_replaced(&mut previous, process, id)?;
     receipt["revived_from"] = json!(name);
     Ok(receipt)
@@ -566,9 +574,10 @@ async fn handle(
             cwd,
             size,
             command,
+            typed,
         } => {
             on_state(state, move |state| {
-                start(state, request_id, cwd, size, command)
+                start(state, request_id, cwd, size, command, typed)
             })
             .await?
         }

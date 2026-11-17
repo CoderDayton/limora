@@ -28,6 +28,8 @@ pub enum Request {
         cwd: String,
         size: Size,
         command: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        typed: Option<String>,
     },
     /// Continue a session whose worker is gone in a new one.
     Revive {

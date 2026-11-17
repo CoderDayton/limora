@@ -13,6 +13,18 @@ pub(super) fn tilde(path: &Path) -> String {
     }
 }
 
+pub(super) fn expand(text: &str) -> PathBuf {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    match text.strip_prefix('~') {
+        Some("") => home().unwrap_or_else(|| PathBuf::from(text)),
+        Some(rest) if rest.starts_with('/') => match home() {
+            Some(home) => home.join(rest.trim_start_matches('/')),
+            None => PathBuf::from(text),
+        },
+        _ => PathBuf::from(text),
+    }
+}
+
 /// Fit a `/`-separated path into `max` characters, keeping its first part and
 /// as many trailing folders as fit: `~/Documents/code/limora` → `~/…/limora`.
 /// A last folder too long on its own keeps its end: `…ry-long-name`.
@@ -41,7 +53,18 @@ pub(super) fn shorten(path: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::shorten;
+    use super::{expand, shorten};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_leading_tilde_is_home_and_nothing_else_changes() {
+        let home = PathBuf::from(std::env::var_os("HOME").expect("HOME is set"));
+        assert_eq!(expand("~"), home);
+        assert_eq!(expand("~/a/b"), home.join("a/b"));
+        assert_eq!(expand("~other/a"), PathBuf::from("~other/a"));
+        assert_eq!(expand("/srv/w"), PathBuf::from("/srv/w"));
+        assert_eq!(expand("rel/~"), PathBuf::from("rel/~"));
+    }
 
     #[test]
     fn short_paths_are_kept_whole() {

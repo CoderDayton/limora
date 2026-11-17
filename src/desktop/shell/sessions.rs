@@ -500,25 +500,29 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let space = self.space_path.clone();
-        self.start_session(Some(folder), space, Place::Tab(beside), window, cx);
+        self.start_typed(Some(folder), space, Place::Tab(beside), None, window, cx);
     }
 
     /// Start a session in the focused space: in a new tab, or beside the
     /// focused pane along `split`.
     fn new_session(&mut self, split: Option<Axis>, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self
-            .current_space()
-            .map(|space| space.path.clone())
-            .or_else(|| self.snapshot.cwd.clone());
+        let cwd = self.space_cwd();
         let place = split.map_or(Place::Tab(None), Place::Split);
-        self.start_session(cwd, None, place, window, cx);
+        self.start_typed(cwd, None, place, None, window, cx);
     }
 
-    fn start_session(
+    pub(super) fn space_cwd(&self) -> Option<PathBuf> {
+        self.current_space()
+            .map(|space| space.path.clone())
+            .or_else(|| self.snapshot.cwd.clone())
+    }
+
+    pub(super) fn start_typed(
         &mut self,
         cwd: Option<PathBuf>,
         space: Option<PathBuf>,
         place: Place,
+        typed: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -553,7 +557,12 @@ impl Shell {
                         Some(size) => size,
                         None => crate::terminal::Size::new(80, 24)?,
                     };
-                    crate::app::start_session(&root, cwd, size, None, Vec::new())
+                    match typed {
+                        Some(typed) => {
+                            limora_core::cli::start_typing(&root, cwd, size, Vec::new(), typed)
+                        }
+                        None => crate::app::start_session(&root, cwd, size, None, Vec::new()),
+                    }
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match started {
@@ -780,7 +789,7 @@ impl Shell {
 }
 
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     Tab(Option<(u64, bool)>),
     Split(Axis),
 }

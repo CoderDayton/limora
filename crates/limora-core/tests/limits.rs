@@ -49,6 +49,7 @@ impl Core {
                 cwd: self.root.path().to_str().unwrap().into(),
                 size: Size::new(30, 6)?,
                 command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                typed: None,
             },
         )
     }

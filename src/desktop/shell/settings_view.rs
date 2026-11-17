@@ -357,6 +357,7 @@ impl Shell {
                 group
                     .items
                     .iter()
+                    .filter(|item| self.shows_setting(item))
                     .map(|item| self.setting_row(item, None, cx)),
             )
             .into_any_element()
@@ -371,6 +372,7 @@ impl Shell {
             .children(
                 found
                     .iter()
+                    .filter(|(_, item)| self.shows_setting(item))
                     .map(|(category, item)| self.setting_row(item, Some(category.name), cx)),
             )
             .into_any_element()

@@ -1,3 +1,4 @@
+mod cli;
 mod delta;
 pub mod diff;
 mod filter;
@@ -13,6 +14,7 @@ mod fixture;
 #[cfg(test)]
 mod scenarios;
 
+pub use cli::Error;
 pub use repo::toplevel;
 pub use status::{Badge, Git, status};
 pub use summary::{Summary, summary};

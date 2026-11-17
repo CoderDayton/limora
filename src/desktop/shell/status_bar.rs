@@ -80,6 +80,7 @@ impl Shell {
         self.tab_menu = None;
         self.session_menu = None;
         self.worktree_menu = None;
+        self.new_tab_menu = false;
         self.close_status_menus();
         self.help_menu = false;
         self.sidebar_menu = false;

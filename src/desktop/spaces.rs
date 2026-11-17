@@ -121,6 +121,24 @@ impl Saved {
         shown
     }
 
+    pub fn created(&mut self, path: PathBuf, id: String) {
+        if self.worktree(&path).is_none() {
+            self.worktrees.push(SavedWorktree::new(path.clone(), id));
+        }
+        for worktree in self.worktrees.iter_mut().filter(|w| w.path == path) {
+            worktree.created_here = true;
+            worktree.hidden = false;
+            worktree.new = false;
+            worktree.gone = false;
+        }
+    }
+
+    pub fn removed(&mut self, path: &Path) {
+        if !self.path.starts_with(path) {
+            self.worktrees.retain(|worktree| worktree.path != path);
+        }
+    }
+
     pub fn retire(&mut self, listed: &[PathBuf], present: impl Fn(&Path) -> bool) {
         for worktree in &mut self.worktrees {
             if !listed.contains(&worktree.path) && worktree.path != self.path {
@@ -526,6 +544,37 @@ mod tests {
         assert_eq!(space.show_hidden(), 2);
         assert_eq!(space.show_hidden(), 0);
         assert!(space.worktrees.iter().all(|w| !w.hidden));
+    }
+
+    #[test]
+    fn a_worktree_made_here_is_shown_at_once_and_forgotten_when_removed() {
+        let id = |path: &Path| path.display().to_string();
+        let mut space = Saved::new(PathBuf::from("/p"));
+        space.remember(&[PathBuf::from("/p")], false, id);
+        space.remember(&[PathBuf::from("/p"), PathBuf::from("/w/old")], false, id);
+        assert!(
+            space
+                .worktree(Path::new("/w/old"))
+                .is_some_and(|w| w.hidden)
+        );
+        space.created(PathBuf::from("/w/new"), "n".into());
+        space.created(PathBuf::from("/w/old"), "ignored".into());
+        for path in ["/w/new", "/w/old"] {
+            let made = space.worktree(Path::new(path)).expect("saved");
+            assert!(made.created_here && !made.hidden && !made.new, "{path}");
+        }
+        assert_eq!(
+            space.worktree(Path::new("/w/new")).map(|w| w.id.as_str()),
+            Some("n")
+        );
+        assert_eq!(
+            space.worktree(Path::new("/w/old")).map(|w| w.id.as_str()),
+            Some("/w/old")
+        );
+        space.removed(Path::new("/w/new"));
+        space.removed(Path::new("/p"));
+        let left: Vec<_> = space.worktrees.iter().map(|w| w.path.clone()).collect();
+        assert_eq!(left, [PathBuf::from("/p"), PathBuf::from("/w/old")]);
     }
 
     #[test]

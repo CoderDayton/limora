@@ -1,8 +1,6 @@
-//! The pane with no tab open: an empty state and a start button. The button's
-//! menu picks what to run; only the default shell exists so far.
 use super::Shell;
 use crate::desktop::{
-    components::{dismiss_layer, empty, glyph, keep_focus, line, meta, zpx},
+    components::{dismiss_layer, empty, glyph, keep_focus, label, line, menu_separator, meta, zpx},
     paths,
     theme::{
         icon, radius, size, space,
@@ -129,6 +127,7 @@ impl Shell {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.launcher = !this.launcher;
+                        this.look_for_agents(cx);
                         cx.notify();
                     })),
             )
@@ -165,16 +164,9 @@ impl Shell {
                     this.new_tab(window, cx);
                 })),
             )
-            .child(
-                choice(
-                    "start-agent",
-                    icon::AGENT,
-                    token::text_faint(),
-                    "Coding agent".into(),
-                    "Coming soon",
-                )
-                .text_color(token::text_faint()),
-            )
+            .child(menu_separator())
+            .child(label("AGENTS").px(zpx(space::S10)).py(zpx(space::S4)))
+            .children(self.agent_list("start-agent", cx))
     }
 }
 

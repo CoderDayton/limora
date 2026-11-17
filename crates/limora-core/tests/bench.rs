@@ -72,6 +72,7 @@ impl Harness {
                 cwd: self.root.path().to_str().unwrap().into(),
                 size: Size::new(120, 30)?,
                 command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                typed: None,
             },
         )
     }

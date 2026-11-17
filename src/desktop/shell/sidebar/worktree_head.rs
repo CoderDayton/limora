@@ -1,6 +1,8 @@
 use super::{super::Shell, EMPTY_ROW, SidebarAction};
 use crate::desktop::{
-    components::{Glow, glyph, hover_button, keyed, menu, menu_item, meta, new_mark, zpx},
+    components::{
+        Glow, glyph, hover_button, keyed, menu, menu_item, menu_separator, meta, new_mark, zpx,
+    },
     spaces as store,
     theme::{
         icon, radius, size, space,
@@ -152,18 +154,28 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (space, worktree) = (space.to_path_buf(), worktree.to_path_buf());
-        menu("worktree-menu", MENU_WIDTH).child(
-            menu_item("worktree-hide", icon::HIDE, "Hide worktree", false).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.change_worktrees(&space, |saved| {
-                        saved.hide(&worktree);
-                    });
-                    this.worktree_menu = None;
-                    cx.notify();
-                    this.refresh_sessions(cx);
-                },
-            )),
-        )
+        let (owner, target) = (space.clone(), worktree.clone());
+        menu("worktree-menu", MENU_WIDTH)
+            .child(
+                menu_item("worktree-hide", icon::HIDE, "Hide worktree", false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.change_worktrees(&space, |saved| {
+                            saved.hide(&worktree);
+                        });
+                        this.worktree_menu = None;
+                        cx.notify();
+                        this.refresh_sessions(cx);
+                    }),
+                ),
+            )
+            .child(menu_separator())
+            .child(
+                menu_item("worktree-remove", icon::TRASH, "Remove worktree…", true).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.show_remove_worktree(owner.clone(), target.clone(), window, cx)
+                    }),
+                ),
+            )
     }
 
     pub(in crate::desktop::shell) fn show_hidden_worktrees(

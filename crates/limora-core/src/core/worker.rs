@@ -188,8 +188,6 @@ pub struct Seed {
     pub from: PathBuf,
     /// Printed under the earlier history.
     pub banner: String,
-    /// Typed into the program once it is ready.
-    pub typed: Option<String>,
 }
 
 /// Create a private session directory and wait for the detached worker's
@@ -200,6 +198,7 @@ pub fn launch(
     size: Size,
     mut command: Vec<String>,
     seed: Option<&Seed>,
+    typed: Option<&str>,
 ) -> Result<Value> {
     size.validate()?;
     let cwd = cwd.canonicalize().context("resolve working directory")?;
@@ -209,7 +208,7 @@ pub fn launch(
     }
     ensure!(!command[0].is_empty(), "empty command");
     ensure!(
-        serde_json::to_vec(&(&cwd, &command, seed))?.len() <= limits().worker_config,
+        serde_json::to_vec(&(&cwd, &command, seed, typed))?.len() <= limits().worker_config,
         "worker command and directory exceed the {}-byte control-message budget (raise worker_config in core.json)",
         limits().worker_config
     );
@@ -245,9 +244,9 @@ pub fn launch(
     if let Some(seed) = seed {
         worker.arg("--seed").arg(&seed.from);
         worker.arg("--banner").arg(&seed.banner);
-        if let Some(typed) = &seed.typed {
-            worker.arg("--type").arg(typed);
-        }
+    }
+    if let Some(typed) = typed {
+        worker.arg("--type").arg(typed);
     }
     let mut child = worker
         .arg("--")
@@ -312,6 +311,7 @@ pub fn run(
     size: Size,
     command: Vec<String>,
     seed: Option<Seed>,
+    typed: Option<String>,
 ) -> Result<()> {
     #[cfg(target_os = "linux")]
     let _ = nix::sys::prctl::set_name(c"lc-worker");
@@ -347,7 +347,7 @@ pub fn run(
         agent: None,
     };
     session.set_runtime(&runtime)?;
-    let typed = seed.and_then(|seed| seed.typed).map(String::into_bytes);
+    let typed = typed.map(String::into_bytes);
     let result = run_inner(directory, &mut session, &mut runtime, size, typed);
     if let Err(error) = &result {
         runtime.phase = "failed".into();
