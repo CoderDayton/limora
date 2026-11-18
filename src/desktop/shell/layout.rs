@@ -149,6 +149,7 @@ impl Render for Shell {
         {
             self.tab_menu = None;
         }
+        self.drop_hidden_file_edit(window, cx);
         if self
             .session_menu
             .as_ref()
@@ -207,6 +208,7 @@ impl Render for Shell {
                     || self.tab_menu.is_some()
                     || self.session_menu.is_some()
                     || self.worktree_menu.is_some()
+                    || self.file_menu.is_some()
                     || self.new_tab_menu
                     || self.usage_open
                     || self.server_open
@@ -222,6 +224,17 @@ impl Render for Shell {
                             .position(open.at)
                             .snap_to_window_with_margin(gpui::px(8.))
                             .child(self.tab_menu_popup(open.tab, cx)),
+                    )
+                    .with_priority(2),
+                )
+            })
+            .when_some(self.file_menu.clone(), |shell, open| {
+                shell.child(
+                    deferred(
+                        gpui::anchored()
+                            .position(open.at)
+                            .snap_to_window_with_margin(gpui::px(8.))
+                            .child(self.file_menu_popup(&open, cx)),
                     )
                     .with_priority(2),
                 )

@@ -24,6 +24,12 @@ use std::path::PathBuf;
 
 const MENU_WIDTH: f32 = 268.;
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Entry(usize),
+    New(usize),
+}
+
 type MenuAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// The colour of a file's git letter.
@@ -147,13 +153,19 @@ impl Shell {
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .filter_map(|at| shown.get(at).copied())
-                    .filter_map(|index| {
-                        let entry = this.snapshot.files.get(index)?.clone();
+                    .filter_map(|slot| {
+                        let row = match slot {
+                            Slot::Entry(index) => {
+                                let entry = this.snapshot.files.get(index)?.clone();
+                                this.file_row(index, &entry, cx)
+                            }
+                            Slot::New(depth) => this.new_entry_row(depth, cx),
+                        };
                         Some(
                             div()
                                 .w_full()
                                 .px(zpx(space::S6))
-                                .child(this.file_row(index, &entry, cx))
+                                .child(row)
                                 .into_any_element(),
                         )
                     })
@@ -167,12 +179,14 @@ impl Shell {
             .child(self.files_header(window, cx))
             .child(self.files_tabs(cx))
             .child(self.files_heading(cx))
+            .children(tree.then(|| self.files_notice()).flatten())
             .child(
                 div()
                     .id("file-tree")
                     .flex_1()
                     .min_h_0()
                     .pt(zpx(space::S6))
+                    .when(tree, |list| self.tree_drop_area(list, cx))
                     .when(!tree, |list| {
                         list.pb(zpx(space::S10)).overflow_y_scroll().children(rows)
                     })
@@ -605,7 +619,36 @@ impl Shell {
             .into_any_element()
     }
 
-    fn shown_files(&self) -> Vec<usize> {
+    fn shown_files(&self) -> Vec<Slot> {
+        let mut shown: Vec<Slot> = self.listed_files().into_iter().map(Slot::Entry).collect();
+        let Some((parent, _)) = self.new_entry_under() else {
+            return shown;
+        };
+        if self.cwd().as_ref() == Some(&parent) {
+            shown.insert(0, Slot::New(0));
+            return shown;
+        }
+        let found = shown.iter().position(|slot| match slot {
+            Slot::Entry(index) => self.snapshot.files[*index].path == parent,
+            Slot::New(_) => false,
+        });
+        if let Some(at) = found
+            && let Slot::Entry(index) = shown[at]
+        {
+            shown.insert(at + 1, Slot::New(self.snapshot.files[index].depth + 1));
+        }
+        shown
+    }
+
+    pub(super) fn reveal_new_entry(&self) {
+        let shown = self.shown_files();
+        if let Some(at) = shown.iter().position(|slot| matches!(slot, Slot::New(_))) {
+            self.files_scroll
+                .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+        }
+    }
+
+    fn listed_files(&self) -> Vec<usize> {
         let hidden = self.settings.flag("files.hidden");
         let mut skip_below: Option<usize> = None;
         let mut shown = Vec::new();
@@ -624,6 +667,7 @@ impl Shell {
     }
 
     fn file_row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let editing = self.editing_entry(&entry.path);
         let dim = entry.ignored && self.settings.flag("files.dim_ignored");
         let tint = if dim {
             token::text_faint()
@@ -678,15 +722,24 @@ impl Shell {
             } else {
                 crate::desktop::components::file_glyph(&entry.path, size::ICON, dim)
             })
-            .child(
-                div()
+            .child(match editing {
+                true => self
+                    .file_edit_input(cx)
+                    .map(IntoElement::into_any_element)
+                    .unwrap_or_else(|| div().into_any_element()),
+                false => div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .when(dim, |name| name.italic())
-                    .child(entry.name.clone()),
-            )
+                    .child(entry.name.clone())
+                    .into_any_element(),
+            })
             .children(badge);
+        let row = self.row_targets(row, entry, cx);
+        if editing {
+            return row.into_any_element();
+        }
         // Any row drags out its path, to drop on a terminal.
         let row = row.on_drag(
             DraggedFile {
@@ -716,5 +769,88 @@ impl Shell {
                 }))
                 .into_any_element()
         }
+    }
+
+    fn row_targets(
+        &self,
+        row: gpui::Stateful<Div>,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let target = if entry.directory {
+            entry.path.clone()
+        } else {
+            entry.path.parent().map(PathBuf::from).unwrap_or_default()
+        };
+        let (path, directory) = (entry.path.clone(), entry.directory);
+        row.drag_over::<DraggedFile>(|row, _, _, _| row.bg(token::selected()))
+            .on_drop(cx.listener(move |this, file: &DraggedFile, _, cx| {
+                this.drop_into(file, target.clone(), cx)
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_file_menu(path.clone(), directory, false, event.position, cx)
+                }),
+            )
+    }
+
+    fn tree_drop_area(
+        &self,
+        list: gpui::Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let Some(root) = self.cwd() else {
+            return list;
+        };
+        let menu_root = root.clone();
+        list.on_drop(cx.listener(move |this, file: &DraggedFile, _, cx| {
+            this.drop_into(file, root.clone(), cx)
+        }))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.open_file_menu(menu_root.clone(), true, true, event.position, cx)
+            }),
+        )
+    }
+
+    fn new_entry_row(&self, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let folder = self.new_entry_under().is_some_and(|(_, folder)| folder);
+        div()
+            .id("file-new-entry")
+            .h(zpx(size::ROW - 2.))
+            .w_full()
+            .pl(zpx(10. + depth as f32 * size::INDENT))
+            .pr(zpx(space::S6))
+            .flex()
+            .items_center()
+            .gap(zpx(space::S6))
+            .text_size(zpx(size::SMALL - 1.))
+            .child(div().w(zpx(size::ICON_SMALL)).flex_none())
+            .child(glyph(
+                if folder { icon::FOLDER } else { icon::FILE },
+                size::ICON,
+                token::text_muted(),
+            ))
+            .children(self.file_edit_input(cx))
+            .into_any_element()
+    }
+
+    fn files_notice(&self) -> Option<impl IntoElement> {
+        let error = self.file_edit_error()?;
+        Some(
+            div()
+                .mx(zpx(space::S12))
+                .mt(zpx(space::S6))
+                .px(zpx(space::S10))
+                .py(zpx(space::S6))
+                .rounded(zpx(size::CONTROL_RADIUS))
+                .bg(Tone::Danger.tint())
+                .text_size(zpx(size::SMALL - 1.))
+                .text_color(Tone::Danger.solid())
+                .child(error),
+        )
     }
 }

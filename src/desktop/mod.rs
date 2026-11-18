@@ -9,6 +9,7 @@ mod components;
 mod diff_view;
 pub mod editor;
 mod file_drag;
+mod file_ops;
 mod file_search;
 mod file_view;
 mod fonts;

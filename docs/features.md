@@ -38,7 +38,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Sidebar layouts.** Cards, an outline tree, or a rail of space tiles with one space shown; all three draw the same worktree groups and tabs. [Desktop](desktop.md#spaces)
 - **Worktrees.** Ones made by an agent or in a terminal show under their space within a second. New worktree… makes one on a new or existing branch and opens a shell or an agent in it; Remove worktree… refuses uncommitted changes unless you choose to discard them, and keeps the branch unless asked. [Desktop](desktop.md#spaces)
 - **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
-- **Files.** The focused session's folder with git badges and file-type icons. [Desktop](desktop.md#files-and-the-status-bar)
+- **Files.** The focused session's folder with git badges and file-type icons; right-click to create, rename, duplicate or trash, and drag rows to move them between folders. [Desktop](desktop.md#files-and-the-status-bar)
 - **Inline images.** Kitty graphics in the terminal, including images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)
 - **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation. [Desktop](desktop.md#images)
 - **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%. [Desktop](desktop.md#zoom-and-default-size)

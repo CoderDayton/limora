@@ -10,6 +10,7 @@ mod agents;
 mod display;
 mod empty_pane;
 mod file_drop;
+mod file_menu;
 mod file_tabs;
 mod files;
 mod find;
@@ -88,6 +89,7 @@ enum Dialog {
     Running(Vec<String>, file_tabs::Closing),
     NewWorktree,
     RemoveWorktree,
+    DeleteFile(PathBuf),
 }
 
 /// What an inline rename edits.
@@ -214,6 +216,9 @@ pub(super) struct Shell {
     /// The space whose menu is open.
     space_menu: Option<PathBuf>,
     files_menu: bool,
+    file_menu: Option<file_menu::FileMenu>,
+    file_edit: Option<file_menu::FileEdit>,
+    files_error: Option<String>,
     history_input: Entity<InputState>,
     _history_changes: Subscription,
     history_search: bool,
@@ -434,6 +439,9 @@ impl Shell {
             dialog_focus: cx.focus_handle(),
             space_menu: None,
             files_menu: false,
+            file_menu: None,
+            file_edit: None,
+            files_error: None,
             history_input,
             _history_changes: history_changes,
             history_search: false,

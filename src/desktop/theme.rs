@@ -323,6 +323,9 @@ pub mod icon {
     pub const PENCIL: &str = "hugeicons/pencil-edit-01.svg";
     pub const TRASH: &str = "hugeicons/delete-02.svg";
     pub const COPY: &str = "hugeicons/copy-01.svg";
+    pub const FILE_ADD: &str = "hugeicons/file-add.svg";
+    pub const FOLDER_ADD: &str = "hugeicons/folder-add.svg";
+    pub const DUPLICATE: &str = "hugeicons/file-duplicate.svg";
     pub const ARROW_UP: &str = "hugeicons/arrow-up-02.svg";
     pub const ARROW_DOWN: &str = "hugeicons/arrow-down-02.svg";
     pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
@@ -376,6 +379,9 @@ mod tests {
             icon::OPEN,
             icon::REVEAL,
             icon::FOLDER_OPEN,
+            icon::FILE_ADD,
+            icon::FOLDER_ADD,
+            icon::DUPLICATE,
         ];
         for path in named {
             let found = super::super::assets::Assets

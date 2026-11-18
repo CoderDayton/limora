@@ -123,6 +123,7 @@ impl Shell {
             Dialog::Running(programs, _) => self.running_dialog(programs, cx).into_any_element(),
             Dialog::NewWorktree => self.new_worktree_dialog(cx).into_any_element(),
             Dialog::RemoveWorktree => self.remove_worktree_dialog(cx).into_any_element(),
+            Dialog::DeleteFile(path) => self.delete_file_dialog(path, cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")
