@@ -24,6 +24,10 @@ pub const APP: u32 = 0x131417;
 pub const PANE: u32 = 0x18191c;
 pub const BACKDROP: u32 = DEFAULT_BACKGROUND;
 pub const RAISED: u32 = 0x232429;
+pub const MENU_GROUND: u32 = 0x0e0f12;
+pub const MENU_CARD: u32 = 0x17181c;
+pub const MENU_RULE: u32 = 0x202127;
+pub const MENU_HOVER: u32 = 0x25262d;
 /// A notch brighter than it would be at 1.5px, since borders are now 1px.
 pub const BORDER: u32 = 0x34353c;
 pub const TEXT: u32 = 0xeaeaec;

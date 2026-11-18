@@ -2,7 +2,7 @@
 //! with each signed-in provider's limits.
 use super::{Shell, status_bar::status_button};
 use crate::desktop::{
-    components::{glyph, line, menu_separator, meta, meter, zpx},
+    components::{glyph, line, menu, meta, meter, zpx},
     programs,
     theme::{
         self, icon, radius, size, space,
@@ -189,25 +189,13 @@ impl Shell {
                     ago if ago < 60_000 => "updated just now".to_owned(),
                     ago => format!("updated {} ago", usage::span(ago)),
                 });
-        div()
-            .id("usage-popover")
-            .occlude()
+        menu("usage-popover", POPOVER_WIDTH)
             .track_focus(&self.usage_focus)
             .on_key_down(cx.listener(Self::usage_key))
-            .w(zpx(POPOVER_WIDTH))
-            .p(zpx(space::S6))
-            .flex()
-            .flex_col()
-            .gap(zpx(space::S4))
-            .rounded(zpx(radius::XL))
-            .bg(token::raised())
-            .border(line())
-            .border_color(token::border())
-            .shadow_lg()
             .font_family(theme::SANS)
             .text_size(zpx(size::SMALL))
             .text_color(token::text())
-            .child(
+            .label(
                 div()
                     .pl(zpx(space::S10))
                     .pt(zpx(space::S4))
@@ -218,7 +206,6 @@ impl Shell {
                     .children(updated.map(meta))
                     .child(self.refresh_button("usage-popover-refresh", cx)),
             )
-            .child(menu_separator())
             .children({
                 let mut rows = Vec::with_capacity(self.usage.len());
                 for (index, read) in self.usage.iter().enumerate() {

@@ -1,6 +1,6 @@
 use super::{
-    ACCENT, APP, BACKDROP, BORDER, CHROME, DANGER, FAINT, MUTED, OK, PANE, RAISED, RECOVERED,
-    SELECTION, SUBTLE, TEXT, WARM, WARN, color,
+    ACCENT, APP, BACKDROP, BORDER, CHROME, DANGER, FAINT, MENU_CARD, MENU_GROUND, MENU_HOVER,
+    MENU_RULE, MUTED, OK, PANE, RAISED, RECOVERED, SELECTION, SUBTLE, TEXT, WARM, WARN, color,
 };
 use gpui::Hsla;
 
@@ -22,6 +22,22 @@ pub fn backdrop() -> Hsla {
 
 pub fn raised() -> Hsla {
     color(RAISED)
+}
+
+pub fn menu_ground() -> Hsla {
+    color(MENU_GROUND)
+}
+
+pub fn menu_card() -> Hsla {
+    color(MENU_CARD)
+}
+
+pub fn menu_rule() -> Hsla {
+    color(MENU_RULE)
+}
+
+pub fn menu_hover() -> Hsla {
+    color(MENU_HOVER)
 }
 
 pub fn scrim() -> Hsla {

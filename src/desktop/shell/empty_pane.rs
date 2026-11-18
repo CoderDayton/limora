@@ -1,6 +1,6 @@
 use super::Shell;
 use crate::desktop::{
-    components::{dismiss_layer, empty, glyph, keep_focus, label, line, menu_separator, meta, zpx},
+    components::{dismiss_layer, empty, glyph, keep_focus, label, line, menu, meta, zpx},
     paths,
     theme::{
         icon, radius, size, space,
@@ -134,21 +134,10 @@ impl Shell {
     }
 
     fn start_menu(&self, shell: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        keep_focus(div())
-            .occlude()
+        keep_focus(menu("start-menu", MENU_WIDTH))
             .absolute()
             .top(zpx(size::ROW + 4. + MENU_GAP))
             .left_0()
-            .w(zpx(MENU_WIDTH))
-            .p(zpx(space::S6))
-            .flex()
-            .flex_col()
-            .gap(zpx(space::S2))
-            .rounded(zpx(radius::LG))
-            .bg(token::raised())
-            .border(line())
-            .border_color(token::border())
-            .shadow_lg()
             .child(
                 choice(
                     "start-shell",
@@ -164,8 +153,12 @@ impl Shell {
                     this.new_tab(window, cx);
                 })),
             )
-            .child(menu_separator())
-            .child(label("AGENTS").px(zpx(space::S10)).py(zpx(space::S4)))
+            .label(
+                label("AGENTS")
+                    .px(zpx(space::S10))
+                    .pt(zpx(space::S6))
+                    .pb(zpx(space::S2)),
+            )
             .children(self.agent_list("start-agent", cx))
     }
 }

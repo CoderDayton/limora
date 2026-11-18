@@ -13,7 +13,7 @@ use gpui::{
 };
 use std::path::PathBuf;
 
-const MENU_WIDTH: f32 = 260.;
+const MENU_WIDTH: f32 = 280.;
 
 pub(super) fn agent_row(id: impl Into<SharedString>, launcher: &Launcher) -> Stateful<Div> {
     div()

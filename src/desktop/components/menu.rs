@@ -4,10 +4,10 @@ use crate::desktop::theme::{
     token::{self, Tone},
 };
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, Interactivity,
-    IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation, SpringAnimationElement,
-    SpringConfig, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, deferred,
-    div, prelude::FluentBuilder as _,
+    AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Empty, InteractiveElement,
+    Interactivity, IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation,
+    SpringAnimationElement, SpringConfig, Stateful, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, deferred, div, prelude::FluentBuilder as _,
 };
 use std::rc::Rc;
 
@@ -17,6 +17,9 @@ const POP_RISE: f32 = 6.;
 pub(crate) struct Menu {
     id: ElementId,
     panel: Stateful<Div>,
+    parts: Vec<AnyElement>,
+    open: Vec<AnyElement>,
+    ruled: bool,
 }
 
 pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
@@ -25,16 +28,61 @@ pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
         .id(id.clone())
         .occlude()
         .w(zpx(width))
-        .p(zpx(space::S6))
+        .p(zpx(space::S8))
         .flex()
         .flex_col()
-        .gap(zpx(space::S2))
+        .gap(zpx(space::S4))
         .rounded(zpx(radius::XL))
-        .bg(token::raised())
+        .bg(token::menu_ground())
         .border(line())
-        .border_color(token::border_subtle())
+        .border_color(token::border())
         .shadow_lg();
-    Menu { id, panel }
+    Menu {
+        id,
+        panel,
+        parts: Vec::new(),
+        open: Vec::new(),
+        ruled: true,
+    }
+}
+
+impl Menu {
+    pub(crate) fn plain(mut self) -> Self {
+        self.ruled = false;
+        self
+    }
+
+    pub(crate) fn label(mut self, label: impl IntoElement) -> Self {
+        self.close_card();
+        self.parts.push(label.into_any_element());
+        self
+    }
+
+    fn close_card(&mut self) {
+        if !self.open.is_empty() {
+            let items = std::mem::take(&mut self.open);
+            self.parts.push(card(items, self.ruled).into_any_element());
+        }
+    }
+}
+
+fn card(items: Vec<AnyElement>, ruled: bool) -> Div {
+    let mut card = div()
+        .p(zpx(space::S2))
+        .flex()
+        .flex_col()
+        .rounded(zpx(radius::LG))
+        .bg(token::menu_card())
+        .border(line())
+        .border_color(token::menu_rule());
+    let last = items.len().saturating_sub(1);
+    for (index, item) in items.into_iter().enumerate() {
+        card = card.child(item);
+        if ruled && index < last {
+            card = card.child(div().mx(zpx(space::S10)).h(line()).bg(token::menu_rule()));
+        }
+    }
+    card
 }
 
 impl Styled for Menu {
@@ -53,16 +101,23 @@ impl StatefulInteractiveElement for Menu {}
 
 impl ParentElement for Menu {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.panel.extend(elements);
+        for mut element in elements {
+            if element.downcast_mut::<Empty>().is_some() {
+                self.close_card();
+            } else {
+                self.open.push(element);
+            }
+        }
     }
 }
 
 impl IntoElement for Menu {
     type Element = SpringAnimationElement<Stateful<Div>>;
 
-    fn into_element(self) -> Self::Element {
+    fn into_element(mut self) -> Self::Element {
         let pop = ElementId::Name(format!("{}-pop", self.id).into());
-        self.panel.with_spring(
+        self.close_card();
+        self.panel.children(self.parts).with_spring(
             pop,
             SpringAnimation::new(POP).to(true).from(false),
             |panel, phase| {
@@ -136,7 +191,7 @@ pub(crate) fn menu_item(
         .flex()
         .items_center()
         .gap(zpx(space::S10))
-        .rounded(zpx(radius::MD))
+        .rounded(zpx(radius::SM))
         .cursor_pointer()
         .text_size(zpx(size::SMALL))
         .text_color(tint)
@@ -144,7 +199,7 @@ pub(crate) fn menu_item(
             item.bg(if danger {
                 Tone::Danger.tint()
             } else {
-                token::hover()
+                token::menu_hover()
             })
         })
         .child(glyph(icon, size::ICON_SMALL, mark))
@@ -163,19 +218,15 @@ pub(crate) fn menu_option(
         .flex()
         .flex_none()
         .items_center()
-        .rounded(zpx(radius::MD))
+        .rounded(zpx(radius::SM))
         .cursor_pointer()
         .text_size(zpx(size::SMALL))
         .text_color(token::text())
         .when(chosen, |option| option.bg(token::selected()))
-        .hover(|option| option.bg(token::hover()))
+        .hover(|option| option.bg(token::menu_hover()))
         .child(text.into())
 }
 
-/// A thin rule between groups of [`menu_item`]s.
-pub(crate) fn menu_separator() -> Div {
-    div()
-        .my(zpx(space::S4))
-        .h(line())
-        .bg(token::border_subtle())
+pub(crate) fn menu_separator() -> Empty {
+    Empty
 }

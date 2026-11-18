@@ -35,31 +35,35 @@ fn row_height(compact: bool, under: &str) -> f32 {
 }
 
 fn session_badge(session: &Session, open: bool) -> Div {
+    badge_sized(session, open, 21.)
+}
+
+fn badge_sized(session: &Session, open: bool, tile: f32) -> Div {
     let hidden = !open && session.state != State::Ended;
+    let scale = tile / 21.;
     let light = if session.state == State::Ended {
         5.
     } else {
         7.
     };
-    program_badge(session, 21.).child(
+    program_badge(session, tile).child(
         div()
             .absolute()
-            .right(zpx(-4.))
-            .bottom(zpx(-4.))
-            .size(zpx(11.))
+            .right(zpx(-4. * scale))
+            .bottom(zpx(-4. * scale))
+            .size(zpx(11. * scale))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .bg(token::raised())
-            .child(pip(state_tint(session.state), hidden).size(zpx(light))),
+            .child(pip(state_tint(session.state), hidden).size(zpx(light * scale))),
     )
 }
 
 struct Look {
     under: String,
     light: Option<Hsla>,
-    state_light: Hsla,
     under_tint: Option<Hsla>,
     detached: bool,
     working: bool,
@@ -143,7 +147,6 @@ impl Shell {
         Look {
             under,
             light,
-            state_light: light.unwrap_or_else(|| state_tint(row.session.state)),
             under_tint,
             detached: row.tab.is_none() && row.session.state == State::Live,
             working: self
@@ -210,7 +213,7 @@ impl Shell {
             })
             .on_click(self.click(SidebarAction::Open(selector.clone()), cx));
         let base = if compact {
-            self.compact_body(base, name, &look, &selector, cx)
+            self.compact_body(base, name, row, &look, &selector, cx)
         } else {
             self.full_body(base, name, row, &look, cx)
         };
@@ -252,20 +255,23 @@ impl Shell {
         &self,
         base: Stateful<Div>,
         name: Div,
+        row: &TabRow,
         look: &Look,
         selector: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let light = look.state_light;
+        let fade = if look.detached { DETACHED_TEXT } else { 1. };
         base.gap(zpx(space::S8))
             .child(
                 div()
-                    .size(zpx(size::ICON_SMALL))
+                    .size(zpx(size::ICON_SMALL + 2.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(self.row_light(selector, light, look.working, cx)),
+                    .child(
+                        badge_sized(row.session, row.tab.is_some(), size::ICON_SMALL).opacity(fade),
+                    ),
             )
             .child(name.flex_1().min_w_0())
             .when(!look.under.is_empty(), |row| {
@@ -278,6 +284,11 @@ impl Shell {
                         .when_some(look.under_tint, |line, tint| line.text_color(tint)),
                 )
             })
+            .children(
+                look.light
+                    .filter(|_| look.working)
+                    .map(|tint| self.row_light(selector, tint, true, cx)),
+            )
     }
 
     fn row_light(

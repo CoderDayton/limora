@@ -7,7 +7,7 @@ use super::{
     settings_controls::{choice, toggle},
 };
 use crate::desktop::{
-    components::{icon_button, menu, menu_separator, zpx},
+    components::{icon_button, menu, zpx},
     settings_catalog::{self as catalog, Control},
     theme::{icon, size, space, token},
 };
@@ -23,7 +23,7 @@ const FILTERS: [&str; 2] = ["sidebar.hide_idle", "sidebar.hide_empty"];
 fn heading(text: &'static str) -> Div {
     div()
         .px(zpx(space::S8))
-        .pt(zpx(space::S8))
+        .pt(zpx(space::S6))
         .pb(zpx(space::S2))
         .text_size(zpx(size::LABEL))
         .font_weight(FontWeight::SEMIBOLD)
@@ -67,7 +67,7 @@ impl Shell {
     pub(super) fn sidebar_options(&self, cx: &mut Context<Self>) -> Div {
         let open = self.sidebar_menu;
         let filtered = FILTERS.iter().any(|key| self.settings.flag(key));
-        let mut popup = menu("sidebar-menu", MENU_WIDTH).child(
+        let mut popup = menu("sidebar-menu", MENU_WIDTH).label(
             div()
                 .px(zpx(space::S8))
                 .pt(zpx(space::S6))
@@ -87,12 +87,9 @@ impl Shell {
             ("Order", &["sidebar.sort"]),
             ("Filters", &FILTERS),
         ];
-        for (at, (name, keys)) in sections.into_iter().enumerate() {
-            if at > 0 {
-                popup = popup.child(menu_separator());
-            }
+        for (name, keys) in sections {
             popup = popup
-                .child(heading(name))
+                .label(heading(name))
                 .children(keys.iter().filter_map(|key| self.option(key, cx)));
         }
         div()

@@ -208,6 +208,7 @@ impl Shell {
         let current = self.settings.pref(item);
         let shown = matches(options, query.unwrap_or_default());
         menu(id(item.key, "menu"), POPUP_WIDTH)
+            .plain()
             .max_h(zpx(size::ROW * POPUP_ROWS))
             .overflow_y_scroll()
             .when(shown.is_empty(), |popup| {
