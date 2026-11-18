@@ -12,8 +12,8 @@ use crate::desktop::{
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
-    prelude::FluentBuilder,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, anchored, deferred, div,
+    prelude::FluentBuilder, px,
 };
 use std::path::{Path, PathBuf};
 
@@ -76,14 +76,16 @@ impl Shell {
         if worktree.main {
             return head.into_any_element();
         }
-        let menu_open = self.worktree_menu.as_ref() == Some(&worktree.path);
-        head.when(menu_open, |head| {
+        let point = self
+            .menu_point
+            .filter(|_| self.worktree_menu.as_ref() == Some(&worktree.path));
+        let path = worktree.path.clone();
+        head.when_some(point, |head, at| {
             head.child(
                 deferred(
-                    div()
-                        .absolute()
-                        .top(zpx(WORKTREE_HEAD))
-                        .right_0()
+                    anchored()
+                        .position(at)
+                        .snap_to_window_with_margin(px(8.))
                         .child(self.worktree_menu_popup(&space.path, &worktree.path, cx)),
                 )
                 .with_priority(2),
@@ -91,7 +93,7 @@ impl Shell {
         })
         .on_mouse_down(
             MouseButton::Right,
-            self.click(SidebarAction::WorktreeMenu(worktree.path.clone()), cx),
+            self.right_click(move |at| SidebarAction::WorktreeMenu(path.clone(), at), cx),
         )
         .into_any_element()
     }

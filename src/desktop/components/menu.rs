@@ -153,7 +153,10 @@ pub(crate) fn dismiss_layer(
             cx.stop_propagation();
             on_left(window, cx);
         })
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| close(window, cx))
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            let close = close.clone();
+            window.defer(cx, move |window, cx| close(window, cx));
+        })
 }
 
 /// One action in a [`menu`]: an icon and a label, tinted for a destructive

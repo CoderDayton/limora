@@ -19,8 +19,8 @@ use crate::desktop::{
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, img,
-    prelude::FluentBuilder,
+    MouseDownEvent, ParentElement, Pixels, Point, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder,
 };
 use rows::{Row, TabRow};
 use std::path::PathBuf;
@@ -54,9 +54,9 @@ pub(super) enum SidebarAction {
     EnterSpace(PathBuf),
     NewTab { space: PathBuf, folder: PathBuf },
     OpenWorktree { space: PathBuf, worktree: PathBuf },
-    SpaceMenu(PathBuf),
+    SpaceMenu(PathBuf, Point<Pixels>),
     ToggleSpaceMenu(PathBuf),
-    WorktreeMenu(PathBuf),
+    WorktreeMenu(PathBuf, Point<Pixels>),
     SessionMenu(SessionMenu),
 }
 
@@ -144,6 +144,17 @@ impl Shell {
         })
     }
 
+    fn right_click(
+        &self,
+        action: impl Fn(Point<Pixels>) -> SidebarAction + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            this.act(action(event.position), window, cx);
+        })
+    }
+
     fn act(&mut self, action: SidebarAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             SidebarAction::Open(selector) => self.open(selector, window, cx),
@@ -158,10 +169,21 @@ impl Shell {
             SidebarAction::OpenWorktree { space, worktree } => {
                 self.open_worktree(&space, &worktree, cx)
             }
-            SidebarAction::SpaceMenu(path) => self.space_menu = Some(path),
+            SidebarAction::SpaceMenu(path, at) => {
+                self.close_menus();
+                self.space_menu = Some(path);
+                self.menu_point = Some(at);
+            }
             SidebarAction::ToggleSpaceMenu(path) => self.toggle_space_menu(path, cx),
-            SidebarAction::WorktreeMenu(path) => self.worktree_menu = Some(path),
-            SidebarAction::SessionMenu(menu) => self.session_menu = Some(menu),
+            SidebarAction::WorktreeMenu(path, at) => {
+                self.close_menus();
+                self.worktree_menu = Some(path);
+                self.menu_point = Some(at);
+            }
+            SidebarAction::SessionMenu(menu) => {
+                self.close_menus();
+                self.session_menu = Some(menu);
+            }
         }
         cx.notify();
     }

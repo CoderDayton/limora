@@ -14,7 +14,8 @@ use crate::desktop::{
 };
 use gpui::{
     Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
+    Stateful, StatefulInteractiveElement, Styled, anchored, deferred, div, prelude::FluentBuilder,
+    px,
 };
 
 const MAX_PIPS: usize = 2;
@@ -156,9 +157,20 @@ impl Shell {
     ) -> Stateful<Div> {
         let menu_open = self.space_menu.as_ref() == Some(&space.path);
         let row = row.when(menu_open, |row| {
-            let at = div().absolute().top(zpx(top));
-            let at = if right { at.right_0() } else { at.left_0() };
-            row.child(deferred(at.child(self.space_menu_popup(&space.path, cx))).with_priority(2))
+            let popup = self.space_menu_popup(&space.path, cx);
+            let placed = match self.menu_point {
+                Some(point) => anchored()
+                    .position(point)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(popup)
+                    .into_any_element(),
+                None => {
+                    let at = div().absolute().top(zpx(top));
+                    let at = if right { at.right_0() } else { at.left_0() };
+                    at.child(popup).into_any_element()
+                }
+            };
+            row.child(deferred(placed).with_priority(2))
         });
         self.space_menu_trigger(row, space, cx)
     }
@@ -169,9 +181,10 @@ impl Shell {
         space: &Space,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let path = space.path.clone();
         row.on_mouse_down(
             MouseButton::Right,
-            self.click(SidebarAction::SpaceMenu(space.path.clone()), cx),
+            self.right_click(move |at| SidebarAction::SpaceMenu(path.clone(), at), cx),
         )
     }
 

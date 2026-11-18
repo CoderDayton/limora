@@ -229,6 +229,7 @@ impl Shell {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
+                    this.close_menus();
                     this.tab_menu = Some(TabMenu {
                         tab: key,
                         at: event.position,

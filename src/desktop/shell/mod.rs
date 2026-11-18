@@ -222,6 +222,7 @@ pub(super) struct Shell {
     /// The session whose right-click menu is open.
     session_menu: Option<session_menu::SessionMenu>,
     worktree_menu: Option<PathBuf>,
+    menu_point: Option<gpui::Point<gpui::Pixels>>,
     tab_drop: Option<tab_drag::TabDrop>,
     space_drag: Option<space_drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
@@ -439,6 +440,7 @@ impl Shell {
             tab_menu: None,
             session_menu: None,
             worktree_menu: None,
+            menu_point: None,
             tab_drop: None,
             space_drag: None,
             space_git: HashMap::new(),

@@ -27,6 +27,7 @@ impl Shell {
     /// Open `path`'s menu, or close it when it is already open.
     pub(super) fn toggle_space_menu(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.space_menu = (self.space_menu.as_ref() != Some(&path)).then_some(path);
+        self.menu_point = None;
         self.launcher = false;
         cx.notify();
     }

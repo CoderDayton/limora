@@ -43,6 +43,19 @@ impl Shell {
     /// click on the grip restores the default width.
     /// Whether a panel sits left of the terminals. Moving the sidebar to
     /// the right puts the files panel on the left.
+    fn menu_backdrop(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = cx.entity().downgrade();
+        dismiss_layer("menu-backdrop", move |window, cx| {
+            let pressed = window.mouse_position();
+            let _ = shell.update(cx, |this, cx| {
+                if !this.menu_opened_at(pressed) {
+                    this.close_menus();
+                    cx.notify();
+                }
+            });
+        })
+    }
+
     fn on_left(&self, edge: DraggedEdge) -> bool {
         let swapped = self.settings.text("sidebar.side") == "right";
         matches!(edge, DraggedEdge::Sidebar) != swapped
@@ -200,20 +213,7 @@ impl Render for Shell {
                     || self.help_menu
                     || self.sidebar_menu
                     || self.files_menu,
-                |shell| {
-                    shell.child(
-                        deferred({
-                            let shell = cx.entity().downgrade();
-                            dismiss_layer("menu-backdrop", move |_, cx| {
-                                let _ = shell.update(cx, |this, cx| {
-                                    this.close_menus();
-                                    cx.notify();
-                                });
-                            })
-                        })
-                        .with_priority(1),
-                    )
-                },
+                |shell| shell.child(deferred(self.menu_backdrop(cx)).with_priority(1)),
             )
             .when_some(self.tab_menu, |shell, open| {
                 shell.child(

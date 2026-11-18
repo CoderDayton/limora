@@ -74,12 +74,22 @@ impl Shell {
         self.server_open = false;
     }
 
+    pub(super) fn menu_opened_at(&self, pressed: gpui::Point<gpui::Pixels>) -> bool {
+        self.menu_point == Some(pressed)
+            || self.tab_menu.is_some_and(|menu| menu.at == pressed)
+            || self
+                .session_menu
+                .as_ref()
+                .is_some_and(|menu| menu.at == pressed)
+    }
+
     pub(super) fn close_menus(&mut self) {
         self.space_menu = None;
         self.files_menu = false;
         self.tab_menu = None;
         self.session_menu = None;
         self.worktree_menu = None;
+        self.menu_point = None;
         self.new_tab_menu = false;
         self.close_status_menus();
         self.help_menu = false;
