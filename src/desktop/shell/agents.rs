@@ -209,7 +209,13 @@ impl Shell {
     /// Chime and notify for `alert` in `selector`'s pane, as the Agents
     /// settings say. Nothing while the user is already looking at that
     /// pane, unless they asked for it.
-    pub(super) fn announce(&mut self, alert: Sound, selector: &str, window: &Window, cx: &App) {
+    pub(super) fn announce(
+        &mut self,
+        alert: Sound,
+        selector: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let wanted = match self.settings.text("agents.notify").as_str() {
             "never" => false,
             "blocked" => alert == Sound::Attention,
@@ -232,7 +238,41 @@ impl Shell {
             .and_then(|(_, session)| self.agent(session, cx))
             .map(|agent| agent.line())
             .unwrap_or_default();
-        sound::notify(&name, &line);
+        self.send_notice(selector, &name, &line, window, cx);
+    }
+
+    fn send_notice(
+        &mut self,
+        selector: &str,
+        title: &str,
+        body: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notice = sound::notify(title, body);
+        let selector = selector.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            if notice.clicked.recv().await.is_err() {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_from_notice(selector, window, cx)
+            });
+            let _ = notice.opened.try_send(());
+        })
+        .detach();
+    }
+
+    fn open_from_notice(&mut self, selector: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.activate(true);
+        window.activate_window();
+        let known =
+            self.snapshot.session(&selector).is_some() || self.panes.contains_key(&selector);
+        if known {
+            self.open(selector, window, cx);
+            self.focus_pane(window, cx);
+        }
+        cx.notify();
     }
 
     /// A bell in `selector`'s pane. Unless the user is looking at it, the
@@ -270,11 +310,12 @@ impl Shell {
         selector: &str,
         notice: &crate::desktop::ProgramNotice,
         window: &Window,
+        cx: &mut Context<Self>,
     ) {
         if !self.hushed(selector, window)
             && self.notices.admit(selector, From::Program, Instant::now())
         {
-            sound::notify(&notice.title, &notice.body);
+            self.send_notice(selector, &notice.title, &notice.body, window, cx);
         }
     }
 

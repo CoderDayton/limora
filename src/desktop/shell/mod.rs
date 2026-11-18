@@ -764,8 +764,8 @@ impl Shell {
         let notices = cx.subscribe_in(
             &terminal,
             window,
-            move |this, _, notice: &super::ProgramNotice, window, _| {
-                this.program_notice(&key, notice, window)
+            move |this, _, notice: &super::ProgramNotice, window, cx| {
+                this.program_notice(&key, notice, window, cx)
             },
         );
         (terminal, [observe, commands, links, notices])

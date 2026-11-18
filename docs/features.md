@@ -28,7 +28,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 - **Start one.** The tab strip's chevron, the empty pane and New worktree list the installed coding agents (16 known, found on your login shell's PATH); an agent starts typed into a new shell, with your extra arguments per agent. [Desktop](desktop.md#tabs)
 - **Status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab. [Desktop](desktop.md#agent-status)
-- **Alerts.** A chime when an agent finishes and another when it needs you, with a volume setting; an agent's report and its own bell or notification for the same moment alert once. [Desktop](desktop.md#agent-status)
+- **Alerts.** A chime when an agent finishes and another when it needs you, with a volume setting; an agent's report and its own bell or notification for the same moment alert once. Clicking a desktop notification opens its session. [Desktop](desktop.md#agent-status)
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes. [Desktop](desktop.md#plan-usage)
 - **Program icons.** A session shows the icon of the program in front, so `claude` inside a shell counts as `claude`. [Desktop](desktop.md#spaces)
 

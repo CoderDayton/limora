@@ -1,3 +1,4 @@
+use notify_rust::{ActionResponse, Notification};
 use std::{f64::consts::PI, path::PathBuf, process::Command, sync::OnceLock};
 
 const RATE: u32 = 48_000;
@@ -193,19 +194,53 @@ fn dirs_cache() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
 }
 
-/// A desktop notification through `notify-send`; nothing when it is missing.
-pub(super) fn notify(title: &str, body: &str) {
+const OPEN: &str = "default";
+
+pub(super) struct Notice {
+    pub clicked: async_channel::Receiver<()>,
+    pub opened: async_channel::Sender<()>,
+}
+
+fn is_click(response: &ActionResponse<'_>) -> bool {
+    matches!(response, ActionResponse::Custom(action) if *action == OPEN)
+}
+
+pub(super) fn notify(title: &str, body: &str) -> Notice {
+    let (click, clicked) = async_channel::bounded(1);
+    let (opened, done) = async_channel::bounded(1);
     let (title, body) = (title.to_owned(), body.to_owned());
     std::thread::spawn(move || {
-        let _ = Command::new("notify-send")
-            .args(["--app-name=Limora", "--icon=limora", &title, &body])
-            .status();
+        let Ok(handle) = Notification::new()
+            .appname("Limora")
+            .icon("limora")
+            .summary(&title)
+            .body(&body)
+            .action(OPEN, "Open")
+            .show()
+        else {
+            return;
+        };
+        let mut chosen = false;
+        let _ = notify_rust::handle_action(handle.id(), |response| chosen = is_click(response));
+        if chosen && click.try_send(()).is_ok() && done.recv_blocking().is_ok() {
+            handle.close();
+        }
     });
+    Notice { clicked, opened }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_notification_body_counts_as_a_click() {
+        assert!(is_click(&ActionResponse::Custom("default")));
+        assert!(!is_click(&ActionResponse::Custom("other")));
+        assert!(!is_click(&ActionResponse::Closed(
+            notify_rust::CloseReason::Expired
+        )));
+    }
 
     fn samples(sound: Sound) -> Vec<i16> {
         decode(&sound.wav(100.))
