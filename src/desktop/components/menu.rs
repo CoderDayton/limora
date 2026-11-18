@@ -19,7 +19,6 @@ pub(crate) struct Menu {
     panel: Stateful<Div>,
     parts: Vec<AnyElement>,
     open: Vec<AnyElement>,
-    ruled: bool,
 }
 
 pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
@@ -28,10 +27,10 @@ pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
         .id(id.clone())
         .occlude()
         .w(zpx(width))
-        .p(zpx(space::S8))
+        .p(zpx(space::S6))
         .flex()
         .flex_col()
-        .gap(zpx(space::S4))
+        .gap(zpx(space::S6))
         .rounded(zpx(radius::XL))
         .bg(token::menu_ground())
         .border(line())
@@ -42,16 +41,10 @@ pub(crate) fn menu(id: impl Into<ElementId>, width: f32) -> Menu {
         panel,
         parts: Vec::new(),
         open: Vec::new(),
-        ruled: true,
     }
 }
 
 impl Menu {
-    pub(crate) fn plain(mut self) -> Self {
-        self.ruled = false;
-        self
-    }
-
     pub(crate) fn label(mut self, label: impl IntoElement) -> Self {
         self.close_card();
         self.parts.push(label.into_any_element());
@@ -61,28 +54,20 @@ impl Menu {
     fn close_card(&mut self) {
         if !self.open.is_empty() {
             let items = std::mem::take(&mut self.open);
-            self.parts.push(card(items, self.ruled).into_any_element());
+            self.parts.push(card(items).into_any_element());
         }
     }
 }
 
-fn card(items: Vec<AnyElement>, ruled: bool) -> Div {
-    let mut card = div()
-        .p(zpx(space::S2))
+fn card(items: Vec<AnyElement>) -> Div {
+    div()
+        .p(zpx(space::S4))
         .flex()
         .flex_col()
+        .gap(zpx(space::S2))
         .rounded(zpx(radius::LG))
         .bg(token::menu_card())
-        .border(line())
-        .border_color(token::menu_rule());
-    let last = items.len().saturating_sub(1);
-    for (index, item) in items.into_iter().enumerate() {
-        card = card.child(item);
-        if ruled && index < last {
-            card = card.child(div().mx(zpx(space::S10)).h(line()).bg(token::menu_rule()));
-        }
-    }
-    card
+        .children(items)
 }
 
 impl Styled for Menu {
@@ -182,7 +167,7 @@ pub(crate) fn menu_item(
     let (tint, mark) = if danger {
         (Tone::Danger.solid(), Tone::Danger.solid())
     } else {
-        (token::text(), token::text_secondary())
+        (token::text_secondary(), token::text_muted())
     };
     div()
         .id(id)
@@ -196,10 +181,17 @@ pub(crate) fn menu_item(
         .text_size(zpx(size::SMALL))
         .text_color(tint)
         .hover(move |item| {
-            item.bg(if danger {
-                Tone::Danger.tint()
+            if danger {
+                item.bg(Tone::Danger.tint())
             } else {
-                token::menu_hover()
+                item.bg(token::menu_hover()).text_color(token::text())
+            }
+        })
+        .active(move |item| {
+            item.bg(if danger {
+                Tone::Danger.tint_strong()
+            } else {
+                token::menu_press()
             })
         })
         .child(glyph(icon, size::ICON_SMALL, mark))
@@ -224,6 +216,7 @@ pub(crate) fn menu_option(
         .text_color(token::text())
         .when(chosen, |option| option.bg(token::selected()))
         .hover(|option| option.bg(token::menu_hover()))
+        .active(|option| option.bg(token::menu_press()))
         .child(text.into())
 }
 

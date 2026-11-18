@@ -51,7 +51,7 @@ pub(crate) fn icon_button(id: impl Into<ElementId>, glyph: &'static str) -> Icon
         tooltip: None,
         motion: match glyph {
             icon::REFRESH => Motion::Spin,
-            icon::PLUS | icon::CLOSE => Motion::Turn,
+            icon::CLOSE => Motion::Turn,
             _ => Motion::Pop,
         },
         danger: false,
