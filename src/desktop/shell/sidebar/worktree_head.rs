@@ -1,7 +1,8 @@
 use super::{super::Shell, EMPTY_ROW, SidebarAction};
 use crate::desktop::{
     components::{
-        Glow, glyph, hover_button, keyed, menu, menu_item, menu_separator, meta, new_mark, zpx,
+        Glow, glyph, hover_button, keyed, menu, menu_at, menu_item, menu_separator, meta, new_mark,
+        zpx,
     },
     spaces as store,
     theme::{
@@ -12,8 +13,8 @@ use crate::desktop::{
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, anchored, deferred, div,
-    prelude::FluentBuilder, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
+    prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 
@@ -82,12 +83,11 @@ impl Shell {
         let path = worktree.path.clone();
         head.when_some(point, |head, at| {
             head.child(
-                deferred(
-                    anchored()
-                        .position(at)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(self.worktree_menu_popup(&space.path, &worktree.path, cx)),
-                )
+                deferred(menu_at(at).child(self.worktree_menu_popup(
+                    &space.path,
+                    &worktree.path,
+                    cx,
+                )))
                 .with_priority(2),
             )
         })

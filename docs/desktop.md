@@ -97,6 +97,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - Ctrl+Shift+L switches a tab between two layouts of the same panes: **tiled**, splitting the area in rows and columns, and **scrolling**, full-height columns at half the width in reading order on a strip that scrolls sideways and follows focus. Layouts last until the window closes.
 - Drag a pane by its header onto another to move it into that place; the panes in between shift along and the layout keeps its shape.
 - Ctrl+Shift+W (rebindable in Settings) ends the focused pane's session and closes the pane, asking first when an agent or a program is running.
+- A right-click menu opens at the cursor, below and to the right when it fits there; near the bottom or right edge it opens above or to the left instead. A menu that fits on neither side goes where it sticks out less and slides back into the window.
 - Popup menus close on a click outside them. A right-click outside also closes one, and a right-click on another session, tab or space opens that target's menu in place.
 
 ## Files and the status bar

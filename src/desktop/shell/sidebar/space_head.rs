@@ -4,7 +4,7 @@ use super::{
     rows::{Light, SpaceRow},
 };
 use crate::desktop::{
-    components::{chevron, glyph, hover_button, icon_button, keyed, zpx},
+    components::{chevron, glyph, hover_button, icon_button, keyed, menu_at, zpx},
     paths,
     theme::{
         icon, size, space,
@@ -14,8 +14,7 @@ use crate::desktop::{
 };
 use gpui::{
     Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, anchored, deferred, div, prelude::FluentBuilder,
-    px,
+    Stateful, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
 };
 
 const MAX_PIPS: usize = 2;
@@ -159,11 +158,7 @@ impl Shell {
         let row = row.when(menu_open, |row| {
             let popup = self.space_menu_popup(&space.path, cx);
             let placed = match self.menu_point {
-                Some(point) => anchored()
-                    .position(point)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(popup)
-                    .into_any_element(),
+                Some(point) => menu_at(point).child(popup).into_any_element(),
                 None => {
                     let at = div().absolute().top(zpx(top));
                     let at = if right { at.right_0() } else { at.left_0() };

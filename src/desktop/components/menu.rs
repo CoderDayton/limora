@@ -4,10 +4,11 @@ use crate::desktop::theme::{
     token::{self, Tone},
 };
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Empty, InteractiveElement,
-    Interactivity, IntoElement, MouseButton, ParentElement, SharedString, SpringAnimation,
-    SpringAnimationElement, SpringConfig, Stateful, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, deferred, div, prelude::FluentBuilder as _,
+    Anchor, Anchored, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Empty,
+    InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, SharedString,
+    SpringAnimation, SpringAnimationElement, SpringConfig, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    size as extent,
 };
 use std::rc::Rc;
 
@@ -133,6 +134,12 @@ pub(crate) fn more_menu(
                 deferred(div().absolute().top(zpx(34.)).right_0().child(popup)).with_priority(2),
             )
         })
+}
+
+pub(crate) fn menu_at(at: gpui::Point<gpui::Pixels>) -> Anchored {
+    anchored()
+        .attach(Bounds::new(at, extent(px(0.), px(0.))), Anchor::BottomRight)
+        .snap_to_window_with_margin(px(8.))
 }
 
 /// A transparent layer under an open menu that closes it on a press outside.

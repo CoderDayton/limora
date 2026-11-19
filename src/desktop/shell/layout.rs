@@ -3,7 +3,7 @@
 //! Files are dragged wider or narrower by their inner edge.
 use super::{Shell, state};
 use crate::desktop::{
-    components::{dismiss_layer, icon_button, line, zpx},
+    components::{dismiss_layer, icon_button, line, menu_at, zpx},
     theme::{self, size, token},
 };
 use gpui::{
@@ -219,35 +219,20 @@ impl Render for Shell {
             )
             .when_some(self.tab_menu, |shell, open| {
                 shell.child(
-                    deferred(
-                        gpui::anchored()
-                            .position(open.at)
-                            .snap_to_window_with_margin(gpui::px(8.))
-                            .child(self.tab_menu_popup(open.tab, cx)),
-                    )
-                    .with_priority(2),
+                    deferred(menu_at(open.at).child(self.tab_menu_popup(open.tab, cx)))
+                        .with_priority(2),
                 )
             })
             .when_some(self.file_menu.clone(), |shell, open| {
                 shell.child(
-                    deferred(
-                        gpui::anchored()
-                            .position(open.at)
-                            .snap_to_window_with_margin(gpui::px(8.))
-                            .child(self.file_menu_popup(&open, cx)),
-                    )
-                    .with_priority(2),
+                    deferred(menu_at(open.at).child(self.file_menu_popup(&open, cx)))
+                        .with_priority(2),
                 )
             })
             .when_some(self.session_menu.clone(), |shell, open| {
                 shell.child(
-                    deferred(
-                        gpui::anchored()
-                            .position(open.at)
-                            .snap_to_window_with_margin(gpui::px(8.))
-                            .child(self.session_menu_popup(&open.session, cx)),
-                    )
-                    .with_priority(2),
+                    deferred(menu_at(open.at).child(self.session_menu_popup(&open.session, cx)))
+                        .with_priority(2),
                 )
             })
             .when(self.help_menu, |shell| {
