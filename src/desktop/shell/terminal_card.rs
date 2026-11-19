@@ -186,7 +186,8 @@ impl Shell {
                 }),
             )
         };
-        self.tab_drag_target(element, index, cx)
+        let element = self
+            .tab_drag_target(element, index, cx)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -206,7 +207,17 @@ impl Shell {
                     (true, None) => {}
                     (false, _) => this.open(selector.clone(), window, cx),
                 }
-            }))
+            }));
+        if !active {
+            return element.into_any_element();
+        }
+        div()
+            .relative()
+            .flex()
+            .flex_shrink_1()
+            .child(element)
+            .child(flare(true))
+            .child(flare(false))
             .into_any_element()
     }
 
@@ -311,8 +322,6 @@ fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
         .border_l(line())
         .border_r(line())
         .border_color(token::border())
-        .child(flare(true))
-        .child(flare(false))
 }
 
 fn flare(left: bool) -> Div {
@@ -327,8 +336,8 @@ fn flare(left: bool) -> Div {
         .absolute()
         .bottom_0()
         .size(size)
-        .when(left, |flare| flare.left(-size))
-        .when(!left, |flare| flare.right(-size))
+        .when(left, |flare| flare.left(-size).ml(line()))
+        .when(!left, |flare| flare.right(-size).mr(line()))
         .child(shape(fill, token::backdrop()))
         .child(shape(stroke, token::border()))
 }
