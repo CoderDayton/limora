@@ -1,6 +1,8 @@
 //! Terminal emulation and complete-state snapshots, without host side effects.
 
 #[cfg(unix)]
+pub mod find;
+#[cfg(unix)]
 pub mod placeholders;
 #[cfg(unix)]
 pub mod presentation;

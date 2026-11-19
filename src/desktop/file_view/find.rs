@@ -5,14 +5,11 @@
 use super::{CodeEditor, Content, FileView};
 use crate::desktop::{
     components::{
-        Changed, Input, InputState, glyph, icon_button, line, search_option_key, search_toggles,
-        zpx,
+        Changed, Input, InputState, find_controls, find_field, glyph, icon_button, line,
+        match_count, search_option_key, search_toggles, zpx,
     },
     editor::core::search::SearchOptions,
-    theme::{
-        icon, size, space,
-        token::{self, Tone},
-    },
+    theme::{icon, size, space, token},
 };
 use gpui::{prelude::*, *};
 
@@ -217,18 +214,15 @@ impl FileView {
         if self.find.query.read(cx).is_empty() {
             return (String::new(), false);
         }
-        match editor.read(cx).match_status() {
-            (_, 0) => ("No results".into(), true),
-            (Some(at), total) => (format!("{at} of {total}"), false),
-            (None, total) => (format!("{total} found"), false),
-        }
+        let (at, total) = editor.read(cx).match_status();
+        match_count(at, total, false)
     }
 
     pub(super) fn find_bar(&self, _: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if !self.find.open || !matches!(self.content, Content::Ready(_)) {
             return None;
         }
-        let (status, bad) = self.find_status(cx);
+        let status = self.find_status(cx);
         let replace = self.find.replace;
         let button = |id: &'static str, glyph: &'static str, tip: &'static str| {
             icon_button(id, glyph).compact().tooltip(tip)
@@ -266,32 +260,25 @@ impl FileView {
                     .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
                     .suffix(toggles),
             )
-            .child(
-                div()
-                    .min_w(zpx(76.))
-                    .max_w(zpx(180.))
-                    .truncate()
-                    .text_size(zpx(size::META))
-                    .text_color(if bad {
-                        Tone::Danger.solid()
-                    } else {
-                        token::text_muted()
-                    })
-                    .child(status),
-            )
-            .child(
-                button("find-previous", icon::CHEVRON_UP, "Previous (Shift+Enter)").on_click(
-                    cx.listener(|this, _, window, cx| this.find_again(false, window, cx)),
-                ),
-            )
-            .child(
-                button("find-next", icon::CHEVRON_DOWN, "Next (Enter)")
-                    .on_click(cx.listener(|this, _, window, cx| this.find_again(true, window, cx))),
-            )
-            .child(
-                button("find-close", icon::CLOSE, "Close (Escape)")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-            );
+            .child(find_controls(
+                "find-step",
+                status,
+                [
+                    (
+                        "Previous (Shift+Enter)",
+                        Box::new(
+                            cx.listener(|this, _, window, cx| this.find_again(false, window, cx)),
+                        ),
+                    ),
+                    (
+                        "Next (Enter)",
+                        Box::new(
+                            cx.listener(|this, _, window, cx| this.find_again(true, window, cx)),
+                        ),
+                    ),
+                ],
+                Box::new(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            ));
         Some(
             div()
                 .flex_none()
@@ -332,15 +319,9 @@ impl FileView {
             &self.find.query
         };
         let view = cx.entity().downgrade();
-        Input::new(state)
-            .mono()
-            .cleanable()
-            .flex_1()
-            .min_w(zpx(120.))
-            .max_w(zpx(460.))
-            .on_key_down(move |event, window, cx| {
-                let _ = view.update(cx, |this, cx| this.field_key(replacing, event, window, cx));
-            })
+        find_field(state).on_key_down(move |event, window, cx| {
+            let _ = view.update(cx, |this, cx| this.field_key(replacing, event, window, cx));
+        })
     }
 }
 

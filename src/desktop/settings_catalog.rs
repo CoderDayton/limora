@@ -1428,6 +1428,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                     shortcut("keys.layout", "Tiled or scrolling layout", "Ctrl+Shift+L"),
                     shortcut("keys.sidebar", "Show or hide the sidebar", "Ctrl+Shift+B"),
                     shortcut("keys.files", "Show or hide the files panel", "Ctrl+Shift+E"),
+                    shortcut("keys.find", "Find in the terminal", "Ctrl+Shift+F"),
                     shortcut("keys.zoom_in", "Zoom in", "Ctrl+="),
                     shortcut("keys.zoom_out", "Zoom out", "Ctrl+-"),
                     shortcut("keys.zoom_reset", "Reset zoom", "Ctrl+0"),

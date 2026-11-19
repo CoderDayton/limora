@@ -33,6 +33,7 @@ mod settings_catalog;
 mod shell;
 mod sound;
 mod spaces;
+mod terminal_find;
 mod theme;
 mod usage;
 mod workspace;
@@ -131,6 +132,7 @@ struct TerminalView {
     preedit: String,
     preedit_selection: std::ops::Range<usize>,
     error: Option<String>,
+    find: terminal_find::FindBar,
 }
 
 fn replace_file(path: &Path, bytes: &[u8], what: &str) -> Result<()> {
@@ -266,6 +268,7 @@ impl TerminalView {
             }
         })
         .detach();
+        let find = terminal_find::FindBar::new(window, cx);
         let this = Self {
             client: Client::connect_with_wake(
                 root,
@@ -311,6 +314,7 @@ impl TerminalView {
             preedit: String::new(),
             preedit_selection: 0..0,
             error: None,
+            find,
         };
         this.apply_screen_settings();
         this
@@ -1034,6 +1038,17 @@ fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _bench = bench::render(bench::View::Terminal);
+        let bar = self.find_bar(cx);
+        div()
+            .size_full()
+            .relative()
+            .child(self.screen(cx))
+            .children(bar)
+    }
+}
+
+impl TerminalView {
+    fn screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let prepaint = cx.entity();
         let painter = cx.entity();
         div()

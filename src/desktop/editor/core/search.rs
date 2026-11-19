@@ -84,6 +84,20 @@ impl Matcher {
             .collect()
     }
 
+    pub fn find_last(&self, text: &str, limit: usize) -> Vec<Range<usize>> {
+        let mut last = std::collections::VecDeque::with_capacity(limit.min(1024));
+        for range in self.regex.find_iter(text).map(|found| found.range()) {
+            if range.is_empty() || limit == 0 {
+                continue;
+            }
+            if last.len() == limit {
+                last.pop_front();
+            }
+            last.push_back(range);
+        }
+        last.into()
+    }
+
     /// The first match in `text`.
     pub fn first(&self, text: &str) -> Option<Range<usize>> {
         self.find_in(text, 1).pop()
@@ -221,6 +235,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(literal.replacement(text, &(0..1), "$1"), "$1");
+    }
+
+    #[test]
+    fn find_last_keeps_the_newest_matches() {
+        let matcher = Matcher::new("a", SearchOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(matcher.find_last("a a a a", 2), vec![4..5, 6..7]);
+        assert_eq!(matcher.find_last("a a", 5), vec![0..1, 2..3]);
     }
 
     #[test]

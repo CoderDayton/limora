@@ -6,7 +6,7 @@ impl TerminalView {
     pub(super) fn key_down(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
@@ -21,6 +21,11 @@ impl TerminalView {
                 }
                 "v" | "V" => {
                     self.paste(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "f" | "F" => {
+                    self.open_find(window, cx);
                     cx.stop_propagation();
                     return;
                 }

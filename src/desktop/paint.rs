@@ -324,9 +324,46 @@ pub(super) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Wi
             }
         }
     }
+    find_highlights(view, frame, &mut result);
     link_underline(view, &mut result);
     cursor(view, frame, &mut result, window);
     result
+}
+
+fn find_highlights(view: &TerminalView, frame: &Frame, result: &mut Prepared) {
+    let Some(found) = view.found() else {
+        return;
+    };
+    let tone = super::theme::token::Tone::Warm;
+    for span in &found.spans {
+        let width = frame.cells.get(span.row).map_or(0, |cells| cells.len());
+        let (from, to) = (span.cols.0, span.cols.1.min(width));
+        if to <= from {
+            continue;
+        }
+        let bounds = Bounds::new(
+            point(
+                px(from as f32 * view.cell_width),
+                px(span.row as f32 * view.line_height),
+            ),
+            size(
+                px((to - from) as f32 * view.cell_width),
+                px(view.line_height),
+            ),
+        );
+        result.quads.push(if span.current {
+            quad(
+                bounds,
+                px(2.),
+                tone.solid().opacity(0.4),
+                px(1.),
+                tone.solid(),
+                Default::default(),
+            )
+        } else {
+            fill(bounds, tone.tint_strong())
+        });
+    }
 }
 
 /// One row's backgrounds, text and symbols, at y = 0.

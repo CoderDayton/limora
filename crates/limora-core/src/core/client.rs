@@ -12,6 +12,7 @@ use super::{
 };
 use crate::terminal::{
     Effect, Engine, Size,
+    find::{Finder, Found, Search},
     status::Records,
     surface::{Frame, Placement, Surface},
 };
@@ -100,6 +101,7 @@ pub struct View {
     pub placements: Arc<Vec<Placement>>,
     /// The last error of work run on the mirror.
     pub fault: Option<String>,
+    pub find: Option<Arc<Found>>,
 }
 
 impl Default for View {
@@ -120,6 +122,7 @@ impl Default for View {
             scroll: (false, false),
             placements: Arc::default(),
             fault: None,
+            find: None,
         }
     }
 }
@@ -165,6 +168,7 @@ pub struct Mirror {
     pixels: HashMap<u32, (u64, Arc<[u8]>)>,
     setup: Option<Setup>,
     frame: Option<Arc<Frame>>,
+    search: Option<Search>,
     version: u64,
     shared: Arc<Shared>,
     wake: Wake,
@@ -199,6 +203,19 @@ impl Mirror {
     pub fn set_images(&mut self, on: bool) {
         self.images = on;
         self.dirty = true;
+    }
+
+    pub fn find(&mut self, finder: Option<Finder>, generation: u64) {
+        self.search = finder.map(|finder| Search::new(finder, generation));
+        self.dirty = true;
+    }
+
+    pub fn find_step(&mut self, older: bool) {
+        if let (Some(search), Some(engine)) = (&mut self.search, &mut self.replica.engine) {
+            search.refresh(engine);
+            search.step(engine, older);
+            self.dirty = true;
+        }
     }
 
     /// Show `error` to the view; `None` clears it.
@@ -265,6 +282,18 @@ impl Mirror {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.fresh = true;
         self.dirty = true;
+        self.touch_search();
+    }
+
+    fn search_wait(&self) -> Option<Duration> {
+        self.replica.engine.as_ref()?;
+        self.search.as_ref().and_then(Search::wait)
+    }
+
+    fn touch_search(&mut self) {
+        if let Some(search) = &mut self.search {
+            search.touch();
+        }
     }
 
     fn fail(&mut self, phase: Phase, notice: String) {
@@ -291,7 +320,10 @@ impl Mirror {
         };
         match delivery.receive(&mut self.replica) {
             Ok(Update::Pending) => {}
-            Ok(Update::Changed) => self.dirty = true,
+            Ok(Update::Changed) => {
+                self.dirty = true;
+                self.touch_search();
+            }
             Ok(Update::Ready) => {
                 self.bump();
                 self.connected = true;
@@ -374,6 +406,9 @@ impl Mirror {
             }
         }
         if let Some(engine) = self.replica.engine.as_mut() {
+            if let Some(search) = &mut self.search {
+                search.refresh(engine);
+            }
             let effects = engine.take_effects();
             if !effects.is_empty() {
                 self.shared.effects.lock().unwrap().extend(effects);
@@ -404,6 +439,11 @@ impl Mirror {
             }),
             placements,
             fault: self.fault.clone(),
+            find: self
+                .search
+                .as_ref()
+                .zip(engine)
+                .map(|(search, engine)| Arc::new(search.found(engine))),
         };
         *self.shared.view.lock().unwrap() = Arc::new(view);
         self.dirty = false;
@@ -459,6 +499,10 @@ impl Mirror {
                 reclaimed = Instant::now();
             }
             let pending = self.replica.reclaiming();
+            let search = self.search_wait();
+            if search == Some(Duration::ZERO) {
+                self.dirty = true;
+            }
             if self.dirty && (!streaming || published.elapsed() >= FRAME_INTERVAL) {
                 self.publish();
                 published = Instant::now();
@@ -469,7 +513,7 @@ impl Mirror {
             let wait = if pending {
                 Duration::from_millis(1)
             } else {
-                IDLE
+                search.map_or(IDLE, |due| due.clamp(Duration::from_millis(1), IDLE))
             };
             match inbox.recv_timeout(wait) {
                 Ok(Message::Run(task)) => task(&mut self),
@@ -603,6 +647,7 @@ impl Client {
                     pixels: HashMap::new(),
                     setup: None,
                     frame: None,
+                    search: None,
                     version: 0,
                     shared: published,
                     wake,
