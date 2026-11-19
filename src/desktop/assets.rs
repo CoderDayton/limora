@@ -101,6 +101,10 @@ drawn!(
     "detach",
     "zoom-in",
     "wrap",
+    "flare-left-fill",
+    "flare-left-line",
+    "flare-right-fill",
+    "flare-right-line",
 );
 
 pub(super) struct Assets;

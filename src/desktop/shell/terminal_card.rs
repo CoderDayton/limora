@@ -20,14 +20,14 @@ use crate::desktop::{
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, ease_in_out, prelude::FluentBuilder, relative,
+    Window, div, ease_in_out, prelude::FluentBuilder, relative, svg,
 };
 use std::time::Duration;
 
 const TAB_HEIGHT: f32 = 32.;
 const TAB_TOP: f32 = 8.;
 /// Space between tabs.
-const TAB_GAP: f32 = 4.;
+const TAB_GAP: f32 = radius::LG;
 /// How long a newly active tab and its pane take to fade in.
 const SWITCH: Duration = Duration::from_millis(160);
 
@@ -96,7 +96,7 @@ impl Shell {
             .collect();
         keep_focus(div())
             .relative()
-            .bg(token::pane())
+            .bg(token::chrome())
             .h(zpx(size::HEADER))
             .flex_none()
             .flex()
@@ -128,7 +128,7 @@ impl Shell {
                     .min_w_0()
                     .flex_shrink_1()
                     .flex()
-                    .px(zpx(radius::MD))
+                    .px(zpx(radius::LG))
                     .gap(zpx(TAB_GAP))
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_scroll)
@@ -306,6 +306,7 @@ pub(super) fn tab_face(tab: &Tab, active: bool) -> Div {
 
 fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
     tab.bg(token::backdrop())
+        .rounded_t(zpx(radius::LG))
         .border_t(line())
         .border_l(line())
         .border_r(line())
@@ -315,25 +316,21 @@ fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
 }
 
 fn flare(left: bool) -> Div {
-    let size = zpx(radius::MD);
-    let curve = div()
-        .size_full()
-        .bg(token::pane())
-        .border_b(line())
-        .border_color(token::border());
-    let curve = if left {
-        curve.border_r(line()).rounded_br(size)
+    let size = zpx(radius::LG);
+    let (fill, stroke) = if left {
+        (icon::FLARE_LEFT_FILL, icon::FLARE_LEFT_LINE)
     } else {
-        curve.border_l(line()).rounded_bl(size)
+        (icon::FLARE_RIGHT_FILL, icon::FLARE_RIGHT_LINE)
     };
+    let shape = |path, tint| svg().path(path).absolute().size(size).text_color(tint);
     div()
         .absolute()
         .bottom_0()
         .size(size)
-        .bg(token::backdrop())
-        .when(left, |flare| flare.left(-size).ml(-line()))
-        .when(!left, |flare| flare.right(-size).mr(-line()))
-        .child(curve)
+        .when(left, |flare| flare.left(-size))
+        .when(!left, |flare| flare.right(-size))
+        .child(shape(fill, token::backdrop()))
+        .child(shape(stroke, token::border()))
 }
 
 /// A tab's backgrounds: a coloured tab takes its colour, others the text's.

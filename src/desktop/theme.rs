@@ -348,6 +348,10 @@ pub mod icon {
     /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
     pub const ZOOM_IN: &str = "ui/zoom-in.svg";
     pub const WRAP: &str = "ui/wrap.svg";
+    pub const FLARE_LEFT_FILL: &str = "ui/flare-left-fill.svg";
+    pub const FLARE_LEFT_LINE: &str = "ui/flare-left-line.svg";
+    pub const FLARE_RIGHT_FILL: &str = "ui/flare-right-fill.svg";
+    pub const FLARE_RIGHT_LINE: &str = "ui/flare-right-line.svg";
     pub const SETTINGS: &str = "hugeicons/settings-01.svg";
     pub const HELP: &str = "hugeicons/help-circle.svg";
     pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
@@ -365,6 +369,10 @@ mod tests {
         let named = [
             icon::CHEVRON_RIGHT,
             icon::CHEVRON_DOWN,
+            icon::FLARE_LEFT_FILL,
+            icon::FLARE_LEFT_LINE,
+            icon::FLARE_RIGHT_FILL,
+            icon::FLARE_RIGHT_LINE,
             icon::CHEVRON_UP,
             icon::ARROW_UP,
             icon::ARROW_DOWN,
