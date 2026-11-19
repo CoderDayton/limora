@@ -85,7 +85,8 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - Double-click a tab to rename its focused session; Enter saves, Escape cancels, and an empty name restores the automatic one. Names are saved in `ROOT/tab-names.json`.
 - `+` or Ctrl+Shift+T starts a new `$SHELL` in the space's folder in a new tab. The chevron beside `+` lists the shell and every installed coding agent; picking one starts it in a new tab.
 - An agent starts as a new shell with its command typed at the first prompt, so it runs with your shell's PATH and setup, lands in the shell's history, and quitting it leaves the shell. Installed agents are found once in the background by asking your login shell for its PATH (bounded at 5 s, checked again at most once a minute when a picker opens). **Settings → Agents → Starting agents** has a field of extra arguments for each installed agent, typed after its name (`--model opus`). Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. Panes stay attached while hidden, so switching back is instant.
-- The active tab shows `×` (middle-click closes any tab), which closes the tab but leaves its sessions running in the sidebar; closing the focused tab moves to its neighbour.
+- The active tab opens into the panes below it, its lower corners curving out into the tab bar's bottom line.
+- The active tab shows `×`; other tabs show it under the pointer, in the same slot where they otherwise show the most urgent status light of their sessions, or amber after a bell. The active tab shows no light, since its panes show their own. A pinned tab shows its pin in that slot instead. `×` and middle-click close the tab but leave its sessions running in the sidebar; closing the focused tab moves to its neighbour.
 - Closing the last tab leaves an empty pane with a button that starts your login shell (Ctrl+Shift+T also works); its menu also lists the installed agents.
 - The pointer stays an arrow over the terminal.
 

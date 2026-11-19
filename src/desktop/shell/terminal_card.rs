@@ -1,12 +1,6 @@
 //! The terminal card: tabs on top, then the pane.
 //!
 //! The tab bar sits flat on the card like the sidebar's and Files' headers.
-//! Tabs are bare labels; the active one is a soft pill. Switching changes
-//! only colours, so nothing moves, and the pane fades in. Tabs shrink to
-//! `TAB_MIN` before the strip scrolls; each is as wide as its name, up to
-//! `TAB`; the wheel scrolls it sideways and `+`
-//! stays in reach.
-//!
 //! A tab shows its layout as a small glyph with the focused pane filled, the
 //! focused pane's name, and how many panes it holds.
 use super::{
@@ -30,8 +24,8 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// A tab's height inside the bar.
 const TAB_HEIGHT: f32 = 32.;
+const TAB_TOP: f32 = 8.;
 /// Space between tabs.
 const TAB_GAP: f32 = 4.;
 /// How long a newly active tab and its pane take to fade in.
@@ -109,8 +103,7 @@ impl Shell {
             .items_center()
             .px(zpx(space::S8))
             .gap(zpx(space::S4))
-            .border_b(line())
-            .border_color(token::border())
+            .child(bar_line())
             .on_drag_move(cx.listener(|this, event, _, cx| this.drag_file_off_strip(event, cx)))
             .on_drop(cx.listener(|this, dragged: &DraggedFile, window, cx| {
                 this.drop_file_on_strip(dragged, window, cx)
@@ -131,16 +124,17 @@ impl Shell {
                 div()
                     .id("tabs")
                     .h_full()
-                    .items_center()
+                    .items_end()
                     .min_w_0()
                     .flex_shrink_1()
                     .flex()
+                    .px(zpx(radius::MD))
                     .gap(zpx(TAB_GAP))
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_scroll)
                     .children(tabs),
             )
-            .child(control(self.new_tab_button(cx)))
+            .child(level_with_tabs(self.new_tab_button(cx)))
             .child(drag_region(div().flex_1().h_full().on_drag_move(
                 cx.listener(|this, event, _, cx| this.drag_file_past_tabs(event, cx)),
             )))
@@ -160,7 +154,6 @@ impl Shell {
             .children(self.window_controls(window, cx).filter(|_| !self.files))
     }
 
-    /// One tab. Its outline is always drawn; only colours follow the focus.
     fn tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.tabs[index];
         let active = tab.contains(&self.focus);
@@ -174,55 +167,24 @@ impl Shell {
             .id(id.clone())
             .group(id.clone())
             .flex_shrink_1()
+            .h(zpx(size::HEADER - TAB_TOP))
+            .rounded_b(gpui::px(0.))
+            .when(active, connected)
             .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
             .child(self.tab_name(&selector, active, cx))
-            .children(
-                self.tab_light(index, cx)
-                    .map(|tint| dot(tint).size(zpx(7.))),
-            )
-            .when(count > 1, |tab| tab.child(count_badge(count, None)));
+            .when(count > 1, |tab| tab.child(count_badge(count, None)))
+            .child(self.tab_slot(index, active, &id, cx));
         let element = if pinned {
-            // The pin stands in for the close button; clicking it unpins.
-            element.child(
-                hover_button(
-                    SharedString::from(format!("unpin-tab-{key}")),
-                    id.clone(),
-                    icon::PIN,
-                    true,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    tabs::set_pinned(&mut this.tabs, key, false);
-                    cx.notify();
-                })),
-            )
-        } else {
             element
-                .child(
-                    // Only the active tab has one; others close by middle
-                    // click or their menu.
-                    hover_button(
-                        SharedString::from(format!("close-tab-{key}")),
-                        id.clone(),
-                        icon::CLOSE,
-                        true,
-                    )
-                    // Hidden by state, not by a hover style: a style that
-                    // shows it only at paint skips its layout and panics.
-                    .when(!active, |button| button.hidden())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.end_tabs(vec![key], window, cx);
-                    })),
-                )
-                // Middle click closes, as the close button does.
-                .on_mouse_up(
-                    MouseButton::Middle,
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.end_tabs(vec![key], window, cx);
-                    }),
-                )
+        } else {
+            // Middle click closes, as the close button does.
+            element.on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.end_tabs(vec![key], window, cx);
+                }),
+            )
         };
         self.tab_drag_target(element, index, cx)
             .on_mouse_down(
@@ -246,6 +208,62 @@ impl Shell {
                 }
             }))
             .into_any_element()
+    }
+
+    fn tab_slot(
+        &self,
+        index: usize,
+        active: bool,
+        group: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tab = &self.tabs[index];
+        let key = tab.id;
+        let light = (!active).then(|| self.tab_light(index, cx)).flatten();
+        let shown = active || (tab.pinned && light.is_none());
+        let button = if tab.pinned {
+            hover_button(
+                SharedString::from(format!("unpin-tab-{key}")),
+                group.clone(),
+                icon::PIN,
+                shown,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                tabs::set_pinned(&mut this.tabs, key, false);
+                cx.notify();
+            }))
+        } else {
+            hover_button(
+                SharedString::from(format!("close-tab-{key}")),
+                group.clone(),
+                icon::CLOSE,
+                shown,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.end_tabs(vec![key], window, cx);
+            }))
+        };
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(light, |slot, tint| {
+                slot.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), |light| light.opacity(0.))
+                        .child(dot(tint).size(zpx(7.))),
+                )
+            })
+            .child(button)
     }
 
     /// The focused pane's name, or the rename field while it is renamed.
@@ -284,6 +302,38 @@ pub(super) fn tab_face(tab: &Tab, active: bool) -> Div {
             tab.when_some(fills.resting, |tab, fill| tab.bg(fill))
         })
         .child(layout_glyph(tab, active, tint))
+}
+
+fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    tab.bg(token::backdrop())
+        .border_t(line())
+        .border_l(line())
+        .border_r(line())
+        .border_color(token::border())
+        .child(flare(true))
+        .child(flare(false))
+}
+
+fn flare(left: bool) -> Div {
+    let size = zpx(radius::MD);
+    let curve = div()
+        .size_full()
+        .bg(token::pane())
+        .border_b(line())
+        .border_color(token::border());
+    let curve = if left {
+        curve.border_r(line()).rounded_br(size)
+    } else {
+        curve.border_l(line()).rounded_bl(size)
+    };
+    div()
+        .absolute()
+        .bottom_0()
+        .size(size)
+        .bg(token::backdrop())
+        .when(left, |flare| flare.left(-size).ml(-line()))
+        .when(!left, |flare| flare.right(-size).mr(-line()))
+        .child(curve)
 }
 
 /// A tab's backgrounds: a coloured tab takes its colour, others the text's.
@@ -395,6 +445,25 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -
         .h(relative(rect.h))
         .p(zpx(0.5))
         .child(div().size_full().rounded(zpx(1.)).bg(fill))
+}
+
+fn bar_line() -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(line())
+        .bg(token::border())
+}
+
+fn level_with_tabs(button: impl IntoElement) -> Div {
+    div()
+        .h_full()
+        .pt(zpx(TAB_TOP))
+        .flex()
+        .items_center()
+        .child(button)
 }
 
 /// A header button, centred in the bar.
