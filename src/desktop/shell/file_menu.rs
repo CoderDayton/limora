@@ -323,17 +323,18 @@ impl Shell {
             return;
         };
         let name = edit.input.read(cx).text();
-        let made = match &edit.kind {
-            FileEditKind::Rename(path) => file_ops::rename(path, &name),
+        let kind = edit.kind.clone();
+        let made = match &kind {
+            FileEditKind::Rename(path) => self
+                .move_entry(path, window, cx, |path| {
+                    file_ops::rename(path, &name).map(Some)
+                })
+                .map(|moved| moved.unwrap_or_else(|| path.clone())),
             FileEditKind::New { parent, folder } => file_ops::create(parent, &name, *folder),
         };
         match made {
             Ok(path) => {
-                let kind = edit.kind.clone();
                 self.file_edit = None;
-                if let FileEditKind::Rename(old) = &kind {
-                    self.rekey_expanded(old, &path);
-                }
                 self.refresh(cx);
                 if matches!(kind, FileEditKind::New { folder: false, .. }) {
                     self.open_entry(path, window, cx);
@@ -341,9 +342,33 @@ impl Shell {
                     self.focus_pane(window, cx);
                 }
             }
-            Err(error) => edit.error = Some(error),
+            Err(error) => {
+                if let Some(edit) = self.file_edit.as_mut() {
+                    edit.error = Some(error);
+                }
+            }
         }
         cx.notify();
+    }
+
+    fn move_entry(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&Path) -> file_ops::Outcome<Option<PathBuf>>,
+    ) -> file_ops::Outcome<Option<PathBuf>> {
+        let from = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        if !self.save_files_under(&from, cx) {
+            return Err("Could not save its open tab first, so it was not moved.".into());
+        }
+        let Some(target) = act(path)? else {
+            return Ok(None);
+        };
+        self.rekey_expanded(path, &target);
+        let to = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        self.follow_files(&from, &to, window, cx);
+        Ok(Some(target))
     }
 
     pub(super) fn file_edit_error(&self) -> Option<String> {
@@ -357,16 +382,17 @@ impl Shell {
         &mut self,
         file: &DraggedFile,
         folder: PathBuf,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if file.commit.is_some() || file.path == folder {
             return;
         }
-        let moved = file_ops::move_into(&file.path, &folder).map(|moved| {
-            if let Some(to) = moved {
-                self.rekey_expanded(&file.path, &to);
-            }
-        });
+        let moved = self
+            .move_entry(&file.path, window, cx, |path| {
+                file_ops::move_into(path, &folder)
+            })
+            .map(|_| ());
         if moved.is_ok() && folder != self.cwd().unwrap_or_default() {
             self.expanded.insert(folder);
         }
@@ -479,8 +505,26 @@ impl Shell {
 
     fn trash_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dialog(window, cx);
+        let from = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !self.save_files_under(&from, cx) {
+            let why = "Could not save its open tab first, so it was not moved to the trash.";
+            self.after_file_change(Err(why.into()), cx);
+            return;
+        }
         self.expanded.retain(|open| !open.starts_with(&path));
-        self.in_background(move || file_ops::trash(&path), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { file_ops::trash(&path) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if done.is_ok() {
+                    this.close_files_under(&from, window, cx);
+                }
+                this.after_file_change(done, cx);
+            });
+        })
+        .detach();
     }
 
     fn in_background(

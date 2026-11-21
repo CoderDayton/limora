@@ -784,8 +784,8 @@ impl Shell {
         };
         let (path, directory) = (entry.path.clone(), entry.directory);
         row.drag_over::<DraggedFile>(|row, _, _, _| row.bg(token::selected()))
-            .on_drop(cx.listener(move |this, file: &DraggedFile, _, cx| {
-                this.drop_into(file, target.clone(), cx)
+            .on_drop(cx.listener(move |this, file: &DraggedFile, window, cx| {
+                this.drop_into(file, target.clone(), window, cx)
             }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -805,8 +805,8 @@ impl Shell {
             return list;
         };
         let menu_root = root.clone();
-        list.on_drop(cx.listener(move |this, file: &DraggedFile, _, cx| {
-            this.drop_into(file, root.clone(), cx)
+        list.on_drop(cx.listener(move |this, file: &DraggedFile, window, cx| {
+            this.drop_into(file, root.clone(), window, cx)
         }))
         .on_mouse_down(
             gpui::MouseButton::Right,

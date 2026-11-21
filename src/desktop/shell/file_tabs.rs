@@ -37,6 +37,15 @@ pub(super) fn file_path(key: &str) -> Option<&Path> {
         .filter(|path| path.is_absolute())
 }
 
+fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(from).ok()?;
+    Some(if rest.as_os_str().is_empty() {
+        to.to_path_buf()
+    } else {
+        to.join(rest)
+    })
+}
+
 /// Whether a pane key names a file or a diff rather than a session.
 pub(super) fn is_document(key: &str) -> bool {
     file_path(key).is_some() || diff_view::parse_key(key).is_some()
@@ -529,6 +538,101 @@ impl Shell {
         cx.stop_propagation();
     }
 
+    pub(super) fn save_files_under(&mut self, from: &Path, cx: &mut Context<Self>) -> bool {
+        let views: Vec<Entity<FileView>> = self
+            .editors
+            .iter()
+            .filter(|(key, _)| file_path(key).is_some_and(|path| path.starts_with(from)))
+            .filter_map(|(_, tab)| tab.view.file().cloned())
+            .collect();
+        views
+            .into_iter()
+            .all(|view| !view.read(cx).dirty(cx) || view.update(cx, |view, cx| view.save_now(cx)))
+    }
+
+    pub(super) fn follow_files(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panes = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes())
+            .map(str::to_owned)
+            .chain(self.editors.keys().cloned());
+        let moved: std::collections::BTreeMap<String, String> = panes
+            .filter_map(|key| {
+                let new = file_key(&moved_path(file_path(&key)?, from, to)?);
+                Some((key, new))
+            })
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let mounted: Vec<&String> = moved
+            .iter()
+            .filter(|(old, _)| self.editors.contains_key(*old))
+            .map(|(_, new)| new)
+            .collect();
+        for (old, new) in &moved {
+            self.rekey_file(old, new, cx);
+        }
+        for key in mounted {
+            self.file_tab(key, window, cx);
+        }
+        self.persist_soon(cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_files_under(
+        &mut self,
+        from: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys: std::collections::BTreeSet<String> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes())
+            .map(str::to_owned)
+            .chain(self.editors.keys().cloned())
+            .filter(|key| file_path(key).is_some_and(|path| path.starts_with(from)))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        for key in &keys {
+            self.places.remove(key);
+            self.sources.remove(key);
+            self.close_pane(key, window, cx);
+        }
+        self.persist_soon(cx);
+        cx.notify();
+    }
+
+    fn rekey_file(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        if let Some(place) = self.places.remove(old) {
+            self.places.insert(new.to_owned(), place);
+        }
+        if let Some(place) = self.editors.remove(old).and_then(|tab| tab.view.place(cx)) {
+            self.places.insert(new.to_owned(), place);
+        }
+        if self.sources.remove(old) {
+            self.sources.insert(new.to_owned());
+        }
+        for tab in &mut self.tabs {
+            tab.rename(old, new);
+        }
+        for pane in std::iter::once(&mut self.focus).chain(self.maximized.as_mut()) {
+            if pane == old {
+                *pane = new.to_owned();
+            }
+        }
+    }
+
     /// Follow new font and theme settings in every file tab.
     pub(super) fn restyle_files(&self, window: &Window, cx: &mut Context<Self>) {
         for tab in self.editors.values() {
@@ -539,8 +643,22 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_key, file_path, remembered};
+    use super::{file_key, file_path, moved_path, remembered};
     use std::path::Path;
+
+    #[test]
+    fn a_moved_file_or_folder_carries_the_files_inside_it() {
+        let at = |path: &str, from: &str, to: &str| {
+            moved_path(Path::new(path), Path::new(from), Path::new(to))
+        };
+        assert_eq!(at("/p/a.rs", "/p/a.rs", "/p/b.rs"), Some("/p/b.rs".into()));
+        assert_eq!(
+            at("/p/src/main.rs", "/p/src", "/p/lib"),
+            Some("/p/lib/main.rs".into())
+        );
+        assert_eq!(at("/p/srcx/main.rs", "/p/src", "/p/lib"), None);
+        assert_eq!(at("/p/other.rs", "/p/a.rs", "/p/b.rs"), None);
+    }
 
     #[test]
     fn file_keys_round_trip_and_sessions_are_not_files() {
