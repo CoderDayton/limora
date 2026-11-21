@@ -11,9 +11,8 @@ use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::desktop::shell) enum Row<T> {
-    Head(usize),
+    Head(usize, bool),
     Item(T),
-    NewTab(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +27,7 @@ pub(in crate::desktop::shell) struct SpaceRow<'a> {
     pub space: &'a Space,
     pub open: bool,
     pub selected: bool,
+    pub blank: bool,
     pub rows: Vec<Row<TabRow<'a>>>,
     pub lights: Vec<Light>,
 }
@@ -41,7 +41,7 @@ impl SpaceRow<'_> {
     }
 
     pub(super) fn grouped(&self) -> bool {
-        self.rows.iter().any(|row| matches!(row, Row::Head(_)))
+        self.rows.iter().any(|row| matches!(row, Row::Head(..)))
     }
 }
 
@@ -83,10 +83,7 @@ pub(super) fn rows<T>(
             continue;
         }
         if index > 0 || linked {
-            rows.push(Row::Head(index));
-        }
-        if items.is_empty() {
-            rows.push(Row::NewTab(index));
+            rows.push(Row::Head(index, items.is_empty()));
         }
         rows.extend(items.into_iter().map(Row::Item));
     }
@@ -173,11 +170,36 @@ impl Shell {
                     space,
                     open,
                     selected,
+                    blank: self.blank(space),
                     rows: rows.unwrap_or_default(),
                     lights: self.lights(space, cx),
                 }
             })
             .collect()
+    }
+
+    fn blank(&self, space: &Space) -> bool {
+        if space
+            .worktrees
+            .iter()
+            .skip(1)
+            .any(|worktree| !worktree.hidden)
+        {
+            return false;
+        }
+        let tabs = self.tabs_of(&space.path);
+        let in_tab = |session: &Session| {
+            tabs.iter().any(|&index| {
+                self.tabs[index]
+                    .panes()
+                    .into_iter()
+                    .any(|pane| pane == session.selector || pane == session.id)
+            })
+        };
+        space
+            .sessions
+            .iter()
+            .all(|session| session.state == State::Ended && !in_tab(session))
     }
 
     fn lights(&self, space: &Space, cx: &App) -> Vec<Light> {
@@ -281,15 +303,15 @@ mod tests {
     fn names<T>(laid: &[Row<(&str, T)>]) -> Vec<String> {
         laid.iter()
             .map(|row| match row {
-                Row::Head(at) => format!("head {at}"),
-                Row::NewTab(at) => format!("new {at}"),
+                Row::Head(at, false) => format!("head {at}"),
+                Row::Head(at, true) => format!("empty {at}"),
                 Row::Item((name, _)) => (*name).to_owned(),
             })
             .collect()
     }
 
     #[test]
-    fn worktrees_group_their_sessions_and_empty_ones_offer_a_new_tab() {
+    fn worktrees_group_their_sessions_and_mark_empty_heads() {
         let worktrees = vec![
             worktree("/p", false),
             worktree("/p-a", false),
@@ -300,13 +322,13 @@ mod tests {
         let laid = rows(&worktrees, items, |item| item.1);
         assert_eq!(
             names(&laid),
-            ["head 0", "a", "c", "head 1", "new 1", "head 3", "b", "d"]
+            ["head 0", "a", "c", "empty 1", "head 3", "b", "d"]
         );
         let laid = rows(&worktrees, vec![("b", 3)], |item| item.1);
         assert_eq!(
             names(&laid),
-            ["head 0", "new 0", "head 1", "new 1", "head 3", "b"],
-            "an empty main worktree still offers a new tab"
+            ["empty 0", "empty 1", "head 3", "b"],
+            "an empty main worktree keeps its head"
         );
     }
 
@@ -317,14 +339,12 @@ mod tests {
             rows(&one, vec![("a", 0), ("b", 0)], |item| item.1),
             [Row::Item(("a", 0)), Row::Item(("b", 0))]
         );
-        assert_eq!(
-            rows(&one, Vec::<(&str, usize)>::new(), |item| item.1),
-            [Row::NewTab(0)],
-            "an empty space offers a new tab"
+        assert!(
+            rows(&one, Vec::<(&str, usize)>::new(), |item| item.1).is_empty(),
+            "an empty space has no rows"
         );
-        assert_eq!(
-            rows(&[], Vec::<(&str, usize)>::new(), |item| item.1),
-            [Row::NewTab(0)],
+        assert!(
+            rows(&[], Vec::<(&str, usize)>::new(), |item| item.1).is_empty(),
             "a folder outside git is one implicit worktree"
         );
     }
@@ -364,7 +384,7 @@ mod tests {
         };
         let worktrees = vec![worktree("/p", false), detached];
         let laid = rows(&worktrees, vec![("a", 1)], |item| item.1);
-        assert_eq!(names(&laid), ["head 0", "new 0", "head 1", "a"]);
+        assert_eq!(names(&laid), ["empty 0", "head 1", "a"]);
     }
 
     #[test]

@@ -1,12 +1,12 @@
 use super::{
     super::Shell,
-    EMPTY_ROW, ROW_GAP, row_hover_listener,
+    ROW_GAP, row_hover_listener,
     rows::{Row, SpaceRow, TabRow, has_new},
     space_badge,
     worktree_head::WORKTREE_HEAD,
 };
 use crate::desktop::{
-    components::{SNAPPY, keyed, line, new_mark, zpx},
+    components::{SNAPPY, clipped, keyed, line, new_mark, zpx},
     theme::{radius, size, space, token},
     workspace::Space,
 };
@@ -33,7 +33,7 @@ fn blocks<T>(rows: &[Row<T>]) -> Vec<Block<'_, T>> {
     let mut linked = false;
     for row in rows {
         match row {
-            Row::Head(at) => {
+            Row::Head(at, _) => {
                 linked = *at > 0;
                 blocks.push(if linked {
                     Block::Inset(vec![row])
@@ -126,15 +126,18 @@ impl Shell {
         let (space, open) = (row.space, row.open);
         let spring = |part: &'static str| keyed(part, &space.path);
         let ease = || SpringAnimation::new(SNAPPY).to(open);
-        let name = div()
-            .truncate()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if open || row.selected {
-                token::text()
-            } else {
-                token::text_secondary()
-            })
-            .child(space.name.clone());
+        let name = clipped(
+            spring("space-name"),
+            div()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if open || row.selected {
+                    token::text()
+                } else {
+                    token::text_secondary()
+                }),
+            space.name.clone(),
+        );
         let under = div()
             .overflow_hidden()
             .child(self.space_where(row))
@@ -161,10 +164,16 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(zpx(1.))
-                    .child(name)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(zpx(space::S6))
+                            .child(name.flex_1().min_w_0())
+                            .child(self.card_controls(row, group, cx)),
+                    )
                     .child(under),
-            )
-            .child(self.card_controls(row, group, cx));
+            );
         let height = if open {
             size::SPACE_HEADER
         } else {
@@ -199,29 +208,19 @@ impl Shell {
             .child(
                 div()
                     .flex_none()
-                    .flex()
-                    .overflow_hidden()
-                    .child(div().flex_none().pr(zpx(space::S4)).child(self.space_more(
-                        space,
-                        group.clone(),
-                        cx,
-                    )))
+                    .child(self.space_more(space, cx))
                     .with_spring(
                         keyed("more", &space.path),
                         SpringAnimation::new(SNAPPY).to(more_shown),
-                        |slot, phase| {
-                            let shown = phase.0.clamp(0., 1.);
-                            slot.w(zpx((size::ICON_SMALL + 8.) * shown))
-                        },
+                        |slot, phase| slot.opacity(phase.0.clamp(0., 1.)),
                     ),
             )
-            .child(self.space_fold(space, open, group, cx))
+            .child(self.space_fold(row, cx))
     }
 
     fn card_height(&self, row: &SpaceRow, cx: &gpui::App) -> f32 {
         let height = |item: &Row<TabRow>| match item {
-            Row::Head(_) => WORKTREE_HEAD,
-            Row::NewTab(_) => EMPTY_ROW,
+            Row::Head(..) => WORKTREE_HEAD,
             Row::Item(tab) => self.tab_height(row.space, tab, false, cx),
         };
         blocks(&row.rows)
@@ -267,13 +266,12 @@ mod tests {
     #[test]
     fn linked_worktrees_become_inset_groups_and_main_rows_stay_plain() {
         let rows = vec![
-            Row::Head(0),
+            Row::Head(0, false),
             Row::Item("a"),
-            Row::Head(1),
+            Row::Head(1, false),
             Row::Item("b"),
             Row::Item("c"),
-            Row::Head(2),
-            Row::NewTab(2),
+            Row::Head(2, true),
         ];
         let laid = blocks(&rows);
         assert_eq!(
@@ -282,10 +280,10 @@ mod tests {
                 Block::Row(&rows[0]),
                 Block::Row(&rows[1]),
                 Block::Inset(vec![&rows[2], &rows[3], &rows[4]]),
-                Block::Inset(vec![&rows[5], &rows[6]]),
+                Block::Inset(vec![&rows[5]]),
             ]
         );
-        let plain = vec![Row::Item("a"), Row::NewTab(0)];
+        let plain = vec![Row::Item("a"), Row::Item("b")];
         assert_eq!(
             blocks(&plain),
             [Block::Row(&plain[0]), Block::Row(&plain[1])]

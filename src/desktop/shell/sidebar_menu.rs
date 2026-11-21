@@ -66,7 +66,6 @@ impl Shell {
     /// The options button beside the space count, and its menu while open.
     pub(super) fn sidebar_options(&self, cx: &mut Context<Self>) -> Div {
         let open = self.sidebar_menu;
-        let filtered = FILTERS.iter().any(|key| self.settings.flag(key));
         let mut popup = menu("sidebar-menu", MENU_WIDTH).label(
             div()
                 .px(zpx(space::S8))
@@ -98,7 +97,7 @@ impl Shell {
             .child(
                 icon_button("sidebar-options", icon::FILTER)
                     .when(!open, |button| button.tooltip("Sidebar options"))
-                    .toggled(open || filtered)
+                    .toggled(open)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar_menu = !this.sidebar_menu;
                         cx.notify();

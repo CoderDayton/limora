@@ -213,7 +213,7 @@ impl Shell {
                     .child(self.space_where(row)),
             )
             .child(self.sidebar_options(cx))
-            .child(self.space_more(space, group, cx))
+            .child(self.space_more_on_hover(space, group, cx))
             .children(self.space_new_worktree(space, cx));
         let head = self.space_menu_at(head, space, RAIL_HEAD - 2., true, cx);
         let rows: Vec<AnyElement> = row

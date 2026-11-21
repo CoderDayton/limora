@@ -8,10 +8,13 @@ pub(crate) fn meta(text: impl Into<SharedString>) -> Div {
 }
 
 pub(crate) fn meta_wrapped(text: impl Into<SharedString>) -> Div {
+    meta_style().child(text.into())
+}
+
+pub(crate) fn meta_style() -> Div {
     div()
         .font_family(theme::MONO)
         .text_size(zpx(size::META))
         .line_height(zpx(size::META_LINE))
         .text_color(theme::token::text_muted())
-        .child(text.into())
 }

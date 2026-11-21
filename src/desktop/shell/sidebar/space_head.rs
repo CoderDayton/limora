@@ -1,20 +1,20 @@
 use super::{
     super::Shell,
-    SidebarAction, fine, pip,
+    SidebarAction, fine, fine_line, pip,
     rows::{Light, SpaceRow},
 };
 use crate::desktop::{
-    components::{chevron, glyph, hover_button, icon_button, keyed, menu_at, zpx},
+    components::{IconButton, clipped, glyph, icon_button, keyed, menu_at, zpx},
     paths,
     theme::{
-        icon, size, space,
+        icon, space,
         token::{self, Tone},
     },
     workspace::Space,
 };
 use gpui::{
     Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
+    Stateful, Styled, deferred, div, prelude::FluentBuilder,
 };
 
 const MAX_PIPS: usize = 2;
@@ -36,15 +36,15 @@ impl Shell {
                 .count();
             let tabs = row.tabs();
             let plural = |count: usize| if count == 1 { "" } else { "s" };
-            return line.child(
-                fine(format!(
+            return line.child(clipped(
+                keyed("space-where", &row.space.path),
+                fine_line().min_w_0(),
+                format!(
                     "{worktrees} worktree{} · {tabs} tab{}",
                     plural(worktrees),
                     plural(tabs)
-                ))
-                .min_w_0()
-                .truncate(),
-            );
+                ),
+            ));
         }
         let space = row.space;
         let git = match self.space_git.get(&space.path) {
@@ -53,15 +53,19 @@ impl Shell {
             Some(_) => {
                 return line
                     .child(glyph(icon::FOLDER, 13., token::text_muted()))
-                    .child(fine(paths::tilde(&space.path)).min_w_0());
+                    .child(clipped(
+                        keyed("space-folder", &space.path),
+                        fine_line().min_w_0(),
+                        paths::tilde(&space.path),
+                    ));
             }
         };
         line.child(glyph(icon::BRANCH, 13., token::text_muted()))
-            .child(
-                fine(git.branch.clone().unwrap_or_else(|| "HEAD".into()))
-                    .min_w_0()
-                    .flex_shrink_1(),
-            )
+            .child(clipped(
+                keyed("space-branch", &space.path),
+                fine_line().min_w_0().flex_shrink_1(),
+                git.branch.clone().unwrap_or_else(|| "HEAD".into()),
+            ))
             .children(self.line_counts(space))
     }
 
@@ -89,45 +93,44 @@ impl Shell {
         )
     }
 
-    pub(super) fn space_fold(
-        &self,
-        space: &Space,
-        open: bool,
-        group: SharedString,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .id(keyed("space-fold", &space.path))
-            .size(zpx(size::ICON_SMALL + 4.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .opacity(0.55)
-            .group_hover(group, |button| button.opacity(1.))
-            .child(chevron(
-                keyed("space-turn", &space.path),
-                open,
-                token::text_muted(),
-            ))
+    pub(super) fn space_fold(&self, row: &SpaceRow, cx: &mut Context<Self>) -> IconButton {
+        let space = row.space;
+        if row.blank {
+            let new_tab = SidebarAction::NewTab {
+                space: space.path.clone(),
+                folder: space.path.clone(),
+            };
+            return icon_button(keyed("space-new-tab", &space.path), icon::PLUS)
+                .compact()
+                .tooltip("New tab")
+                .on_click(self.click(new_tab, cx));
+        }
+        icon_button(keyed("space-fold", &space.path), icon::CHEVRON_RIGHT)
+            .compact()
+            .folds(row.open)
             .on_click(self.click(SidebarAction::ToggleFold(space.path.clone()), cx))
     }
 
-    pub(super) fn space_more(
+    pub(super) fn space_more(&self, space: &Space, cx: &mut Context<Self>) -> IconButton {
+        let menu_open = self.space_menu.as_ref() == Some(&space.path);
+        icon_button(keyed("space-more", &space.path), icon::MORE)
+            .compact()
+            .toggled(menu_open)
+            .on_click(self.click(SidebarAction::ToggleSpaceMenu(space.path.clone()), cx))
+    }
+
+    pub(super) fn space_more_on_hover(
         &self,
         space: &Space,
         group: SharedString,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let menu_open = self.space_menu.as_ref() == Some(&space.path);
-        hover_button(
-            keyed("space-more", &space.path),
-            group,
-            icon::MORE,
-            menu_open,
-        )
-        .on_click(self.click(SidebarAction::ToggleSpaceMenu(space.path.clone()), cx))
+    ) -> Div {
+        div()
+            .flex_none()
+            .when(self.space_menu.as_ref() != Some(&space.path), |slot| {
+                slot.opacity(0.).group_hover(group, |slot| slot.opacity(1.))
+            })
+            .child(self.space_more(space, cx))
     }
 
     pub(super) fn space_new_worktree(

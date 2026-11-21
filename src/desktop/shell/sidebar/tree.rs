@@ -5,7 +5,7 @@ use super::{
     space_badge,
 };
 use crate::desktop::{
-    components::{Glow, line, new_mark, zpx},
+    components::{Glow, clipped, keyed, line, new_mark, zpx},
     theme::{radius, size, space, token},
     workspace::Space,
 };
@@ -28,7 +28,7 @@ fn branches<T>(rows: &[Row<T>]) -> Vec<Branch<'_, T>> {
     let mut branches: Vec<Branch<T>> = Vec::new();
     for row in rows {
         match row {
-            Row::Head(_) => branches.push(Branch {
+            Row::Head(..) => branches.push(Branch {
                 head: Some(row),
                 rows: Vec::new(),
             }),
@@ -100,9 +100,10 @@ impl Shell {
             .cursor_pointer()
             .on_hover(Glow::hover(&glow))
             .child(glow)
-            .child(self.space_fold(space, open, group.clone(), cx))
+            .child(self.space_fold(row, cx))
             .child(space_badge(&space.name, space.icon.as_deref(), TREE_TILE))
-            .child(
+            .child(clipped(
+                keyed("space-name", &space.path),
                 div()
                     .flex_1()
                     .min_w_0()
@@ -112,9 +113,9 @@ impl Shell {
                         token::text()
                     } else {
                         token::text_secondary()
-                    })
-                    .child(space.name.clone()),
-            )
+                    }),
+                space.name.clone(),
+            ))
             .when(!open && has_new(space), |head| head.child(new_mark()))
             .children(
                 (open && !row.grouped())
@@ -123,7 +124,7 @@ impl Shell {
             )
             .children(self.space_pips(&row.lights).filter(|_| !open))
             .when(open, |head| head.child(fine(row.tabs().to_string())))
-            .child(self.space_more(space, group, cx));
+            .child(self.space_more_on_hover(space, group, cx));
         let head = self
             .space_menu_at(head, space, TREE_HEAD - 2., true, cx)
             .on_click(self.click(SidebarAction::ToggleFold(space.path.clone()), cx));
@@ -149,7 +150,9 @@ impl Shell {
                     .flex_col()
                     .gap(zpx(ROW_GAP))
                     .child(self.row(space, head, true, cx))
-                    .child(guide().children(items))
+                    .when(!items.is_empty(), |branch| {
+                        branch.child(guide().children(items))
+                    })
                     .into_any_element(),
                 None => div()
                     .flex()
@@ -169,7 +172,12 @@ mod tests {
 
     #[test]
     fn each_worktree_head_nests_the_rows_after_it() {
-        let rows = vec![Row::Head(0), Row::Item("a"), Row::Head(1), Row::NewTab(1)];
+        let rows = vec![
+            Row::Head(0, false),
+            Row::Item("a"),
+            Row::Head(1, false),
+            Row::Item("b"),
+        ];
         let laid: Vec<_> = branches(&rows)
             .into_iter()
             .map(|branch| (branch.head, branch.rows))

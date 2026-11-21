@@ -12,7 +12,7 @@ use super::{
     Shell, session_menu::SessionMenu, space_drag::DraggedSpace, window_chrome::drag_region,
 };
 use crate::desktop::{
-    components::{Glow, card_header, dot, glyph, keep_focus, key, meta, panel, zpx},
+    components::{Glow, card_header, dot, glyph, keep_focus, key, meta, meta_style, panel, zpx},
     programs,
     theme::{self, icon, radius, size, space, token},
     workspace::Space,
@@ -26,7 +26,6 @@ use rows::{Row, TabRow};
 use std::path::PathBuf;
 
 pub(super) const TILE: f32 = 24.;
-const EMPTY_ROW: f32 = 28.;
 const ROW_GAP: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +100,14 @@ pub(super) fn row_hover_listener(
 }
 
 fn fine(text: impl Into<SharedString>) -> Div {
-    meta(text).text_size(zpx(size::LABEL)).line_height(zpx(17.))
+    fine_line().child(text.into())
+}
+
+fn fine_line() -> Div {
+    meta_style()
+        .truncate()
+        .text_size(zpx(size::LABEL))
+        .line_height(zpx(17.))
 }
 
 fn pip(tint: Hsla, hidden: bool) -> Div {
@@ -127,8 +133,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            Row::Head(at) => self.worktree_head(space, *at, cx),
-            Row::NewTab(at) => self.new_tab_for(space, *at, cx),
+            Row::Head(at, empty) => self.worktree_head(space, *at, *empty, cx),
             Row::Item(tab) => self.session_row(space, tab, compact, cx),
         }
     }

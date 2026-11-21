@@ -19,6 +19,7 @@ enum Motion {
     Spin,
     /// Turns a quarter while hovered.
     Turn,
+    Fold(bool),
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -82,6 +83,11 @@ impl IconButton {
     /// A smaller button, for inside a text box.
     pub(crate) fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    pub(crate) fn folds(mut self, open: bool) -> Self {
+        self.motion = Motion::Fold(open);
         self
     }
 
@@ -201,6 +207,21 @@ impl RenderOnce for IconButton {
     }
 }
 
+fn pose_of(motion: Motion, value: f32) -> Transformation {
+    match motion {
+        Motion::Pop => {
+            let scale = if value >= 0. {
+                1. + 0.14 * value
+            } else {
+                1. + 0.18 * value
+            };
+            Transformation::scale(gpui::size(scale, scale))
+        }
+        Motion::Spin => Transformation::rotate(radians(value * TAU)),
+        Motion::Turn | Motion::Fold(_) => Transformation::rotate(radians(value * FRAC_PI_2)),
+    }
+}
+
 impl Render for Face {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (look, now) = (self.look, self.pointer);
@@ -242,28 +263,16 @@ impl Render for Face {
             .with_spring(
                 "icon",
                 SpringAnimation::new(match motion {
-                    Motion::Pop => SNAPPY,
+                    Motion::Pop | Motion::Fold(_) => SNAPPY,
                     _ => SWING,
                 })
                 .to(match motion {
                     Motion::Pop => pose,
                     Motion::Spin => clicks as f32,
                     Motion::Turn => f32::from(now.hover),
+                    Motion::Fold(open) => f32::from(open),
                 }),
-                move |icon, value| {
-                    icon.with_transformation(match motion {
-                        Motion::Pop => {
-                            let scale = if value >= 0. {
-                                1. + 0.14 * value
-                            } else {
-                                1. + 0.18 * value
-                            };
-                            Transformation::scale(gpui::size(scale, scale))
-                        }
-                        Motion::Spin => Transformation::rotate(radians(value * TAU)),
-                        Motion::Turn => Transformation::rotate(radians(value * FRAC_PI_2)),
-                    })
-                },
+                move |icon, value| icon.with_transformation(pose_of(motion, value)),
             );
         // The fill and the icon's colour follow the pointer smoothly.
         let on = now.hover || look.toggled;

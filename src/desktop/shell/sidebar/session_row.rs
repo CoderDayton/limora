@@ -5,11 +5,11 @@ use super::{
         running::busy_with,
         session_menu::SessionMenu,
     },
-    SidebarAction, fine, pip,
+    SidebarAction, fine, fine_line, pip,
     rows::{TabRow, place},
 };
 use crate::desktop::{
-    components::{Glow, WORKING, dot, glyph, hover_button, key, keyed, zpx},
+    components::{Glow, WORKING, clipped, dot, glyph, hover_button, key, keyed, zpx},
     theme::{
         icon, radius, size, space,
         token::{self, Tone},
@@ -175,13 +175,16 @@ impl Shell {
         } else {
             token::text_secondary()
         };
-        let name = div()
-            .truncate()
-            .text_size(zpx(size::SMALL))
-            .line_height(zpx(22.))
-            .text_color(tint)
-            .opacity(fade)
-            .child(self.tab_label(session));
+        let name = clipped(
+            keyed("session-name", &selector),
+            div()
+                .truncate()
+                .text_size(zpx(size::SMALL))
+                .line_height(zpx(22.))
+                .text_color(tint)
+                .opacity(fade),
+            self.tab_label(session),
+        );
         let height = row_height(compact, &look.under);
         let base = div()
             .id(group.clone())
@@ -224,7 +227,7 @@ impl Shell {
     fn full_body(
         &self,
         base: Stateful<Div>,
-        name: Div,
+        name: Stateful<Div>,
         row: &TabRow,
         look: &Look,
         cx: &mut Context<Self>,
@@ -237,12 +240,13 @@ impl Shell {
             .child(div().flex_1().min_w_0().flex().flex_col().child(name).when(
                 !look.under.is_empty(),
                 |text| {
-                    text.child(
-                        fine(look.under.clone())
-                            .truncate()
+                    text.child(clipped(
+                        keyed("session-under", selector),
+                        fine_line()
                             .opacity(fade)
                             .when_some(look.under_tint, |line, tint| line.text_color(tint)),
-                    )
+                        look.under.clone(),
+                    ))
                 },
             ))
             .children(
@@ -254,7 +258,7 @@ impl Shell {
     fn compact_body(
         &self,
         base: Stateful<Div>,
-        name: Div,
+        name: Stateful<Div>,
         row: &TabRow,
         look: &Look,
         selector: &str,
@@ -275,14 +279,15 @@ impl Shell {
             )
             .child(name.flex_1().min_w_0())
             .when(!look.under.is_empty(), |row| {
-                row.child(
-                    fine(look.under.clone())
+                row.child(clipped(
+                    keyed("session-under", selector),
+                    fine_line()
                         .flex_shrink_1()
                         .min_w_0()
                         .max_w(gpui::relative(0.55))
-                        .truncate()
                         .when_some(look.under_tint, |line, tint| line.text_color(tint)),
-                )
+                    look.under.clone(),
+                ))
             })
             .children(
                 look.light

@@ -1,20 +1,16 @@
-use super::{super::Shell, EMPTY_ROW, SidebarAction};
+use super::{super::Shell, SidebarAction};
 use crate::desktop::{
     components::{
-        Glow, glyph, hover_button, keyed, menu, menu_at, menu_item, menu_separator, meta, new_mark,
-        zpx,
+        clipped, glyph, hover_button, keyed, menu, menu_at, menu_item, menu_separator, meta_style,
+        new_mark, zpx,
     },
     spaces as store,
-    theme::{
-        icon, radius, size, space,
-        token::{self, Tone},
-    },
+    theme::{icon, size, space, token},
     workspace::Space,
 };
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
-    prelude::FluentBuilder,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 
@@ -26,6 +22,7 @@ impl Shell {
         &self,
         space: &Space,
         at: usize,
+        empty: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(worktree) = space.worktrees.get(at) else {
@@ -54,13 +51,15 @@ impl Shell {
             .gap(zpx(space::S6))
             .cursor_pointer()
             .child(glyph(icon::BRANCH, 11., token::text_muted()))
-            .child(
-                meta(worktree.label())
+            .child(clipped(
+                keyed("worktree-label", &worktree.path),
+                meta_style()
                     .min_w_0()
                     .truncate()
                     .text_size(zpx(size::LABEL))
                     .line_height(zpx(WORKTREE_HEAD)),
-            )
+                worktree.label(),
+            ))
             .children((at == 0).then(|| self.line_counts(space)).flatten())
             .when(worktree.new, |head| head.child(new_mark()))
             .child(div().flex_1())
@@ -69,7 +68,7 @@ impl Shell {
                     keyed("worktree-new-tab", &worktree.path),
                     group.clone(),
                     icon::PLUS,
-                    false,
+                    empty,
                 )
                 .on_click(self.click(new_tab, cx)),
             )
@@ -96,57 +95,6 @@ impl Shell {
             self.right_click(move |at| SidebarAction::WorktreeMenu(path.clone(), at), cx),
         )
         .into_any_element()
-    }
-
-    pub(super) fn new_tab_for(
-        &self,
-        space: &Space,
-        at: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (folder, active) = match space.worktrees.get(at).filter(|_| at > 0) {
-            Some(worktree) => (&worktree.path, false),
-            None => (
-                &space.path,
-                self.focus.is_empty() && self.space_path.as_ref() == Some(&space.path),
-            ),
-        };
-        let action = SidebarAction::NewTab {
-            space: space.path.clone(),
-            folder: folder.clone(),
-        };
-        let group: SharedString = format!("new-tab-{}", folder.display()).into();
-        self.new_tab_row(group, active, cx)
-            .on_click(self.click(action, cx))
-            .into_any_element()
-    }
-
-    pub(super) fn new_tab_row(
-        &self,
-        group: SharedString,
-        active: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        div()
-            .id(group.clone())
-            .group(group.clone())
-            .h(zpx(EMPTY_ROW))
-            .pl(zpx(space::S10))
-            .flex()
-            .items_center()
-            .gap(zpx(space::S8))
-            .flex_none()
-            .rounded(zpx(radius::MD))
-            .cursor_pointer()
-            .text_size(zpx(size::SMALL))
-            .text_color(token::text_muted())
-            .when(active, |row| row.bg(Tone::Accent.tint_strong()))
-            .map(|row| {
-                let glow = self.hover_glow(&group, token::row_glow(), cx);
-                row.on_hover(Glow::hover(&glow)).child(glow)
-            })
-            .child(glyph(icon::PLUS, 13., token::text_muted()))
-            .child("New tab")
     }
 
     fn worktree_menu_popup(
