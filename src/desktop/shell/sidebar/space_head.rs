@@ -1,13 +1,13 @@
 use super::{
     super::Shell,
-    SidebarAction, fine, fine_line, pip,
+    SidebarAction, fine, fine_line,
     rows::{Light, SpaceRow},
 };
 use crate::desktop::{
-    components::{IconButton, clipped, glyph, icon_button, keyed, menu_at, zpx},
+    components::{IconButton, clipped, dot, glyph, icon_button, keyed, menu_at, zpx},
     paths,
     theme::{
-        icon, space,
+        icon, size, space,
         token::{self, Tone},
     },
     workspace::Space,
@@ -17,7 +17,24 @@ use gpui::{
     Stateful, Styled, deferred, div, prelude::FluentBuilder,
 };
 
-const MAX_PIPS: usize = 2;
+pub(super) fn tally(lights: &[Light]) -> Option<Div> {
+    if lights.is_empty() {
+        return None;
+    }
+    let mark = lights
+        .iter()
+        .find(|light| light.urgent)
+        .or_else(|| lights.iter().find(|light| light.busy));
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(zpx(space::S6))
+            .children(mark.map(|light| dot(light.tint).size(zpx(8.))))
+            .child(fine(lights.len().to_string())),
+    )
+}
 
 impl Shell {
     pub(super) fn space_where(&self, row: &SpaceRow) -> Div {
@@ -133,6 +150,43 @@ impl Shell {
             .child(self.space_more(space, cx))
     }
 
+    pub(super) fn space_trail(
+        &self,
+        row: &SpaceRow,
+        group: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let space = row.space;
+        let menu_open = self.space_menu.as_ref() == Some(&space.path);
+        let side = size::ROW - 8.;
+        let count = tally(&row.lights).filter(|_| !row.open).map(|count| {
+            if menu_open {
+                count.opacity(0.)
+            } else {
+                count.group_hover(group.clone(), |count| count.opacity(0.))
+            }
+        });
+        div()
+            .relative()
+            .flex_none()
+            .min_w(zpx(side))
+            .h(zpx(side))
+            .flex()
+            .items_center()
+            .justify_end()
+            .children(count)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .when(!menu_open, |slot| {
+                        slot.opacity(0.).group_hover(group, |slot| slot.opacity(1.))
+                    })
+                    .child(self.space_more(space, cx)),
+            )
+    }
+
     pub(super) fn space_new_worktree(
         &self,
         space: &Space,
@@ -183,27 +237,6 @@ impl Shell {
         row.on_mouse_down(
             MouseButton::Right,
             self.right_click(move |at| SidebarAction::SpaceMenu(path.clone(), at), cx),
-        )
-    }
-
-    pub(super) fn space_pips(&self, lights: &[Light]) -> Option<Div> {
-        if lights.is_empty() {
-            return None;
-        }
-        let more = lights.len().saturating_sub(MAX_PIPS);
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(zpx(space::S4))
-                .children(
-                    lights
-                        .iter()
-                        .take(MAX_PIPS)
-                        .map(|light| pip(light.tint, true)),
-                )
-                .when(more > 0, |pips| pips.child(fine(format!("+{more}")))),
         )
     }
 }

@@ -23,7 +23,7 @@ use gpui::{
 
 const SESSION_ROW: f32 = 47.;
 const SOLO_ROW: f32 = 30.;
-const COMPACT_ROW: f32 = 28.;
+pub(super) const COMPACT_ROW: f32 = 30.;
 const DETACHED_TEXT: f32 = 0.5;
 
 fn row_height(compact: bool, under: &str) -> f32 {
@@ -31,6 +31,14 @@ fn row_height(compact: bool, under: &str) -> f32 {
         (true, _) => COMPACT_ROW,
         (false, true) => SOLO_ROW,
         (false, false) => SESSION_ROW,
+    }
+}
+
+fn with_place(word: &str, place: &str) -> String {
+    if place.is_empty() {
+        word.to_owned()
+    } else {
+        format!("{word} · {place}")
     }
 }
 
@@ -123,16 +131,13 @@ impl Shell {
                 }
                 ("state", State::Recovered) => "recovered".into(),
                 ("state", State::Ended) => "ended".into(),
-                (_, State::Live) => format!(
-                    "{place} · {}",
-                    age_text(session.age(), &self.settings.text("general.time"))
-                ),
-                (_, State::Recovered) => format!("recovered · {place}"),
-                (_, State::Ended) => format!("ended · {place}"),
+                (_, State::Live) => place.clone(),
+                (_, State::Recovered) => with_place("recovered", &place),
+                (_, State::Ended) => with_place("ended", &place),
             };
             if self.rang.contains(&session.selector) {
                 let light = Some(Tone::Warm.solid());
-                return (format!("bell · {place}"), light, light);
+                return (with_place("bell", &place), light, light);
             }
             let word = (self.settings.flag("sidebar.status_words") && session.state != State::Live)
                 .then(|| state_tint(session.state));
@@ -220,7 +225,7 @@ impl Shell {
         } else {
             self.full_body(base, name, row, &look, cx)
         };
-        base.child(self.end_slot(session, row.tab, look.detached, group, cx))
+        base.child(self.end_slot(session, look.detached, group, cx))
             .into_any_element()
     }
 
@@ -277,14 +282,19 @@ impl Shell {
                         badge_sized(row.session, row.tab.is_some(), size::ICON_SMALL).opacity(fade),
                     ),
             )
-            .child(name.flex_1().min_w_0())
+            .child(name.map(|name| {
+                if look.under.is_empty() {
+                    name.flex_1().min_w_0()
+                } else {
+                    name.flex_none().max_w(gpui::relative(0.7))
+                }
+            }))
             .when(!look.under.is_empty(), |row| {
                 row.child(clipped(
                     keyed("session-under", selector),
                     fine_line()
-                        .flex_shrink_1()
+                        .flex_1()
                         .min_w_0()
-                        .max_w(gpui::relative(0.55))
                         .when_some(look.under_tint, |line, tint| line.text_color(tint)),
                     look.under.clone(),
                 ))
@@ -315,37 +325,45 @@ impl Shell {
     fn end_slot(
         &self,
         session: &Session,
-        tab: Option<usize>,
         detached: bool,
         group: SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
         let selector = session.selector.clone();
+        let side = size::ICON_SMALL + 4.;
+        let age = (session.state == State::Live && !detached)
+            .then(|| age_text(session.age(), &self.settings.text("general.time")));
         div()
             .relative()
             .flex_none()
-            .w(zpx(size::ICON_SMALL + 4.))
-            .h(zpx(size::ICON_SMALL + 4.))
+            .min_w(zpx(side))
+            .h(zpx(side))
+            .ml(zpx(space::S6))
             .flex()
             .items_center()
-            .justify_center()
-            .children(tab.map(|number| {
-                let hidden = session.state != State::Ended;
-                fine(number.to_string())
-                    .absolute()
-                    .when(hidden, |number_box| {
-                        number_box.group_hover(group.clone(), |n| n.opacity(0.))
-                    })
+            .justify_end()
+            .children(age.map(|age| {
+                fine(age)
+                    .flex_none()
+                    .group_hover(group.clone(), |age| age.opacity(0.))
             }))
             .children(detached.then(|| {
                 div()
                     .absolute()
+                    .right_0()
+                    .size(zpx(side))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .group_hover(group.clone(), |icon| icon.opacity(0.))
                     .child(glyph(icon::DETACH, size::ICON_SMALL, token::text_muted()))
             }))
             .when(session.state != State::Ended, |slot| {
                 slot.child(
                     hover_button(keyed("end", &selector), group.clone(), icon::CLOSE, false)
+                        .absolute()
+                        .top_0()
+                        .right_0()
                         .on_click(self.click(SidebarAction::End(selector.clone()), cx)),
                 )
             })

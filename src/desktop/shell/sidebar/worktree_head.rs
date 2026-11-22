@@ -5,16 +5,17 @@ use crate::desktop::{
         new_mark, zpx,
     },
     spaces as store,
-    theme::{icon, size, space, token},
+    theme::{self, icon, size, space, token},
     workspace::Space,
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 
-pub(super) const WORKTREE_HEAD: f32 = 24.;
+pub(super) const WORKTREE_HEAD: f32 = 28.;
+pub(super) const BRANCH_GLYPH: f32 = 12.;
 const MENU_WIDTH: f32 = 200.;
 
 impl Shell {
@@ -50,13 +51,15 @@ impl Shell {
             .items_center()
             .gap(zpx(space::S6))
             .cursor_pointer()
-            .child(glyph(icon::BRANCH, 11., token::text_muted()))
+            .child(glyph(icon::BRANCH, BRANCH_GLYPH, theme::badge(&space.name)))
             .child(clipped(
                 keyed("worktree-label", &worktree.path),
                 meta_style()
                     .min_w_0()
                     .truncate()
                     .text_size(zpx(size::LABEL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(token::text_secondary())
                     .line_height(zpx(WORKTREE_HEAD)),
                 worktree.label(),
             ))

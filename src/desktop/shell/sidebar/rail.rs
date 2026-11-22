@@ -1,8 +1,9 @@
 use super::{
     super::Shell,
     ROW_GAP, SidebarAction,
+    cards::{Block, blocks},
     rows::{SpaceRow, has_new, rollup},
-    space_badge,
+    space_badge, worktree_rule,
 };
 use crate::desktop::{
     components::{Tooltip, glyph, keep_focus, line, meta, zpx},
@@ -50,12 +51,12 @@ impl Shell {
                 .flex_col()
                 .map(|content| match shown {
                     Some(row) => content.child(self.rail_space(row, cx)),
-                    None => content.child(self.rail_none(cx)),
+                    None => content.child(self.rail_none()),
                 }),
         )
     }
 
-    fn rail_none(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rail_none(&self) -> impl IntoElement {
         let hint = if self.snapshot.spaces.is_empty() {
             "no spaces yet"
         } else {
@@ -70,22 +71,20 @@ impl Shell {
             .flex()
             .items_center()
             .child(div().flex_1().min_w_0().child(meta(hint)))
-            .child(self.sidebar_options(cx))
     }
 
     fn rail_tiles(&self, model: &[SpaceRow], cx: &mut Context<Self>) -> impl IntoElement {
         let tiles: Vec<AnyElement> = model.iter().map(|row| self.rail_tile(row, cx)).collect();
-        keep_focus(div())
+        let column = keep_focus(div())
             .id("rail-tiles")
-            .w(zpx(RAIL))
-            .flex_none()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .pt(zpx(space::S12))
             .flex()
             .flex_col()
             .items_center()
             .gap(zpx(RAIL_GAP))
-            .border_r(line())
-            .border_color(token::border_subtle())
             .overflow_y_scroll()
             .child(
                 div()
@@ -115,6 +114,21 @@ impl Shell {
                     .on_drag_move(
                         cx.listener(|this, event, _, cx| this.drag_below_spaces(event, cx)),
                     ),
+            );
+        div()
+            .w(zpx(RAIL))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .border_r(line())
+            .border_color(token::border_subtle())
+            .child(column)
+            .child(
+                div()
+                    .flex_none()
+                    .py(zpx(space::S8))
+                    .child(self.sidebar_options(cx)),
             )
     }
 
@@ -140,7 +154,12 @@ impl Shell {
             .when(!row.selected, |tile| {
                 tile.hover(|tile| tile.bg(token::hover()))
             })
-            .child(space_badge(&space.name, space.icon.as_deref(), RAIL_TILE))
+            .child(space_badge(
+                &space.name,
+                &row.letters,
+                space.icon.as_deref(),
+                RAIL_TILE,
+            ))
             .children(rollup(&row.lights).map(|light| {
                 div()
                     .absolute()
@@ -159,7 +178,7 @@ impl Shell {
         } else {
             self.space_menu_at(tile, space, RAIL_BOX, false, cx)
         };
-        let tile = self.drag_source(tile, space, cx);
+        let tile = self.drag_source(tile, space, &row.letters, cx);
         self.drop_target(tile, row.index, space, RAIL_GAP, cx)
             .into_any_element()
     }
@@ -195,31 +214,33 @@ impl Shell {
             .pl(zpx(space::S12))
             .pr(zpx(space::S8))
             .flex()
-            .items_center()
-            .gap(zpx(space::S6))
+            .flex_col()
+            .justify_center()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(zpx(space::S6))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .truncate()
                             .text_size(zpx(size::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(space.name.clone()),
                     )
-                    .child(self.space_where(row)),
+                    .child(self.space_more_on_hover(space, group, cx))
+                    .children(self.space_new_worktree(space, cx)),
             )
-            .child(self.sidebar_options(cx))
-            .child(self.space_more_on_hover(space, group, cx))
-            .children(self.space_new_worktree(space, cx));
+            .child(self.space_where(row).mt(zpx(-space::S4)));
         let head = self.space_menu_at(head, space, RAIL_HEAD - 2., true, cx);
-        let rows: Vec<AnyElement> = row
-            .rows
-            .iter()
-            .map(|item| self.row(space, item, false, cx))
+        let rows: Vec<AnyElement> = blocks(&row.rows)
+            .into_iter()
+            .map(|block| match block {
+                Block::Row(item) => self.row(space, item, false, cx),
+                Block::Rule => worktree_rule().into_any_element(),
+            })
             .collect();
         div()
             .flex_1()

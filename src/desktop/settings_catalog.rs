@@ -1005,11 +1005,7 @@ pub(super) const CATEGORIES: &[Category] = &[
                         "Session subtitle",
                         "",
                         "folder",
-                        &[
-                            ("folder", "Folder · age"),
-                            ("state", "State"),
-                            ("none", "None"),
-                        ],
+                        &[("folder", "Folder"), ("state", "State"), ("none", "None")],
                     ),
                     toggle(
                         "sidebar.status_words",

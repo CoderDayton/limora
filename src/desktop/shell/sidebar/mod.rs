@@ -12,7 +12,9 @@ use super::{
     Shell, session_menu::SessionMenu, space_drag::DraggedSpace, window_chrome::drag_region,
 };
 use crate::desktop::{
-    components::{Glow, card_header, dot, glyph, keep_focus, key, meta, meta_style, panel, zpx},
+    components::{
+        Glow, card_header, dot, glyph, keep_focus, key, line, meta, meta_style, panel, zpx,
+    },
     programs,
     theme::{self, icon, radius, size, space, token},
     workspace::Space,
@@ -27,6 +29,9 @@ use std::path::PathBuf;
 
 pub(super) const TILE: f32 = 24.;
 const ROW_GAP: f32 = 2.;
+const PAIR_MIN: f32 = 11.5;
+const RULE_GAP: f32 = space::S4;
+pub(super) const RULE: f32 = ROW_GAP + 2. * RULE_GAP + size::BORDER;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarLayout {
@@ -59,13 +64,81 @@ pub(super) enum SidebarAction {
     SessionMenu(SessionMenu),
 }
 
-pub(super) fn space_badge(name: &str, icon: Option<&str>, tile: f32) -> Div {
-    let initial = name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
+fn words(name: &str) -> Vec<Vec<char>> {
+    let mut words: Vec<Vec<char>> = Vec::new();
+    let mut before: Option<char> = None;
+    for letter in name.chars() {
+        if !letter.is_alphanumeric() {
+            before = None;
+            continue;
+        }
+        let hump = before.is_some_and(char::is_lowercase) && letter.is_uppercase();
+        match words.last_mut() {
+            Some(word) if before.is_some() && !hump => word.push(letter),
+            _ => words.push(vec![letter]),
+        }
+        before = Some(letter);
+    }
+    words
+}
+
+fn upper(letter: char) -> String {
+    letter.to_uppercase().collect()
+}
+
+fn letters(name: &str) -> String {
+    let words = words(name);
+    match words.as_slice() {
+        [] => "?".into(),
+        [word] => word
+            .iter()
+            .take(2)
+            .enumerate()
+            .fold(String::new(), |mut text, (at, &letter)| {
+                match at {
+                    0 => text.push_str(&upper(letter)),
+                    _ => text.push(letter),
+                }
+                text
+            }),
+        [first, second, ..] => upper(first[0]) + &upper(second[0]),
+    }
+}
+
+pub(super) fn initials(names: &[&str]) -> Vec<String> {
+    let mut taken: Vec<String> = Vec::new();
+    for name in names {
+        let base = letters(name);
+        let lead: String = base.chars().take(1).collect();
+        let free = std::iter::once(base.clone())
+            .chain(
+                name.chars()
+                    .filter(|letter| letter.is_alphanumeric())
+                    .skip(1)
+                    .map(|letter| format!("{lead}{letter}")),
+            )
+            .find(|candidate| !taken.contains(candidate))
+            .unwrap_or(base);
+        taken.push(free);
+    }
+    taken
+}
+
+fn worktree_rule() -> Div {
+    div()
+        .h(line())
+        .flex_none()
+        .my(zpx(RULE_GAP))
+        .bg(token::border())
+}
+
+pub(super) fn space_badge(name: &str, letters: &str, icon: Option<&str>, tile: f32) -> Div {
+    let text = if letters.chars().count() > 1 {
+        (tile * 0.5).max(PAIR_MIN)
+    } else {
+        tile * 0.54
+    };
+    let initial = letters.to_owned();
     let tint = theme::badge(name);
     let mark = icon.and_then(theme::space_icon);
     div()
@@ -76,7 +149,7 @@ pub(super) fn space_badge(name: &str, icon: Option<&str>, tile: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(zpx(tile * 0.54))
+        .text_size(zpx(text))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint)
         .map(|badge| match mark {
@@ -332,7 +405,35 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::SidebarLayout;
+    use super::{SidebarLayout, initials};
+
+    #[test]
+    fn every_space_gets_two_letters_from_its_words_or_its_name() {
+        assert_eq!(
+            initials(&[
+                "trailhead",
+                "field-guide",
+                "basecamp_api",
+                "tripSharing",
+                "a",
+                "--"
+            ]),
+            ["Tr", "FG", "BA", "TS", "A", "?"]
+        );
+    }
+
+    #[test]
+    fn a_clash_moves_the_second_letter_of_the_later_space_along_its_name() {
+        assert_eq!(
+            initials(&["proj", "project", "pack-list", "pl"]),
+            ["Pr", "Po", "PL", "Pl"]
+        );
+        assert_eq!(
+            initials(&["proj", "proj"]),
+            ["Pr", "Po"],
+            "the same name twice still gets two badges"
+        );
+    }
 
     #[test]
     fn the_layout_setting_names_one_of_three_and_defaults_to_cards() {

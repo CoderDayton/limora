@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct DraggedSpace {
     pub path: PathBuf,
     name: String,
+    letters: String,
     icon: Option<String>,
 }
 
@@ -60,6 +61,7 @@ impl Render for DraggedSpace {
             .text_color(token::text())
             .child(super::sidebar::space_badge(
                 &self.name,
+                &self.letters,
                 self.icon.as_deref(),
                 super::sidebar::TILE,
             ))
@@ -80,12 +82,14 @@ impl Shell {
         &self,
         row: Stateful<Div>,
         space: &Space,
+        letters: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let shell = cx.entity().downgrade();
+        let letters = letters.to_owned();
         row.when(self.renaming.is_none(), |row| {
             row.on_drag(
-                Self::dragged_space(&space.path, &space.name, space.icon.clone()),
+                Self::dragged_space(&space.path, &space.name, letters, space.icon.clone()),
                 move |dragged, _, _, cx| Self::drag_preview(shell.clone(), dragged, cx),
             )
         })
@@ -173,10 +177,16 @@ impl Shell {
         cx.new(|_| dragged)
     }
 
-    pub(super) fn dragged_space(path: &Path, name: &str, icon: Option<String>) -> DraggedSpace {
+    pub(super) fn dragged_space(
+        path: &Path,
+        name: &str,
+        letters: String,
+        icon: Option<String>,
+    ) -> DraggedSpace {
         DraggedSpace {
             path: path.to_path_buf(),
             name: name.to_owned(),
+            letters,
             icon,
         }
     }

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::desktop::{
     paths,
-    workspace::{self, Session, Space, State, Worktree},
+    workspace::{Session, Space, State, Worktree},
 };
 use gpui::{App, Hsla};
 use std::path::Path;
@@ -28,6 +28,7 @@ pub(in crate::desktop::shell) struct SpaceRow<'a> {
     pub open: bool,
     pub selected: bool,
     pub blank: bool,
+    pub letters: String,
     pub rows: Vec<Row<TabRow<'a>>>,
     pub lights: Vec<Light>,
 }
@@ -49,6 +50,7 @@ impl SpaceRow<'_> {
 pub(in crate::desktop::shell) struct Light {
     pub tint: Hsla,
     pub urgent: bool,
+    pub busy: bool,
 }
 
 pub(super) fn rollup(lights: &[Light]) -> Option<Light> {
@@ -101,8 +103,7 @@ pub(super) fn place(space: &Space, cwd: &Path) -> String {
         .max_by_key(|worktree| worktree.path.components().count())
         .map_or(space.path.as_path(), |worktree| worktree.path.as_path());
     match cwd.strip_prefix(base) {
-        Ok(rest) if rest.as_os_str().is_empty() => workspace::folder_name(base),
-        Ok(rest) => format!("{}/{}", workspace::folder_name(base), rest.display()),
+        Ok(rest) => rest.display().to_string(),
         Err(_) => paths::tilde(cwd),
     }
 }
@@ -131,6 +132,13 @@ impl Shell {
         let focused = self.current_space().map(|space| space.path.clone());
         let dragging = self.space_drag(cx).map(|drag| drag.source.clone());
         let shown = self.shown_panes();
+        let names: Vec<&str> = self
+            .snapshot
+            .spaces
+            .iter()
+            .map(|space| space.name.as_str())
+            .collect();
+        let letters = super::initials(&names);
         self.snapshot
             .spaces
             .iter()
@@ -171,6 +179,7 @@ impl Shell {
                     open,
                     selected,
                     blank: self.blank(space),
+                    letters: letters[index].clone(),
                     rows: rows.unwrap_or_default(),
                     lights: self.lights(space, cx),
                 }
@@ -208,15 +217,21 @@ impl Shell {
             .iter()
             .filter(|session| session.state != State::Ended)
             .map(|session| {
-                let wants = self
-                    .agent(session, cx)
+                let agent = self.agent(session, cx);
+                let busy = agent.as_ref().is_some_and(Agent::working);
+                let wants = agent
                     .filter(Agent::wants_you)
                     .and_then(|agent| agent.tint());
                 match wants {
-                    Some(tint) => Light { tint, urgent: true },
+                    Some(tint) => Light {
+                        tint,
+                        urgent: true,
+                        busy,
+                    },
                     None => Light {
                         tint: state_tint(session.state),
                         urgent: false,
+                        busy,
                     },
                 }
             })
@@ -412,14 +427,17 @@ mod tests {
         let calm = Light {
             tint: hsla(0.3, 0.5, 0.5, 1.),
             urgent: false,
+            busy: false,
         };
         let other = Light {
             tint: hsla(0.6, 0.5, 0.5, 1.),
             urgent: false,
+            busy: false,
         };
         let urgent = Light {
             tint: hsla(0.1, 0.9, 0.5, 1.),
             urgent: true,
+            busy: false,
         };
         assert_eq!(rollup(&[]), None);
         assert_eq!(rollup(&[calm, other]), Some(calm));
@@ -427,12 +445,13 @@ mod tests {
     }
 
     #[test]
-    fn a_session_in_a_worktree_shows_its_place_from_that_worktree() {
+    fn a_session_shows_only_the_folder_inside_its_worktree() {
         let shown = space(vec![worktree("/p", false), worktree("/t/p-fix", false)]);
         let at = |path: &str| place(&shown, std::path::Path::new(path));
-        assert_eq!(at("/p"), "p");
-        assert_eq!(at("/p/src"), "p/src");
-        assert_eq!(at("/t/p-fix"), "p-fix");
-        assert_eq!(at("/t/p-fix/src/deep"), "p-fix/src/deep");
+        assert_eq!(at("/p"), "", "nothing at the space's root");
+        assert_eq!(at("/p/src"), "src");
+        assert_eq!(at("/t/p-fix"), "", "nothing at a worktree's root");
+        assert_eq!(at("/t/p-fix/src/deep"), "src/deep");
+        assert_eq!(at("/elsewhere"), "/elsewhere");
     }
 }

@@ -1,8 +1,10 @@
 use super::{
     super::Shell,
-    ROW_GAP, SidebarAction, fine,
+    ROW_GAP, SidebarAction,
     rows::{Row, SpaceRow, TabRow, has_new},
+    session_row::COMPACT_ROW,
     space_badge,
+    worktree_head::{BRANCH_GLYPH, WORKTREE_HEAD},
 };
 use crate::desktop::{
     components::{Glow, clipped, keyed, line, new_mark, zpx},
@@ -15,9 +17,15 @@ use gpui::{
 };
 
 const TREE_TILE: f32 = 20.;
-const TREE_HEAD: f32 = 32.;
+const TREE_HEAD: f32 = 34.;
 const TREE_GAP: f32 = 4.;
-const FOLD_BOX: f32 = size::ICON_SMALL + 4.;
+const FOLD_BOX: f32 = size::ROW - 8.;
+const SPACE_STEM: f32 = space::S4 + FOLD_BOX + space::S8 + TREE_TILE / 2.;
+const SPACE_LEAD: f32 = (TREE_HEAD - TREE_TILE) / 2.;
+const BRANCH_STEM: f32 = space::S10 + BRANCH_GLYPH / 2.;
+const BRANCH_LEAD: f32 = (WORKTREE_HEAD - BRANCH_GLYPH) / 2.;
+const ELBOW: f32 = 6.;
+const REACH: f32 = ELBOW + space::S10 - space::S4;
 
 struct Branch<'r, T> {
     head: Option<&'r Row<T>>,
@@ -44,15 +52,49 @@ fn branches<T>(rows: &[Row<T>]) -> Vec<Branch<'_, T>> {
     branches
 }
 
-fn guide() -> Div {
+fn hang(item: AnyElement, center: f32, lead: f32, last: bool) -> Div {
+    let rule = || {
+        div()
+            .absolute()
+            .left(zpx(-ELBOW))
+            .border_color(token::border())
+    };
     div()
-        .ml(zpx(space::S4 + FOLD_BOX / 2.))
-        .pl(zpx(space::S6))
-        .border_l(line())
-        .border_color(token::border())
+        .relative()
+        .ml(zpx(ELBOW))
+        .child(item)
+        .child(
+            rule()
+                .top(zpx(-(ROW_GAP + lead)))
+                .h(zpx(ROW_GAP + lead + center))
+                .w(zpx(REACH))
+                .border_l(line())
+                .border_b(line())
+                .rounded_bl(zpx(radius::SM)),
+        )
+        .when(!last, |hung| {
+            hung.child(
+                div()
+                    .absolute()
+                    .left(zpx(-ELBOW))
+                    .top(zpx(center))
+                    .bottom_0()
+                    .w(line())
+                    .bg(token::border()),
+            )
+        })
+}
+
+fn guide(stem: f32, lead: f32, items: Vec<(AnyElement, f32)>) -> Div {
+    let last = items.len().saturating_sub(1);
+    div()
+        .ml(zpx(stem))
         .flex()
         .flex_col()
         .gap(zpx(ROW_GAP))
+        .children(items.into_iter().enumerate().map(|(at, (item, center))| {
+            hang(item, center, if at == 0 { lead } else { 0. }, at == last)
+        }))
 }
 
 impl Shell {
@@ -92,7 +134,7 @@ impl Shell {
             .h(zpx(TREE_HEAD))
             .flex_none()
             .pl(zpx(space::S4))
-            .pr(zpx(space::S4))
+            .pr(zpx(space::S8))
             .flex()
             .items_center()
             .gap(zpx(space::S8))
@@ -101,13 +143,19 @@ impl Shell {
             .on_hover(Glow::hover(&glow))
             .child(glow)
             .child(self.space_fold(row, cx))
-            .child(space_badge(&space.name, space.icon.as_deref(), TREE_TILE))
+            .child(space_badge(
+                &space.name,
+                &row.letters,
+                space.icon.as_deref(),
+                TREE_TILE,
+            ))
             .child(clipped(
                 keyed("space-name", &space.path),
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .text_size(zpx(size::SMALL))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if open || row.selected {
                         token::text()
@@ -122,13 +170,11 @@ impl Shell {
                     .then(|| self.line_counts(space))
                     .flatten(),
             )
-            .children(self.space_pips(&row.lights).filter(|_| !open))
-            .when(open, |head| head.child(fine(row.tabs().to_string())))
-            .child(self.space_more_on_hover(space, group, cx));
+            .child(self.space_trail(row, group, cx));
         let head = self
             .space_menu_at(head, space, TREE_HEAD - 2., true, cx)
             .on_click(self.click(SidebarAction::ToggleFold(space.path.clone()), cx));
-        self.drag_source(head, space, cx)
+        self.drag_source(head, space, &row.letters, cx)
     }
 
     fn tree_children(
@@ -137,32 +183,30 @@ impl Shell {
         rows: &[Row<TabRow>],
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mut nested = Vec::new();
+        let mut top: Vec<(AnyElement, f32)> = Vec::new();
         for branch in branches(rows) {
-            let items: Vec<AnyElement> = branch
+            let items: Vec<(AnyElement, f32)> = branch
                 .rows
                 .into_iter()
-                .map(|row| self.row(space, row, true, cx))
+                .map(|row| (self.row(space, row, true, cx), COMPACT_ROW / 2.))
                 .collect();
-            nested.push(match branch.head {
-                Some(head) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(zpx(ROW_GAP))
-                    .child(self.row(space, head, true, cx))
-                    .when(!items.is_empty(), |branch| {
-                        branch.child(guide().children(items))
-                    })
-                    .into_any_element(),
-                None => div()
-                    .flex()
-                    .flex_col()
-                    .gap(zpx(ROW_GAP))
-                    .children(items)
-                    .into_any_element(),
-            });
+            match branch.head {
+                Some(head) => top.push((
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(zpx(ROW_GAP))
+                        .child(self.row(space, head, true, cx))
+                        .when(!items.is_empty(), |branch| {
+                            branch.child(guide(BRANCH_STEM, BRANCH_LEAD, items))
+                        })
+                        .into_any_element(),
+                    WORKTREE_HEAD / 2.,
+                )),
+                None => top.extend(items),
+            }
         }
-        guide().children(nested)
+        guide(SPACE_STEM, SPACE_LEAD, top)
     }
 }
 

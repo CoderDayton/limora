@@ -1,9 +1,11 @@
 use super::{
     super::Shell,
-    ROW_GAP, row_hover_listener,
+    ROW_GAP, RULE, row_hover_listener,
     rows::{Row, SpaceRow, TabRow, has_new},
     space_badge,
+    space_head::tally,
     worktree_head::WORKTREE_HEAD,
+    worktree_rule,
 };
 use crate::desktop::{
     components::{SNAPPY, clipped, keyed, line, new_mark, zpx},
@@ -19,35 +21,21 @@ use gpui::{
 const CARD_TILE: f32 = 28.;
 const CLOSED_HEAD: f32 = size::SPACE_ROW - 8.;
 const WHERE: f32 = 17.;
-const INSET: f32 = 4.;
 const CARD_GAP: f32 = 12.;
 
 #[derive(Debug, PartialEq)]
-enum Block<'r, T> {
+pub(super) enum Block<'r, T> {
     Row(&'r Row<T>),
-    Inset(Vec<&'r Row<T>>),
+    Rule,
 }
 
-fn blocks<T>(rows: &[Row<T>]) -> Vec<Block<'_, T>> {
-    let mut blocks: Vec<Block<T>> = Vec::new();
-    let mut linked = false;
+pub(super) fn blocks<T>(rows: &[Row<T>]) -> Vec<Block<'_, T>> {
+    let mut blocks = Vec::new();
     for row in rows {
-        match row {
-            Row::Head(at, _) => {
-                linked = *at > 0;
-                blocks.push(if linked {
-                    Block::Inset(vec![row])
-                } else {
-                    Block::Row(row)
-                });
-            }
-            _ if linked => {
-                if let Some(Block::Inset(group)) = blocks.last_mut() {
-                    group.push(row);
-                }
-            }
-            _ => blocks.push(Block::Row(row)),
+        if matches!(row, Row::Head(..)) && !blocks.is_empty() {
+            blocks.push(Block::Rule);
         }
+        blocks.push(Block::Row(row));
     }
     blocks
 }
@@ -156,7 +144,12 @@ impl Shell {
             .gap(zpx(space::S12))
             .rounded(zpx(radius::MD))
             .on_hover(row_hover_listener(group.clone(), cx))
-            .child(space_badge(&space.name, space.icon.as_deref(), CARD_TILE))
+            .child(space_badge(
+                &space.name,
+                &row.letters,
+                space.icon.as_deref(),
+                CARD_TILE,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -182,7 +175,7 @@ impl Shell {
         let header = self
             .space_menu_at(header, space, height - 2., true, cx)
             .on_click(self.click(super::SidebarAction::ToggleFold(space.path.clone()), cx));
-        self.drag_source(header, space, cx)
+        self.drag_source(header, space, &row.letters, cx)
             .with_spring(spring("head"), ease(), |header, phase| {
                 let shown = phase.0.clamp(0., 1.);
                 header.h(zpx(CLOSED_HEAD + (size::SPACE_HEADER - CLOSED_HEAD) * shown))
@@ -193,6 +186,7 @@ impl Shell {
         let (space, open) = (row.space, row.open);
         let more_shown = self.row_hover.as_ref() == Some(&group)
             || self.space_menu.as_ref() == Some(&space.path);
+        let count = tally(&row.lights).filter(|_| !open && !row.blank && !more_shown);
         div()
             .flex_none()
             .flex()
@@ -200,11 +194,6 @@ impl Shell {
             .when(!open && has_new(space), |slot| {
                 slot.child(new_mark().mr(zpx(space::S6)))
             })
-            .children(
-                self.space_pips(&row.lights)
-                    .filter(|_| !open)
-                    .map(|pips| pips.mr(zpx(space::S4))),
-            )
             .child(
                 div()
                     .flex_none()
@@ -215,7 +204,16 @@ impl Shell {
                         |slot, phase| slot.opacity(phase.0.clamp(0., 1.)),
                     ),
             )
-            .child(self.space_fold(row, cx))
+            .map(|slot| match count {
+                Some(count) => slot.child(
+                    div()
+                        .min_w(zpx(size::ROW - 8.))
+                        .flex()
+                        .justify_end()
+                        .child(count),
+                ),
+                None => slot.child(self.space_fold(row, cx)),
+            })
     }
 
     fn card_height(&self, row: &SpaceRow, cx: &gpui::App) -> f32 {
@@ -225,15 +223,9 @@ impl Shell {
         };
         blocks(&row.rows)
             .iter()
-            .map(|block| {
-                ROW_GAP
-                    + match block {
-                        Block::Row(item) => height(item),
-                        Block::Inset(items) => {
-                            let gaps = items.len().saturating_sub(1) as f32 * ROW_GAP;
-                            2. * INSET + gaps + items.iter().map(|item| height(item)).sum::<f32>()
-                        }
-                    }
+            .map(|block| match block {
+                Block::Row(item) => ROW_GAP + height(item),
+                Block::Rule => RULE,
             })
             .sum()
     }
@@ -246,15 +238,7 @@ impl Shell {
     ) -> AnyElement {
         match block {
             Block::Row(row) => self.row(space, row, false, cx),
-            Block::Inset(rows) => div()
-                .p(zpx(INSET))
-                .flex()
-                .flex_col()
-                .gap(zpx(ROW_GAP))
-                .rounded(zpx(radius::LG))
-                .bg(token::inset())
-                .children(rows.into_iter().map(|row| self.row(space, row, false, cx)))
-                .into_any_element(),
+            Block::Rule => worktree_rule().into_any_element(),
         }
     }
 }
@@ -264,7 +248,7 @@ mod tests {
     use super::{Block, Row, blocks};
 
     #[test]
-    fn linked_worktrees_become_inset_groups_and_main_rows_stay_plain() {
+    fn a_rule_separates_each_worktree_from_the_one_above() {
         let rows = vec![
             Row::Head(0, false),
             Row::Item("a"),
@@ -279,8 +263,12 @@ mod tests {
             [
                 Block::Row(&rows[0]),
                 Block::Row(&rows[1]),
-                Block::Inset(vec![&rows[2], &rows[3], &rows[4]]),
-                Block::Inset(vec![&rows[5]]),
+                Block::Rule,
+                Block::Row(&rows[2]),
+                Block::Row(&rows[3]),
+                Block::Row(&rows[4]),
+                Block::Rule,
+                Block::Row(&rows[5]),
             ]
         );
         let plain = vec![Row::Item("a"), Row::Item("b")];
