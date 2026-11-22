@@ -41,19 +41,22 @@ pub(crate) fn find_controls(
         .flex()
         .items_center()
         .gap(zpx(space::S6))
-        .child(
-            div()
-                .min_w(zpx(76.))
-                .max_w(zpx(180.))
-                .truncate()
-                .text_size(zpx(size::META))
-                .text_color(if bad {
-                    Tone::Danger.solid()
-                } else {
-                    token::text_muted()
-                })
-                .child(status),
-        )
+        .when(!status.is_empty(), |controls| {
+            controls.child(
+                div()
+                    .min_w(zpx(64.))
+                    .max_w(zpx(180.))
+                    .pr(zpx(space::S2))
+                    .truncate()
+                    .text_size(zpx(size::META))
+                    .text_color(if bad {
+                        Tone::Danger.solid()
+                    } else {
+                        token::text_muted()
+                    })
+                    .child(status),
+            )
+        })
         .child(button(0, icon::CHEVRON_UP, up, on_up))
         .child(button(1, icon::CHEVRON_DOWN, down, on_down))
         .child(button(2, icon::CLOSE, "Close (Escape)", on_close))

@@ -1,7 +1,7 @@
 use super::{
     TerminalView,
     components::{
-        Changed, InputState, find_controls, find_field, glyph, line, match_count,
+        Changed, InputState, divider, find_controls, find_field, glyph, match_count,
         search_option_key, search_toggles, zpx,
     },
     editor::core::search::{Matcher, SearchOptions},
@@ -10,6 +10,8 @@ use super::{
 use crate::terminal::find::{Finder, Found, History, Hit, LIMIT};
 use gpui::{prelude::*, *};
 use unicode_width::UnicodeWidthStr;
+
+const WIDTH: f32 = 470.;
 
 pub(super) struct FindBar {
     pub(super) open: bool,
@@ -138,12 +140,40 @@ impl TerminalView {
                 let _ = view.update(cx, |this, cx| this.set_find_options(options, cx));
             },
         );
+        let controls = find_controls(
+            "terminal-find-step",
+            status,
+            [
+                (
+                    "Older (Enter)",
+                    Box::new(cx.listener(|this, _, _, _| this.find_step(true))),
+                ),
+                (
+                    "Newer (Shift+Enter)",
+                    Box::new(cx.listener(|this, _, _, _| this.find_step(false))),
+                ),
+            ],
+            Box::new(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+        );
         let keys = cx.entity().downgrade();
         let field = find_field(&self.find.query)
-            .max_w(zpx(320.))
+            .w(zpx(WIDTH))
+            .max_w(zpx(WIDTH))
+            .h(zpx(size::ROW + 6.))
+            .rounded(zpx(radius::LG))
+            .bg(token::menu_ground())
             .invalid(self.find.error.is_some())
             .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
-            .suffix(toggles)
+            .suffix(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(zpx(space::S6))
+                    .child(toggles)
+                    .child(divider(16.))
+                    .child(controls),
+            )
             .on_key_down(move |event, window, cx| {
                 let _ = keys.update(cx, |this, cx| this.find_key(event, window, cx));
             });
@@ -152,33 +182,11 @@ impl TerminalView {
                 .id("terminal-find")
                 .occlude()
                 .absolute()
-                .top(zpx(space::S6))
+                .top(zpx(space::S8))
                 .right(zpx(space::S12))
-                .flex()
-                .items_center()
-                .gap(zpx(space::S6))
-                .px(zpx(space::S8))
-                .py(zpx(space::S6))
-                .rounded(zpx(radius::MD))
-                .border(line())
-                .border_color(token::border())
-                .bg(token::raised())
-                .child(field)
-                .child(find_controls(
-                    "terminal-find-step",
-                    status,
-                    [
-                        (
-                            "Older (Enter)",
-                            Box::new(cx.listener(|this, _, _, _| this.find_step(true))),
-                        ),
-                        (
-                            "Newer (Shift+Enter)",
-                            Box::new(cx.listener(|this, _, _, _| this.find_step(false))),
-                        ),
-                    ],
-                    Box::new(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-                )),
+                .rounded(zpx(radius::LG))
+                .shadow_lg()
+                .child(field),
         )
     }
 }
