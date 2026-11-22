@@ -5,13 +5,15 @@
 use super::{CodeEditor, Content, FileView};
 use crate::desktop::{
     components::{
-        Changed, Input, InputState, find_controls, find_field, glyph, icon_button, line,
-        match_count, search_option_key, search_toggles, zpx,
+        Changed, Input, InputState, divider, find_controls, find_field, glyph, icon_button,
+        input_toggle, line, match_count, search_option_key, search_toggles, zpx,
     },
     editor::core::search::SearchOptions,
     theme::{icon, size, space, token},
 };
 use gpui::{prelude::*, *};
+
+const WIDTH: f32 = 560.;
 
 pub(super) struct FindBar {
     pub(super) open: bool,
@@ -258,27 +260,33 @@ impl FileView {
                 self.field(false, cx)
                     .invalid(self.find.error.is_some())
                     .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
-                    .suffix(toggles),
-            )
-            .child(find_controls(
-                "find-step",
-                status,
-                [
-                    (
-                        "Previous (Shift+Enter)",
-                        Box::new(
-                            cx.listener(|this, _, window, cx| this.find_again(false, window, cx)),
-                        ),
+                    .suffix(
+                        suffix()
+                            .child(toggles)
+                            .child(divider(16.))
+                            .child(find_controls(
+                                "find-step",
+                                status,
+                                [
+                                    (
+                                        "Previous (Shift+Enter)",
+                                        Box::new(cx.listener(|this, _, window, cx| {
+                                            this.find_again(false, window, cx)
+                                        })),
+                                    ),
+                                    (
+                                        "Next (Enter)",
+                                        Box::new(cx.listener(|this, _, window, cx| {
+                                            this.find_again(true, window, cx)
+                                        })),
+                                    ),
+                                ],
+                                Box::new(
+                                    cx.listener(|this, _, window, cx| this.close_find(window, cx)),
+                                ),
+                            )),
                     ),
-                    (
-                        "Next (Enter)",
-                        Box::new(
-                            cx.listener(|this, _, window, cx| this.find_again(true, window, cx)),
-                        ),
-                    ),
-                ],
-                Box::new(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-            ));
+            );
         Some(
             div()
                 .flex_none()
@@ -301,14 +309,24 @@ impl FileView {
             .items_center()
             .gap(zpx(space::S6))
             .pl(zpx(30.))
-            .child(self.field(true, cx))
             .child(
-                text_button("replace-one", "Replace")
-                    .on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))),
-            )
-            .child(
-                text_button("replace-all", "All")
-                    .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
+                self.field(true, cx).suffix(
+                    suffix()
+                        .child(input_toggle(
+                            "replace-one",
+                            "Replace",
+                            "Replace (Enter)",
+                            false,
+                            cx.listener(|this, _, window, cx| this.replace_one(window, cx)),
+                        ))
+                        .child(input_toggle(
+                            "replace-all",
+                            "All",
+                            "Replace all (Ctrl+Enter)",
+                            false,
+                            cx.listener(|this, _, window, cx| this.replace_all(window, cx)),
+                        )),
+                ),
             )
     }
 
@@ -319,25 +337,14 @@ impl FileView {
             &self.find.query
         };
         let view = cx.entity().downgrade();
-        find_field(state).on_key_down(move |event, window, cx| {
-            let _ = view.update(cx, |this, cx| this.field_key(replacing, event, window, cx));
-        })
+        find_field(state)
+            .max_w(zpx(WIDTH))
+            .on_key_down(move |event, window, cx| {
+                let _ = view.update(cx, |this, cx| this.field_key(replacing, event, window, cx));
+            })
     }
 }
 
-fn text_button(id: &'static str, text: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(zpx(size::ROW))
-        .px(zpx(space::S10))
-        .flex()
-        .items_center()
-        .rounded(zpx(size::CONTROL_RADIUS))
-        .border(line())
-        .border_color(token::border())
-        .text_size(zpx(size::SMALL))
-        .text_color(token::text_secondary())
-        .cursor_pointer()
-        .hover(|button| button.bg(token::hover_raised()))
-        .child(text)
+fn suffix() -> Div {
+    div().flex().flex_none().items_center().gap(zpx(space::S6))
 }

@@ -8,7 +8,7 @@ mod toggle;
 
 pub(crate) use search_box::SearchBox;
 pub(crate) use state::{Changed, InputState};
-pub(crate) use toggle::{search_option_key, search_toggles};
+pub(crate) use toggle::{input_toggle, search_option_key, search_toggles};
 
 use super::{SNAPPY, icon_button, line, mix, zpx};
 use crate::desktop::theme::{self, icon, size, space};
