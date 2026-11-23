@@ -359,7 +359,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(zpx(space::S2))
-                    .child(self.sidebar_options(cx))
+                    .child(self.sidebar_options(false, cx))
                     .child(self.add_space_button(cx)),
             )
     }

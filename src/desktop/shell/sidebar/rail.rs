@@ -128,7 +128,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .py(zpx(space::S8))
-                    .child(self.sidebar_options(cx)),
+                    .child(self.sidebar_options(true, cx)),
             )
     }
 

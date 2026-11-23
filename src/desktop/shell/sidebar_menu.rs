@@ -64,7 +64,7 @@ impl Shell {
     }
 
     /// The options button beside the space count, and its menu while open.
-    pub(super) fn sidebar_options(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sidebar_options(&self, upward: bool, cx: &mut Context<Self>) -> Div {
         let open = self.sidebar_menu;
         let mut popup = menu("sidebar-menu", MENU_WIDTH).label(
             div()
@@ -104,7 +104,12 @@ impl Shell {
                     })),
             )
             .when(open, |options| {
-                let at = div().absolute().top(zpx(32.)).left_0();
+                let at = div().absolute().left_0();
+                let at = if upward {
+                    at.bottom(zpx(size::ROW))
+                } else {
+                    at.top(zpx(size::ROW))
+                };
                 options.child(deferred(at.child(popup)).with_priority(2))
             })
     }
