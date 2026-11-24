@@ -106,7 +106,7 @@ pub enum EventRef<'a> {
     Event { event: &'a JournalEvent },
 }
 
-/// The async twin of [`write`], for the coordinator's tokio tasks. A frame
+/// The async twin of [`write()`], for the coordinator's tokio tasks. A frame
 /// that cannot be written within three seconds fails, so a stalled peer never
 /// holds a task or memory.
 pub async fn write_async(

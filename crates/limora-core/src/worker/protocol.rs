@@ -28,7 +28,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// Whole-exchange budget for an input, past [`INPUT_REPLY`].
 const INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 /// What a client allows the coordinator for an input, past its own
-/// [`INPUT_REQUEST_TIMEOUT`] exchange with the worker.
+/// `INPUT_REQUEST_TIMEOUT` exchange with the worker.
 pub const INPUT_CONTROL_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Serialize, Deserialize)]

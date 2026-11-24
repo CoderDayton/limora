@@ -298,7 +298,7 @@ pub fn terminal_colors() -> Colors {
     }
 }
 
-/// Line icons, as asset paths (see `assets.rs`).
+/// Line icons, as asset paths (see `icons.rs`).
 pub mod icon {
     pub const TERMINAL: &str = "hugeicons/command-line.svg";
     pub const FOLDER: &str = "hugeicons/folder-01.svg";

@@ -72,7 +72,7 @@ const CONTROL_REPLY: Duration = Duration::from_secs(10);
 
 /// What the PTY reader thread hands the owner.
 enum Output {
-    /// Bytes read, with the group credited with them (see [`FrontGroup`]).
+    /// Bytes read, with the group credited with them (see [`front_group`]).
     Chunk(Vec<u8>, Option<i32>),
     Eof,
     Failed(String),

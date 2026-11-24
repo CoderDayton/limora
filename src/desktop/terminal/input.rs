@@ -177,7 +177,7 @@ pub(crate) fn close_pane(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand>
 }
 
 /// The workspace shortcut on Ctrl+Shift+`key`.
-/// Ctrl+Shift+[ and ]. GPUI folds Shift into bracket keys, so they arrive
+/// Ctrl+Shift+`[` and `]`. GPUI folds Shift into bracket keys, so they arrive
 /// as Ctrl+{ and Ctrl+}.
 pub(crate) fn cycle_pane(key: &gpui::Keystroke) -> Option<PaneCommand> {
     let step = match key.key.as_str() {
