@@ -1,6 +1,6 @@
 //! Which monitor the window is on, and following it as the window moves.
 use super::Shell;
-use crate::desktop::{monitors::Probe, settings, theme::zoom};
+use crate::desktop::{platform::monitors::Probe, settings, ui::theme::zoom};
 use gpui::{App, Context, Task, Window, px};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// remembering zoom there. Physical density decides when the monitor reports a
 /// believable size; otherwise Wayland falls back to logical height, and X11
 /// (where GPUI joins all monitors into one screen) to 100%.
-pub(super) fn screen(monitors: &mut Probe, window: &Window, cx: &App) -> (f32, Option<String>) {
+pub(crate) fn screen(monitors: &mut Probe, window: &Window, cx: &App) -> (f32, Option<String>) {
     let scale = window.scale_factor();
     if let Some(monitor) = monitors.monitor(window, cx) {
         let internal = ["eDP", "LVDS", "DSI"]
@@ -44,7 +44,7 @@ impl Shell {
     /// Bounds events stream in during a drag or resize; check once they stop.
     /// A new GPUI display (such as Wayland's first one after showing) applies
     /// at once so the window does not open at the wrong size.
-    pub(super) fn settle_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn settle_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.display(cx).map(|display| display.id()) != self.display_seen {
             self.screen_check = Task::ready(());
             self.follow_screen(window, cx);
@@ -59,7 +59,7 @@ impl Shell {
 
     /// Wayland names the window's monitor only after it is shown, and the window
     /// can move between monitors; unset sizes follow.
-    pub(super) fn follow_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn follow_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.display_seen = window.display(cx).map(|display| display.id());
         let (factor, display) = screen(&mut self.monitors, window, cx);
         let settings = self.settings.clone().on_screen(factor, display);

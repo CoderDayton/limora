@@ -6,7 +6,7 @@ mod sessions;
 mod spaces;
 mod worktrees;
 
-use crate::core::coordinator::{self, wire::Request};
+use crate::coordinator::{self, wire::Request};
 pub use files::Entry;
 use files::files;
 pub use limora_git::{Badge, Git, Summary as SpaceGit};
@@ -31,7 +31,7 @@ pub struct Snapshot {
     pub git: Git,
     pub files: Vec<Entry>,
     /// The directory's commit history, newest first.
-    pub commits: Vec<super::git_log::Commit>,
+    pub commits: Vec<limora_git::log::Commit>,
     pub commits_read: bool,
 }
 
@@ -133,7 +133,7 @@ pub fn read(request: &Query, target: &Target) -> Snapshot {
         snapshot.git = limora_git::status(&cwd, request.lines);
         snapshot.files = files(&cwd, &snapshot.git, &request.expanded);
         if request.commits && snapshot.git.repository {
-            snapshot.commits = super::git_log::log(&cwd);
+            snapshot.commits = limora_git::log::log(&cwd);
         }
         snapshot.commits_read = request.commits;
     }

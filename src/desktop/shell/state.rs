@@ -4,7 +4,7 @@
 //! Writes go to a temporary file that is synced and renamed into place; the
 //! previous file stays as `state.json.bak` for a write cut short. Fields this
 //! build does not know are kept on save.
-use super::tabs::Tab;
+use crate::desktop::tabs::Tab;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -18,11 +18,11 @@ use std::{
 
 const FILE: &str = "state.json";
 const BACKUP: &str = "state.json.bak";
-pub(super) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct State {
+pub(crate) struct State {
     pub version: u32,
     pub window: Option<WindowState>,
     /// The focused pane: a session's selector, or a file or diff tab's key.
@@ -34,7 +34,7 @@ pub(super) struct State {
     /// Each space's last focused pane, so reopening a space returns to it.
     pub space_focus: BTreeMap<PathBuf, String>,
     /// Where each file and diff tab was left: caret and scroll.
-    pub places: BTreeMap<String, crate::desktop::file_view::Place>,
+    pub places: BTreeMap<String, crate::desktop::views::file::Place>,
     pub maximized: Option<String>,
     /// Sessions whose pane was closed; they stay in the sidebar only.
     pub closed: BTreeSet<String>,
@@ -73,8 +73,8 @@ impl Default for State {
             closed: BTreeSet::new(),
             sidebar: true,
             files: true,
-            sidebar_width: crate::desktop::theme::size::SIDEBAR,
-            files_width: crate::desktop::theme::size::FILES,
+            sidebar_width: crate::desktop::ui::theme::size::SIDEBAR,
+            files_width: crate::desktop::ui::theme::size::FILES,
             expanded: BTreeSet::new(),
             files_scroll: BTreeMap::new(),
             unfolded: BTreeSet::new(),
@@ -88,7 +88,7 @@ impl Default for State {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum WindowMode {
+pub(crate) enum WindowMode {
     #[default]
     Windowed,
     Maximized,
@@ -97,7 +97,7 @@ pub(super) enum WindowMode {
 
 /// Logical pixels; for a maximized window, the size it restores to.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct WindowState {
+pub(crate) struct WindowState {
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -150,14 +150,14 @@ impl WindowState {
 /// The smallest saved window side restored, in logical pixels.
 const MIN_SIDE: f32 = 320.;
 /// The range a side panel is dragged within, in design pixels.
-pub(super) const MIN_PANEL: f32 = 200.;
+pub(crate) const MIN_PANEL: f32 = 200.;
 /// The files panel needs a little more for its toolbar.
-pub(super) const MIN_FILES: f32 = crate::desktop::theme::size::FILES;
-pub(super) const MAX_PANEL: f32 = 640.;
+pub(crate) const MIN_FILES: f32 = crate::desktop::ui::theme::size::FILES;
+pub(crate) const MAX_PANEL: f32 = 640.;
 
 /// `width` kept from `min` to the panel maximum; `default` when it is not a
 /// number.
-pub(super) fn panel_width(width: f32, default: f32, min: f32) -> f32 {
+pub(crate) fn panel_width(width: f32, default: f32, min: f32) -> f32 {
     match width.is_finite() {
         true => width.clamp(min, MAX_PANEL),
         false => default,
@@ -165,7 +165,7 @@ pub(super) fn panel_width(width: f32, default: f32, min: f32) -> f32 {
 }
 
 /// The saved state, else its backup, else defaults. Never fails.
-pub(super) fn load(root: &Path) -> State {
+pub(crate) fn load(root: &Path) -> State {
     for name in [FILE, BACKUP] {
         let Ok(bytes) = fs::read(root.join(name)) else {
             continue;
@@ -178,12 +178,12 @@ pub(super) fn load(root: &Path) -> State {
     State::default()
 }
 
-pub(super) fn encode(state: &State) -> Result<Vec<u8>> {
+pub(crate) fn encode(state: &State) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec_pretty(state)?)
 }
 
 /// Replace the saved state with `bytes` from [`encode`].
-pub(super) fn write(root: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write(root: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = root.join(format!("{FILE}.tmp"));
     let mut file = File::create(&temporary).context("create state")?;
     file.write_all(bytes).context("write state")?;
@@ -203,13 +203,13 @@ pub(super) fn write(root: &Path, bytes: &[u8]) -> Result<()> {
 /// restored window never attaches to them. `keep`, the pane the window opens
 /// on, stays even unrecorded: it may be a session id rather than a folder.
 /// Damaged tabs go first.
-pub(super) fn prune(state: &mut State, root: &Path, keep: &str) {
+pub(crate) fn prune(state: &mut State, root: &Path, keep: &str) {
     // A file tab stays while its file does, a diff while its folder does.
     let exists = |pane: &str| {
         pane == keep
             || recorded(root, pane)
-            || super::file_tabs::file_path(pane).is_some_and(Path::is_file)
-            || crate::desktop::diff_view::parse_key(pane).is_some_and(|(cwd, _)| cwd.is_dir())
+            || crate::desktop::files::tabs::file_path(pane).is_some_and(Path::is_file)
+            || crate::desktop::views::diff::parse_key(pane).is_some_and(|(cwd, _)| cwd.is_dir())
     };
     state.tabs.retain(Tab::sound);
     state.tabs.retain_mut(|tab| tab.retain(exists));
@@ -231,7 +231,7 @@ fn recorded(root: &Path, pane: &str) -> bool {
 
 /// Writes the state off the UI thread, one write at a time. Only the newest
 /// bytes are written; older ones still waiting are skipped.
-pub(super) struct Writer {
+pub(crate) struct Writer {
     shared: Arc<Shared>,
     /// Without a thread, writes happen in [`Writer::submit`].
     threaded: bool,
@@ -264,7 +264,7 @@ impl Shared {
 }
 
 impl Writer {
-    pub(super) fn new(root: PathBuf) -> Self {
+    pub(crate) fn new(root: PathBuf) -> Self {
         let shared = Arc::new(Shared::default());
         let worker = (shared.clone(), root.clone());
         let threaded = std::thread::Builder::new()
@@ -279,7 +279,7 @@ impl Writer {
         }
     }
 
-    pub(super) fn submit(&self, bytes: Vec<u8>) {
+    pub(crate) fn submit(&self, bytes: Vec<u8>) {
         if !self.threaded {
             return report(write(&self.root, &bytes));
         }
@@ -288,7 +288,7 @@ impl Writer {
     }
 
     /// Wait until everything submitted is on disk.
-    pub(super) fn flush(&self) {
+    pub(crate) fn flush(&self) {
         let mut slot = self.shared.slot();
         while slot.pending.is_some() || slot.busy {
             slot = self.shared.wait(slot);
@@ -330,7 +330,7 @@ fn report(result: Result<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::shell::tabs::Axis;
+    use crate::desktop::tabs::Axis;
 
     fn sample() -> State {
         let mut tab = Tab::new("a".into(), Some("/src".into()));
@@ -350,7 +350,7 @@ mod tests {
             space_focus: BTreeMap::from([("/src".into(), "b".into())]),
             places: BTreeMap::from([(
                 "b".into(),
-                crate::desktop::file_view::Place {
+                crate::desktop::views::file::Place {
                     line: 40,
                     column: 7,
                     top: 31.5,

@@ -131,7 +131,7 @@ fn session_attribution() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let base = rss_kib();
     let mut session =
-        limora_core::core::Session::create(&dir.path().join("s.db"), Size::new(30, 6)?)?;
+        limora_core::session::Session::create(&dir.path().join("s.db"), Size::new(30, 6)?)?;
     let begun = Instant::now();
     for event in &events {
         session.append(event.clone())?;
@@ -389,8 +389,8 @@ fn replica_run(label: &str, events: &[Event], scrollback: Option<usize>) -> Resu
 #[test]
 #[ignore = "memory experiment; run explicitly"]
 fn replica_policy() -> Result<()> {
-    use limora_core::core::attach::Replica;
-    use limora_core::core::coordinator::wire::{Packet, VERSION};
+    use limora_core::attach::Replica;
+    use limora_core::coordinator::wire::{Packet, VERSION};
     use limora_core::storage::JournalEvent;
     use limora_core::terminal::{codec_id, surface::Surface};
     for reclaim in [false, true] {

@@ -3,8 +3,13 @@
 //! Files are dragged wider or narrower by their inner edge.
 use super::{Shell, state};
 use crate::desktop::{
-    components::{dismiss_layer, icon_button, line, menu_at, zpx},
-    theme::{self, size, token},
+    bench,
+    sidebar::help,
+    status_bar,
+    ui::{
+        components::{dismiss_layer, icon_button, line, menu_at, zpx},
+        theme::{self, size, token},
+    },
 };
 use gpui::{
     AnyElement, AppContext, Context, DragMoveEvent, InteractiveElement, IntoElement, ParentElement,
@@ -13,7 +18,7 @@ use gpui::{
 
 /// A side panel edge being dragged. Nothing follows the pointer.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum DraggedEdge {
+pub(crate) enum DraggedEdge {
     Sidebar,
     Files,
 }
@@ -26,7 +31,7 @@ impl Render for DraggedEdge {
 
 impl Shell {
     /// An [`icon_button`] that runs `action` on the shell when clicked.
-    pub(super) fn action_button(
+    pub(crate) fn action_button(
         &self,
         id: &'static str,
         icon: &'static str,
@@ -141,7 +146,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Shell);
+        let _bench = bench::render(bench::View::Shell);
         // A tab closed under its open menu takes the menu with it.
         if self
             .tab_menu
@@ -241,7 +246,7 @@ impl Render for Shell {
                         div()
                             .absolute()
                             .left(zpx(size::GAP + 6.))
-                            .bottom(zpx(size::FOOTER + super::help::FOOTER_ROW + 4.))
+                            .bottom(zpx(size::FOOTER + help::FOOTER_ROW + 4.))
                             .child(self.help_popup(cx)),
                     )
                     .with_priority(2),
@@ -249,8 +254,7 @@ impl Render for Shell {
             })
             .when(self.server_open, |shell| {
                 shell.children(self.server_menu_popup(cx).map(|popup| {
-                    deferred(super::status_bar::above(&self.server_at, popup, window))
-                        .with_priority(2)
+                    deferred(status_bar::above(&self.server_at, popup, window)).with_priority(2)
                 }))
             })
             .when(self.usage_open, |shell| {

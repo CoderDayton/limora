@@ -1,13 +1,22 @@
 //! Limora's headless core: the coordinator, PTY workers, durable terminal
 //! recordings and the `lc` command line.
 
+pub mod agents;
 pub mod api;
+#[cfg(unix)]
+pub mod attach;
 pub mod claims;
 pub mod cli;
-pub mod core;
+#[cfg(unix)]
+pub mod client;
+#[cfg(unix)]
+pub mod coordinator;
 pub mod limits;
+pub mod session;
 pub mod storage;
 pub mod terminal;
+#[cfg(unix)]
+pub mod worker;
 
 use std::path::PathBuf;
 

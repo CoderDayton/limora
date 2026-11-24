@@ -1,7 +1,8 @@
 //! One window per root. The window listens on `<root>/window.sock`; a later
 //! `limora PATH` sends it what to show and exits when it answers. Each
 //! message is one JSON line, answered by `ok`.
-use super::{Shell, state, tabs::Tab};
+use super::{Shell, state};
+use crate::desktop::tabs::Tab;
 use crate::desktop::{
     spaces,
     workspace::{self, Cwds, Snapshot, State},
@@ -49,7 +50,7 @@ pub(crate) fn send(root: &Path, message: &Message) -> bool {
 
 /// Listen for messages to this window; `None` when another window already
 /// listens or the socket cannot be made.
-pub(super) fn listen(root: &Path) -> Option<Receiver<Message>> {
+pub(crate) fn listen(root: &Path) -> Option<Receiver<Message>> {
     let path = root.join(SOCKET);
     let listener = match UnixListener::bind(&path) {
         Err(error) if error.kind() == ErrorKind::AddrInUse => {
@@ -104,7 +105,7 @@ fn answer(stream: UnixStream, sender: &Sender<Message>) -> bool {
 /// The pane to show for the space at `path`: the one last focused there
 /// while a tab of the space holds it, else the focus of the space's tabs
 /// from the last one back. Only panes `live` accepts count.
-pub(super) fn pick(
+pub(crate) fn pick(
     path: &Path,
     last: Option<&str>,
     tabs: &[Tab],
@@ -209,7 +210,7 @@ pub(crate) fn launch_space(
 
 impl Shell {
     /// Show what later launches send, and bring the window forward.
-    pub(super) fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(inbox) = listen(&self.root) else {
             return;
         };
@@ -259,7 +260,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::shell::tabs::Axis;
+    use crate::desktop::tabs::Axis;
 
     fn tab(panes: &[&str], space: &str) -> Tab {
         let mut tab = Tab::new(panes[0].into(), Some(space.into()));

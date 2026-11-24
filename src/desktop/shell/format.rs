@@ -1,8 +1,10 @@
 //! Display text and tints derived from workspace state.
 use crate::desktop::{
-    components::zpx,
-    programs,
-    theme::token::{self, Tone},
+    ui::{
+        components::zpx,
+        program_icons,
+        theme::token::{self, Tone},
+    },
     workspace::{Session, State},
 };
 use gpui::{Div, Hsla, ParentElement, Styled, div, img};
@@ -11,7 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub(super) fn folder_name(path: &Path) -> String {
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into(),
@@ -21,7 +23,7 @@ pub(super) fn folder_name(path: &Path) -> String {
 /// `now`, `12m`, `3h`, `2d`.
 /// An age as "2h", the clock time it began ("14:05"), or both, per
 /// General → Time format.
-pub(super) fn age_text(age: Duration, format: &str) -> String {
+pub(crate) fn age_text(age: Duration, format: &str) -> String {
     let clock = || {
         let started = std::time::SystemTime::now()
             .checked_sub(age)
@@ -71,7 +73,7 @@ fn parse_offset(text: &str) -> Option<i64> {
     Some(sign * (hours * 3600 + minutes * 60))
 }
 
-pub(super) fn day_groups(
+pub(crate) fn day_groups(
     times: impl IntoIterator<Item = SystemTime>,
     now: SystemTime,
 ) -> Vec<&'static str> {
@@ -102,7 +104,7 @@ fn day_label(days_ago: i64) -> &'static str {
     }
 }
 
-pub(super) fn short_age(age: Duration) -> String {
+pub(crate) fn short_age(age: Duration) -> String {
     match age.as_secs() / 60 {
         0 => "now".into(),
         minutes if minutes < 60 => format!("{minutes}m"),
@@ -111,7 +113,7 @@ pub(super) fn short_age(age: Duration) -> String {
     }
 }
 
-pub(super) fn state_tint(state: State) -> Hsla {
+pub(crate) fn state_tint(state: State) -> Hsla {
     match state {
         State::Live => Tone::Ok.solid(),
         State::Ended => token::text_faint(),
@@ -120,18 +122,18 @@ pub(super) fn state_tint(state: State) -> Hsla {
 }
 
 /// The program in front on a session's terminal, such as `claude` in a shell.
-pub(super) fn front_program(session: &Session) -> &str {
+pub(crate) fn front_program(session: &Session) -> &str {
     session.foreground.as_deref().unwrap_or(&session.program)
 }
 
 /// A session's program icon: its agent's or shell's mark, or a terminal for
 /// anything else.
-pub(super) fn program_badge(session: &Session, tile: f32) -> Div {
+pub(crate) fn program_badge(session: &Session, tile: f32) -> Div {
     div()
         .relative()
         .size(zpx(tile))
         .flex_none()
-        .child(img(programs::icon(front_program(session))).size_full())
+        .child(img(program_icons::icon(front_program(session))).size_full())
 }
 
 #[cfg(test)]

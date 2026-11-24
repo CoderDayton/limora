@@ -2,17 +2,19 @@
 //! is open. Inside the terminal the same zoom keys arrive as pane commands.
 use super::Shell;
 use crate::desktop::{
-    PaneCommand,
-    input::{close_pane, cycle_pane, pane_command, zoom_command},
     settings,
-    theme::zoom,
+    terminal::{
+        PaneCommand,
+        input::{close_pane, cycle_pane, pane_command, zoom_command},
+    },
+    ui::theme::zoom,
 };
 use gpui::{Context, KeyDownEvent, Window, px};
 
 impl Shell {
     /// Ctrl+= / Ctrl+- / Ctrl+0 outside the terminal, which handles them
     /// itself while focused.
-    pub(super) fn zoom_key(
+    pub(crate) fn zoom_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -53,7 +55,7 @@ impl Shell {
     }
 
     /// Zoom the window and every terminal in it.
-    pub(super) fn zoom(
+    pub(crate) fn zoom(
         &mut self,
         command: PaneCommand,
         window: &mut Window,
@@ -70,7 +72,7 @@ impl Shell {
 
     /// Zoom only the terminal text, a point at a time, or back to its
     /// default; the chrome stays as it is.
-    pub(super) fn zoom_terminal(
+    pub(crate) fn zoom_terminal(
         &mut self,
         step: Option<i8>,
         window: &mut Window,

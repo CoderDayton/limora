@@ -1,0 +1,485 @@
+//! Finding files from the Files card: a search box with a Names/Contents
+//! switch, Match case / Whole word / Regex switches, and include/exclude
+//! filters. While text is typed, matches replace the tree, grouped by file
+//! for a contents search.
+mod index;
+
+use crate::desktop::{
+    editor::core::search::{Matcher, SearchOptions},
+    shell::Shell,
+    terminal::OpenFile,
+    ui::{
+        components::{
+            Changed, Input, InputState, SearchBox, chevron, icon_button, list_row, meta,
+            search_option_key, search_toggles, zpx,
+        },
+        theme::{
+            self, icon, radius, size, space,
+            token::{self, Tone},
+        },
+    },
+};
+use gpui::{
+    AnyElement, AppContext, Context, Div, Entity, Hsla, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder,
+};
+use index::{Hit, MAX_HITS, Mode, Query};
+use std::{collections::HashSet, path::PathBuf};
+
+/// A text box of the search.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Field {
+    Text,
+    Include,
+    Exclude,
+}
+
+/// The search's text boxes, in [`Field`] order.
+pub(crate) type FindInputs = ([Entity<InputState>; 3], [Subscription; 3]);
+
+#[derive(Default)]
+pub(crate) struct Find {
+    query: Query,
+    /// Why the text is not a valid regex.
+    error: Option<String>,
+    /// The include and exclude boxes are shown.
+    pub(crate) details: bool,
+    hits: Vec<Hit>,
+    /// Files whose matches are folded away.
+    folded: HashSet<PathBuf>,
+    /// Counts searches, so a slow one cannot replace a newer one's matches.
+    seq: u64,
+    /// The searched files as the last search saw them; see [`index::stamp`].
+    stamp: Option<u64>,
+    /// A check for changed files is under way.
+    checking: bool,
+}
+
+impl Find {
+    pub(crate) fn active(&self) -> bool {
+        !self.query.text.trim().is_empty()
+    }
+
+    fn field(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Text => &mut self.query.text,
+            Field::Include => &mut self.query.include,
+            Field::Exclude => &mut self.query.exclude,
+        }
+    }
+
+    /// The text compiled for highlighting matches.
+    fn matcher(&self) -> Option<Matcher> {
+        index::matcher(&self.query).ok().flatten()
+    }
+}
+
+const FIELDS: [Field; 3] = [Field::Text, Field::Include, Field::Exclude];
+
+/// The search's boxes, each searching again as it changes.
+pub(crate) fn find_inputs(window: &mut Window, cx: &mut Context<Shell>) -> FindInputs {
+    let placeholders = [
+        placeholder(Mode::default()),
+        "Only files, e.g. *.rs, src/**",
+        "Skip files, e.g. *.min.js, dist",
+    ];
+    let inputs = placeholders.map(|text| cx.new(|cx| InputState::new(text, window, cx)));
+    let changes = FIELDS.map(|field| {
+        cx.subscribe_in(
+            &inputs[field as usize],
+            window,
+            move |this, input, _: &Changed, _, cx| {
+                *this.find.field(field) = input.read(cx).text();
+                this.run_find(cx);
+            },
+        )
+    });
+    (inputs, changes)
+}
+
+fn placeholder(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Names => "Find files",
+        Mode::Contents => "Find text",
+    }
+}
+
+impl Shell {
+    fn set_find_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.find.query.mode != mode {
+            self.find.query.mode = mode;
+            self.find_inputs.0[Field::Text as usize]
+                .update(cx, |input, _| input.set_placeholder(placeholder(mode)));
+            self.run_find(cx);
+        }
+    }
+
+    fn set_find_options(&mut self, options: SearchOptions, cx: &mut Context<Self>) {
+        self.find.query.options = options;
+        self.run_find(cx);
+    }
+
+    /// Search for the query in the background and show the matches.
+    fn run_find(&mut self, cx: &mut Context<Self>) {
+        self.find.error = index::matcher(&self.find.query).err();
+        self.find.seq += 1;
+        // The old stamp is another query's; no recheck until this one lands.
+        self.find.stamp = None;
+        let seq = self.find.seq;
+        let query = self.find.query.clone();
+        let Some(root) = self.cwd().filter(|_| self.find.active()) else {
+            self.find.hits.clear();
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (hits, stamp) = cx
+                .background_executor()
+                .spawn(async move {
+                    // Stamped first: a file written during the search shows
+                    // as changed at the next check.
+                    let stamp = index::stamp(&root, &query);
+                    (index::search(&root, &query), stamp)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find.seq == seq {
+                    this.find.hits = hits;
+                    this.find.stamp = Some(stamp);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Search again when a file the search covers was added, removed or
+    /// written since it ran. Called with each workspace refresh.
+    pub(crate) fn recheck_find(&mut self, cx: &mut Context<Self>) {
+        // Only while the search is on screen; a stale one rechecks when shown.
+        let shown = self.sidebar && self.files_view == super::FilesView::Files;
+        let Some(root) = self.cwd().filter(|_| shown && self.find.active()) else {
+            return;
+        };
+        let Some(seen) = self.find.stamp.filter(|_| !self.find.checking) else {
+            return;
+        };
+        self.find.checking = true;
+        let (seq, query) = (self.find.seq, self.find.query.clone());
+        cx.spawn(async move |this, cx| {
+            let now = cx
+                .background_executor()
+                .spawn(async move { index::stamp(&root, &query) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.find.checking = false;
+                if this.find.seq == seq && now != seen {
+                    this.run_find(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn leave_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane(window, cx);
+    }
+
+    /// The keys the boxes leave alone: Escape and the switches.
+    fn find_key(
+        &mut self,
+        field: Field,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        if let Some(options) = search_option_key(self.find.query.options, keystroke) {
+            self.set_find_options(options, cx);
+        } else if keystroke.key == "escape" {
+            // The first press clears the box, the next leaves it.
+            let input = self.find_inputs.0[field as usize].clone();
+            if input.read(cx).is_empty() {
+                self.leave_find(window, cx);
+            } else {
+                input.update(cx, |input, cx| input.clear(cx));
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    /// One of the search's boxes.
+    fn text_field(&self, field: Field, cx: &mut Context<Self>) -> Input {
+        let view = cx.entity().downgrade();
+        Input::new(&self.find_inputs.0[field as usize])
+            .cleanable()
+            .h(zpx(size::ROW + 4.))
+            .on_key_down(move |event, window, cx| {
+                let _ = view.update(cx, |this, cx| this.find_key(field, event, window, cx));
+            })
+    }
+
+    pub(crate) fn find_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let toggles = search_toggles(
+            "files-option",
+            self.find.query.options,
+            move |options, _, cx| {
+                let _ = view.update(cx, |this, cx| this.set_find_options(options, cx));
+            },
+        );
+        let modes = vec!["Names", "Contents"];
+        let selected = usize::from(self.find.query.mode == Mode::Contents);
+        let (select, keys) = (cx.entity().downgrade(), cx.entity().downgrade());
+        SearchBox::new(&self.find_inputs.0[Field::Text as usize])
+            .modes(modes, selected, move |index, _, cx| {
+                let mode = if index == 0 {
+                    Mode::Names
+                } else {
+                    Mode::Contents
+                };
+                let _ = select.update(cx, |this, cx| this.set_find_mode(mode, cx));
+            })
+            .invalid(self.find.error.is_some())
+            .on_key_down(move |event, window, cx| {
+                let _ = keys.update(cx, |this, cx| this.find_key(Field::Text, event, window, cx));
+            })
+            .trailing(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(zpx(space::S4))
+                    .when(self.find.active(), |trailing| trailing.child(toggles))
+                    .child(self.filters_button(cx)),
+            )
+    }
+
+    /// The button that shows or hides the include and exclude boxes.
+    pub(crate) fn filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.find.details;
+        icon_button("find-filters", icon::FILTER)
+            .compact()
+            .tooltip("Limit the search to some files")
+            .toggled(shown)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.find.details = !this.find.details;
+                cx.notify();
+            }))
+    }
+
+    /// The include and exclude boxes, while shown.
+    pub(crate) fn find_details(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.find.details.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(zpx(space::S8))
+                .child(self.text_field(Field::Include, cx))
+                .child(self.text_field(Field::Exclude, cx))
+        })
+    }
+    /// The matches that replace the tree while text is typed.
+    pub(crate) fn find_results(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hits = &self.find.hits;
+        if let Some(error) = &self.find.error {
+            return vec![
+                note(meta(format!("invalid regex: {error}")).text_color(Tone::Danger.solid()))
+                    .into_any_element(),
+            ];
+        }
+        if hits.is_empty() {
+            return vec![note(meta("no matches")).into_any_element()];
+        }
+        let matcher = self.find.matcher();
+        let text = matcher.as_ref();
+        let mut files: Vec<&[Hit]> = Vec::new();
+        let mut start = 0;
+        for end in 1..=hits.len() {
+            if end == hits.len() || hits[end].path != hits[start].path {
+                files.push(&hits[start..end]);
+                start = end;
+            }
+        }
+        let more = if hits.len() >= MAX_HITS { "+" } else { "" };
+        let summary = match self.find.query.mode {
+            Mode::Names => format!("{}{more} files", hits.len()),
+            Mode::Contents => format!("{}{more} results in {} files", hits.len(), files.len()),
+        };
+        let mut rows = vec![note(meta(summary)).pb(zpx(space::S4)).into_any_element()];
+        for (index, group) in files.into_iter().enumerate() {
+            match self.find.query.mode {
+                Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
+                Mode::Contents => rows.extend(self.content_hits(index, group, text, cx)),
+            }
+        }
+        rows
+    }
+
+    fn name_hit(
+        &self,
+        index: usize,
+        hit: &Hit,
+        text: Option<&Matcher>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let link = hit_link(hit);
+        list_row(("name-hit", index))
+            .px(zpx(space::S10))
+            .h(zpx(size::ROW))
+            .gap(zpx(space::S6))
+            .text_size(zpx(size::SMALL))
+            .child(crate::desktop::ui::components::file_glyph(
+                &hit.path,
+                size::ICON,
+                false,
+            ))
+            .child(marked(&hit.name, text, token::text()))
+            .child(folder_label(&hit.folder))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.edit_file(link.clone(), window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A file's header, with its match count, and its matching lines.
+    fn content_hits(
+        &self,
+        index: usize,
+        group: &[Hit],
+        text: Option<&Matcher>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let first = &group[0];
+        let folded = self.find.folded.contains(&first.path);
+        let path = first.path.clone();
+        let header = list_row(("file-hit", index))
+            .px(zpx(space::S8))
+            .h(zpx(size::ROW))
+            .gap(zpx(space::S6))
+            .text_size(zpx(size::SMALL))
+            .child(chevron(("fold", index), !folded, token::text_faint()))
+            .child(crate::desktop::ui::components::file_glyph(
+                &first.path,
+                size::ICON,
+                false,
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(token::text())
+                    .child(first.name.clone()),
+            )
+            .child(folder_label(&first.folder))
+            .child(
+                div()
+                    .flex_none()
+                    .min_w(zpx(20.))
+                    .px(zpx(space::S6))
+                    .rounded(zpx(radius::LG))
+                    .bg(token::raised())
+                    .flex()
+                    .justify_center()
+                    .text_size(zpx(size::META))
+                    .font_family(theme::MONO)
+                    .text_color(token::text_muted())
+                    .child(group.len().to_string()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.find.folded.remove(&path) {
+                    this.find.folded.insert(path.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+        let mut rows = vec![header];
+        if folded {
+            return rows;
+        }
+        rows.extend(group.iter().enumerate().filter_map(|(at, hit)| {
+            let (number, line) = hit.line.as_ref()?;
+            let link = hit_link(hit);
+            Some(
+                list_row(SharedString::from(format!("line-hit-{index}-{at}")))
+                    .pl(zpx(space::S14))
+                    .pr(zpx(space::S8))
+                    .h(zpx(24.))
+                    .gap(zpx(space::S8))
+                    .font_family(theme::MONO)
+                    .text_size(zpx(size::META))
+                    .child(
+                        div()
+                            .w(zpx(34.))
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .text_color(token::text_faint())
+                            .child(number.to_string()),
+                    )
+                    .child(marked(line, text, token::text_secondary()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_file(link.clone(), window, cx);
+                    }))
+                    .into_any_element(),
+            )
+        }));
+        rows
+    }
+}
+
+fn note(text: Div) -> Div {
+    div().px(zpx(theme::space::S16)).child(text)
+}
+
+/// A folder path after a file name, shown faint and cut short.
+fn folder_label(folder: &str) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_color(token::text_faint())
+        .child(if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        })
+}
+
+/// `line` with the first match of `text` picked out in the accent.
+fn marked(line: &str, text: Option<&Matcher>, tint: Hsla) -> Div {
+    let row = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_color(tint);
+    match text.and_then(|text| index::highlight(line, text)) {
+        Some((start, end)) => row
+            .child(div().flex_none().child(line[..start].to_owned()))
+            .child(
+                div()
+                    .flex_none()
+                    .rounded(zpx(3.))
+                    .bg(Tone::Accent.edge())
+                    .text_color(token::text())
+                    .child(line[start..end].to_owned()),
+            )
+            .child(div().flex_none().child(line[end..].to_owned())),
+        None => row.child(div().flex_none().child(line.to_owned())),
+    }
+}
+
+/// Open the original match, whose columns do not include snippet trimming.
+fn hit_link(hit: &Hit) -> OpenFile {
+    OpenFile {
+        path: hit.path.clone(),
+        line: hit.line.as_ref().map(|(number, _)| *number as u32),
+        column: hit.columns.as_ref().map(|columns| columns.start),
+        end_column: hit.columns.as_ref().map(|columns| columns.end),
+    }
+}

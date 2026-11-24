@@ -1,0 +1,401 @@
+//! Design tokens for the desktop. See `docs/plans/06-design-direction.md`:
+//! Herdr's blue-gray and lavender base, the teaching session's type and one warm
+//! accent, and Orca's file-panel badges.
+use crate::terminal::surface::Colors;
+use crate::terminal::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND};
+use ghostty_vt::style::RgbColor;
+use gpui::{Hsla, rgb};
+
+/// Interface text.
+pub const SANS: &str = "Geist";
+/// Labels, metadata, and paths.
+pub const MONO: &str = "JetBrains Mono";
+/// Terminal cells. Nerd Font icons in them come from [`ICONS`], fitted to
+/// the cell (`paint::icon`).
+pub const TERMINAL: &str = "JetBrains Mono";
+/// Interface and terminal icons. All fonts here are bundled (`fonts.rs`).
+pub const ICONS: &str = "Symbols Nerd Font";
+
+// Neutral charcoal surfaces with a trace of Herdr's blue, darkest to lightest:
+// CHROME (left sidebar) < APP (window) < PANE (Files, bars) < BACKDROP
+// (behind the terminals) < RAISED (cards, menus, hover).
+pub const CHROME: u32 = 0x111215;
+pub const APP: u32 = 0x131417;
+pub const PANE: u32 = 0x18191c;
+pub const BACKDROP: u32 = DEFAULT_BACKGROUND;
+pub const RAISED: u32 = 0x232429;
+pub const MENU_GROUND: u32 = 0x0e0f12;
+pub const MENU_CARD: u32 = 0x17181c;
+pub const MENU_HOVER: u32 = 0x25262d;
+pub const MENU_PRESS: u32 = 0x2d2e36;
+/// A notch brighter than it would be at 1.5px, since borders are now 1px.
+pub const BORDER: u32 = 0x34353c;
+pub const TEXT: u32 = 0xeaeaec;
+pub const SUBTLE: u32 = 0xc0c1c8;
+pub const MUTED: u32 = 0x8a8b93;
+pub const FAINT: u32 = 0x5a5b63;
+/// Herdr's lavender, kept for focus.
+pub const ACCENT: u32 = 0xb3a4f7;
+/// The teaching session's yellow, used sparingly for emphasis.
+pub const WARM: u32 = 0xe8c15a;
+pub const OK: u32 = 0x9fd7a0;
+pub const WARN: u32 = 0xe0b070;
+/// A session whose worker is gone but whose recording survives; blue so
+/// amber stays "needs you".
+pub const RECOVERED: u32 = 0x7fa8d9;
+pub const DANGER: u32 = 0xf28fad;
+pub const SELECTION: u32 = 0x3b3760;
+
+pub mod token;
+
+pub mod radius {
+    pub const XS: f32 = 4.;
+    pub const SM: f32 = 6.;
+    pub const MD: f32 = 8.;
+    pub const LG: f32 = 10.;
+    pub const XL: f32 = 12.;
+    pub const XXL: f32 = 16.;
+}
+
+pub mod space {
+    pub const S2: f32 = 2.;
+    pub const S4: f32 = 4.;
+    pub const S6: f32 = 6.;
+    pub const S8: f32 = 8.;
+    pub const S10: f32 = 10.;
+    pub const S12: f32 = 12.;
+    pub const S14: f32 = 14.;
+    pub const S16: f32 = 16.;
+    pub const S24: f32 = 24.;
+}
+
+/// UI zoom: chrome sizes are rems of `BASE` design pixels.
+pub mod zoom {
+    pub const BASE: f32 = 16.;
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 2.5;
+    pub const STEP: f32 = 0.1;
+
+    /// Clamped and rounded to whole percents.
+    pub fn clamp(zoom: f32) -> f32 {
+        let zoom = if zoom.is_finite() { zoom } else { 1. };
+        (zoom.clamp(MIN, MAX) * 100.).round() / 100.
+    }
+
+    pub fn rem(zoom: f32) -> f32 {
+        BASE * clamp(zoom)
+    }
+}
+
+/// Type and spacing scale, in design pixels at 100% zoom. Heights sit on a
+/// 24/32/40/48 ladder: a 24px text line plus 0/4/8/12 padding each side.
+/// See `docs/plans/reports/Desktop UI sizing system.md`.
+pub mod size {
+    pub const BODY: f32 = 17.5;
+    pub const BODY_LINE: f32 = 24.;
+    pub const SMALL: f32 = 16.5;
+    pub const META: f32 = 14.5;
+    pub const META_LINE: f32 = 20.;
+    pub const LABEL: f32 = 13.;
+    pub const LABEL_LINE: f32 = 16.;
+    /// Icon box beside body and small text (1.14× body).
+    pub const ICON: f32 = 20.;
+    /// Icon box beside meta and label text.
+    pub const ICON_SMALL: f32 = 16.;
+    /// Rows, tabs, and icon buttons.
+    pub const ROW: f32 = 32.;
+    /// The widest a tab grows to fit its name, and the least it shrinks to
+    /// before the strip scrolls.
+    pub const TAB: f32 = 220.;
+    pub const TAB_MIN: f32 = 80.;
+    /// A closed space's row.
+    pub const SPACE_ROW: f32 = 40.;
+    /// The open space card's header: name over branch.
+    pub const SPACE_HEADER: f32 = 52.;
+    /// Card headers: a 32px control with 8px above and below.
+    pub const HEADER: f32 = 48.;
+    /// The window-wide status bar along the bottom edge.
+    pub const FOOTER: f32 = 34.;
+    pub const INDENT: f32 = 16.;
+    pub const SIDEBAR: f32 = 272.;
+    pub const FILES: f32 = 312.;
+    /// Controls inset 4px inside a card: 12 − 4.
+    pub const CONTROL_RADIUS: f32 = super::radius::MD;
+    /// Window padding and the gap between cards.
+    pub const GAP: f32 = 8.;
+    /// Hairline width in logical pixels; not zoomed.
+    pub const BORDER: f32 = 1.;
+}
+
+/// Badge colours for space initials, picked by name so they stay stable.
+const BADGES: [u32; 7] = [
+    0x5fbf8f, 0x3fb6a8, 0xe8834f, 0x5b8def, 0x9b7bf2, 0xe0679b, 0xd9a441,
+];
+
+/// A token as it shows now: the accent and light mode from Appearance swap
+/// tokens here, so every caller follows without knowing about either.
+pub fn color(value: u32) -> Hsla {
+    rgb(look::shade(value)).into()
+}
+
+/// The interface's look from the Appearance settings, read while painting.
+pub mod look {
+    use super::*;
+    use gpui::{FontWeight, SharedString};
+    use std::sync::{
+        RwLock,
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    };
+
+    static LIGHT: AtomicBool = AtomicBool::new(false);
+    static ACCENT_RGB: AtomicU32 = AtomicU32::new(ACCENT);
+    static WEIGHT: AtomicU32 = AtomicU32::new(500);
+    static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
+
+    /// Dark tokens and what light mode shows for each.
+    const LIGHT_TOKENS: &[(u32, u32)] = &[
+        (CHROME, 0xeceef2),
+        (APP, 0xf4f5f8),
+        (PANE, 0xfafbfc),
+        (BACKDROP, 0xf0f1f5),
+        (RAISED, 0xe6e8ee),
+        (BORDER, 0xd3d6df),
+        (TEXT, 0x16171c),
+        (SUBTLE, 0x383a45),
+        (MUTED, 0x666975),
+        (FAINT, 0x9a9dab),
+        (WARM, 0x9c7a10),
+        (OK, 0x2f8f4e),
+        (WARN, 0xa8691a),
+        (RECOVERED, 0x2f6fb0),
+        (DANGER, 0xc2335f),
+        (SELECTION, 0xd9d2fb),
+    ];
+
+    pub struct Look {
+        pub light: bool,
+        pub accent: u32,
+        pub font: String,
+        pub weight: f32,
+    }
+
+    /// Whether the light theme is showing.
+    pub fn light() -> bool {
+        LIGHT.load(Relaxed)
+    }
+
+    pub fn set(look: Look) {
+        LIGHT.store(look.light, Relaxed);
+        // The default lavender is too pale on white; light mode deepens it.
+        let accent = if look.light && look.accent == ACCENT {
+            0x6b54e6
+        } else {
+            look.accent
+        };
+        ACCENT_RGB.store(accent, Relaxed);
+        WEIGHT.store(look.weight.round() as u32, Relaxed);
+        if let Ok(mut font) = FONT.write() {
+            *font = Some(look.font.into());
+        }
+    }
+
+    pub(in crate::desktop) fn shade(value: u32) -> u32 {
+        if value == ACCENT {
+            return ACCENT_RGB.load(Relaxed);
+        }
+        if LIGHT.load(Relaxed)
+            && let Some((_, light)) = LIGHT_TOKENS.iter().find(|(dark, _)| *dark == value)
+        {
+            return *light;
+        }
+        value
+    }
+
+    /// The interface font family.
+    pub fn font() -> SharedString {
+        FONT.read()
+            .ok()
+            .and_then(|font| font.clone())
+            .unwrap_or_else(|| SANS.into())
+    }
+
+    /// The interface text weight.
+    pub fn weight() -> FontWeight {
+        FontWeight(WEIGHT.load(Relaxed) as f32)
+    }
+}
+
+/// The icons a space can show instead of its initial: name saved, then path.
+pub const SPACE_ICONS: &[(&str, &str)] = &[
+    ("home-01", "hugeicons/home-01.svg"),
+    ("rocket-01", "hugeicons/rocket-01.svg"),
+    ("source-code", "hugeicons/source-code.svg"),
+    ("code-folder", "hugeicons/code-folder.svg"),
+    ("laptop-programming", "hugeicons/laptop-programming.svg"),
+    ("bug-01", "hugeicons/bug-01.svg"),
+    ("flash", "hugeicons/flash.svg"),
+    ("globe", "hugeicons/globe.svg"),
+    ("cloud", "hugeicons/cloud.svg"),
+    ("database", "hugeicons/database.svg"),
+    ("server-stack-01", "hugeicons/server-stack-01.svg"),
+    ("shield-01", "hugeicons/shield-01.svg"),
+    ("book-open-01", "hugeicons/book-open-01.svg"),
+    ("paint-board", "hugeicons/paint-board.svg"),
+    ("camera-01", "hugeicons/camera-01.svg"),
+    ("music-note-01", "hugeicons/music-note-01.svg"),
+    ("game-controller-01", "hugeicons/game-controller-01.svg"),
+    ("star", "hugeicons/star.svg"),
+    ("favourite", "hugeicons/favourite.svg"),
+];
+
+/// The path of the space icon saved as `name`, if it is one.
+pub fn space_icon(name: &str) -> Option<&'static str> {
+    SPACE_ICONS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, path)| *path)
+}
+
+pub fn badge(name: &str) -> Hsla {
+    let hash = name.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(byte.into())
+    });
+    color(BADGES[hash as usize % BADGES.len()])
+}
+
+const fn rgb8(value: u32) -> RgbColor {
+    RgbColor {
+        r: (value >> 16) as u8,
+        g: (value >> 8) as u8,
+        b: value as u8,
+    }
+}
+
+/// Soft pastel defaults. Programs that set their own colours still win.
+pub fn terminal_colors() -> Colors {
+    Colors {
+        foreground: rgb8(DEFAULT_FOREGROUND),
+        background: rgb8(DEFAULT_BACKGROUND),
+        cursor: rgb8(0xc7bbff),
+        ansi: [
+            rgb8(0x2a2b30),
+            rgb8(0xf28fad),
+            rgb8(0xa6dba0),
+            rgb8(0xf2d48f),
+            rgb8(0x8fb4f2),
+            rgb8(0xc6a5f2),
+            rgb8(0x8fd9d0),
+            rgb8(0xc9cce0),
+            rgb8(0x5c5d66),
+            rgb8(0xf7a8c0),
+            rgb8(0xbce8b6),
+            rgb8(0xf7e0a8),
+            rgb8(0xa8c6f7),
+            rgb8(0xd6bdf7),
+            rgb8(0xa8e6de),
+            rgb8(0xeef0fa),
+        ],
+    }
+}
+
+/// Line icons, as asset paths (see `assets.rs`).
+pub mod icon {
+    pub const TERMINAL: &str = "hugeicons/command-line.svg";
+    pub const FOLDER: &str = "hugeicons/folder-01.svg";
+    pub const FILE: &str = "hugeicons/file-01.svg";
+    pub const BRANCH: &str = "hugeicons/git-branch.svg";
+    pub const STASH: &str = "hugeicons/archive-02.svg";
+    pub const HISTORY: &str = "hugeicons/clock-04.svg";
+    pub const SHOW: &str = "hugeicons/view.svg";
+    pub const HIDE: &str = "hugeicons/view-off-slash.svg";
+    pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
+    pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
+    pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
+    pub const AGENT: &str = "hugeicons/robot-01.svg";
+    pub const REFRESH: &str = "hugeicons/refresh.svg";
+    pub const PLUS: &str = "hugeicons/add-01.svg";
+    pub const CLOSE: &str = "hugeicons/cancel-01.svg";
+    pub const SPLIT_RIGHT: &str = "hugeicons/layout-2-column.svg";
+    pub const SPLIT_DOWN: &str = "hugeicons/layout-2-row.svg";
+    pub const MAXIMIZE: &str = "hugeicons/arrow-expand-01.svg";
+    pub const RESTORE: &str = "hugeicons/arrow-shrink-01.svg";
+    pub const MORE: &str = "hugeicons/more-horizontal.svg";
+    pub const PENCIL: &str = "hugeicons/pencil-edit-01.svg";
+    pub const TRASH: &str = "hugeicons/delete-02.svg";
+    pub const COPY: &str = "hugeicons/copy-01.svg";
+    pub const FILE_ADD: &str = "hugeicons/file-add.svg";
+    pub const FOLDER_ADD: &str = "hugeicons/folder-add.svg";
+    pub const DUPLICATE: &str = "hugeicons/file-duplicate.svg";
+    pub const ARROW_UP: &str = "hugeicons/arrow-up-02.svg";
+    pub const ARROW_DOWN: &str = "hugeicons/arrow-down-02.svg";
+    pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
+    pub const SEARCH: &str = "hugeicons/search-01.svg";
+    pub const FILTER: &str = "hugeicons/filter-horizontal.svg";
+    /// Changed files, as a count.
+    /// Open something elsewhere: in the editor, or a tab.
+    pub const OPEN: &str = "hugeicons/link-square-02.svg";
+    /// Show something in the file manager.
+    pub const REVEAL: &str = "hugeicons/folder-open.svg";
+    /// A folder expanded in a tree.
+    pub const FOLDER_OPEN: &str = "hugeicons/folder-02.svg";
+    pub const COLLAPSE: &str = "hugeicons/unfold-less.svg";
+    pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
+    pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
+    pub const WINDOW_RESTORE: &str = "hugeicons/change-screen-mode.svg";
+    pub const SPINNER: &str = "ui/spinner.svg";
+    pub const PIN: &str = "ui/pin.svg";
+    pub const DETACH: &str = "ui/detach.svg";
+    /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
+    pub const ZOOM_IN: &str = "ui/zoom-in.svg";
+    pub const WRAP: &str = "ui/wrap.svg";
+    pub const FLARE_LEFT_FILL: &str = "ui/flare-left-fill.svg";
+    pub const FLARE_LEFT_LINE: &str = "ui/flare-left-line.svg";
+    pub const FLARE_RIGHT_FILL: &str = "ui/flare-right-fill.svg";
+    pub const FLARE_RIGHT_LINE: &str = "ui/flare-right-line.svg";
+    pub const SETTINGS: &str = "hugeicons/settings-01.svg";
+    pub const HELP: &str = "hugeicons/help-circle.svg";
+    pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
+    pub const GLOBE: &str = "hugeicons/globe.svg";
+    pub const CODE: &str = "hugeicons/source-code.svg";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::icon;
+    use gpui::AssetSource;
+
+    #[test]
+    fn every_named_icon_is_bundled() {
+        let named = [
+            icon::CHEVRON_RIGHT,
+            icon::CHEVRON_DOWN,
+            icon::FLARE_LEFT_FILL,
+            icon::FLARE_LEFT_LINE,
+            icon::FLARE_RIGHT_FILL,
+            icon::FLARE_RIGHT_LINE,
+            icon::CHEVRON_UP,
+            icon::ARROW_UP,
+            icon::ARROW_DOWN,
+            icon::MAXIMIZE,
+            icon::RESTORE,
+            icon::WINDOW_RESTORE,
+            icon::SEARCH,
+            icon::STASH,
+            icon::HISTORY,
+            icon::SHOW,
+            icon::HIDE,
+            icon::OPEN,
+            icon::REVEAL,
+            icon::FOLDER_OPEN,
+            icon::FILE_ADD,
+            icon::FOLDER_ADD,
+            icon::DUPLICATE,
+        ];
+        for path in named {
+            let found = crate::desktop::ui::icons::Assets
+                .load(path)
+                .expect("bundled assets load");
+            assert!(found.is_some(), "{path} is not bundled");
+        }
+    }
+}

@@ -47,7 +47,7 @@ Input is recorded with a request ID and delivery receipt and never retried, incl
 
 ## The window never touches the engine
 
-Each attached pane has a mirror thread (`core/client.rs`) that owns its terminal engine. It applies the stream, encodes keys, pastes and mouse reports against the engine's modes, scrolls, captures frames, reads Kitty images and compresses cold scrollback. Ghostty's handles are tied to the thread that made them, so the engine is created there and reached only through a queue.
+Each attached pane has a mirror thread (`client.rs`) that owns its terminal engine. It applies the stream, encodes keys, pastes and mouse reports against the engine's modes, scrolls, captures frames, reads Kitty images and compresses cold scrollback. Ghostty's handles are tied to the thread that made them, so the engine is created there and reached only through a queue.
 
 The UI thread does two things with it: it swaps in the newest published `View` (frame, title, directory, size, mouse and scroll state, images, phase) under a mutex held for a pointer copy, and it queues closures for the mirror. Queued work runs before the next stream event, so a burst of output delays a keystroke by one event at most. While output streams, frames are captured at most every 8 ms; an idle screen publishes as soon as its output stops. Hyperlinks ride in the frame's cells, so hovering reads no engine either. Closing a pane sends a stop and returns; the mirror detaches on its own thread.
 

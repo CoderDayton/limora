@@ -1,0 +1,424 @@
+//! Plan usage at the right end of the status bar, and the popover it opens
+//! with each signed-in provider's limits.
+use crate::desktop::{
+    shell::Shell,
+    status_bar::status_button,
+    ui::{
+        components::{glyph, line, menu, meta, meter, zpx},
+        program_icons,
+        theme::{
+            self, icon, radius, size, space,
+            token::{self, Tone},
+        },
+    },
+    usage::{self, Limit, Provider, Usage},
+};
+use gpui::{
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder,
+};
+use std::time::Duration;
+
+/// How often usage is read while the window is open.
+const REFRESH: Duration = Duration::from_secs(300);
+/// Opening the popover rereads usage older than this, in milliseconds.
+const STALE: u64 = 60_000;
+const POPOVER_WIDTH: f32 = 420.;
+/// A popover row's logo, its tile, and the indent that lines text up past it.
+const ROW_ICON: f32 = 24.;
+const ROW_ICON_BOX: f32 = 34.;
+const ROW_INDENT: f32 = ROW_ICON_BOX + 10.;
+
+/// Text tint for a share used: warm near a limit, red at it.
+fn tint(used: f32) -> Hsla {
+    if used >= 90. {
+        Tone::Danger.solid()
+    } else if used >= 70. {
+        Tone::Warn.solid()
+    } else {
+        token::text()
+    }
+}
+
+fn fill(used: f32) -> Hsla {
+    if used >= 70. {
+        tint(used)
+    } else {
+        token::text_muted()
+    }
+}
+
+fn percent(used: f32) -> String {
+    format!("{used:.0}%")
+}
+
+fn provider_icon(provider: Provider, size: f32) -> impl IntoElement {
+    img(program_icons::icon(provider.program()))
+        .size(zpx(size))
+        .flex_none()
+}
+
+/// `33%` for a plan window, `0% Fable` for a model's own limit.
+fn share_text(limit: &Limit) -> String {
+    if limit.scoped {
+        format!("{} {}", percent(limit.used), limit.short)
+    } else {
+        percent(limit.used)
+    }
+}
+
+impl Shell {
+    /// Read usage now and every [`REFRESH`] after.
+    pub(crate) fn poll_usage(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |this, cx| this.refresh_usage(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(REFRESH).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Read usage unless a read is under way.
+    pub(crate) fn refresh_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage_loading {
+            return;
+        }
+        self.usage_loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async { usage::fetch_all() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.usage = read;
+                this.usage_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = !self.usage_open;
+        self.close_status_menus();
+        self.usage_open = open;
+        if self.usage_open {
+            self.space_menu = None;
+            window.focus(&self.usage_focus, cx);
+            let now = usage::now_ms();
+            if self
+                .usage
+                .iter()
+                .any(|read| now.saturating_sub(read.at) > STALE)
+            {
+                self.refresh_usage(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_usage(&mut self, cx: &mut Context<Self>) {
+        self.usage_open = false;
+        cx.notify();
+    }
+
+    fn refresh_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let tint = if self.usage_loading {
+            token::text_faint()
+        } else {
+            token::text_muted()
+        };
+        div()
+            .id(id)
+            .size(zpx(26.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(zpx(radius::SM))
+            .cursor_pointer()
+            .hover(|button| button.bg(token::hover()))
+            .child(glyph(icon::REFRESH, size::ICON_SMALL, tint))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.refresh_usage(cx);
+            }))
+    }
+
+    /// The status bar's usage: one entry per provider and a refresh button.
+    pub(crate) fn usage_meter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.usage.is_empty() {
+            return None;
+        }
+        let now = usage::now_ms();
+        let entries = self.usage.iter().map(move |read| bar_entry(read, now));
+
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(zpx(space::S2))
+                .child(
+                    status_button("usage", self.usage_open)
+                        .gap(zpx(space::S14))
+                        .children(entries)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_usage(window, cx))),
+                )
+                .child(self.refresh_button("usage-refresh", cx)),
+        )
+    }
+
+    fn usage_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            self.close_usage(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// The popover over the status bar's usage.
+    pub(crate) fn usage_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = usage::now_ms();
+        let updated =
+            self.usage
+                .iter()
+                .map(|read| read.at)
+                .min()
+                .map(|at| match now.saturating_sub(at) {
+                    ago if ago < 60_000 => "updated just now".to_owned(),
+                    ago => format!("updated {} ago", usage::span(ago)),
+                });
+        menu("usage-popover", POPOVER_WIDTH)
+            .track_focus(&self.usage_focus)
+            .on_key_down(cx.listener(Self::usage_key))
+            .font_family(theme::SANS)
+            .text_size(zpx(size::SMALL))
+            .text_color(token::text())
+            .label(
+                div()
+                    .pl(zpx(space::S10))
+                    .pt(zpx(space::S4))
+                    .flex()
+                    .items_center()
+                    .gap(zpx(space::S8))
+                    .child(div().flex_1().text_size(zpx(size::BODY)).child("Usage"))
+                    .children(updated.map(meta))
+                    .child(self.refresh_button("usage-popover-refresh", cx)),
+            )
+            .children({
+                let mut rows = Vec::with_capacity(self.usage.len());
+                for (index, read) in self.usage.iter().enumerate() {
+                    rows.push(self.usage_row(index, read, now, cx));
+                }
+                rows
+            })
+    }
+
+    fn usage_row(
+        &self,
+        index: usize,
+        read: &Usage,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let provider = read.provider;
+        let open = self.usage_detail == Some(provider);
+        let tightest = read.tightest();
+        let resets = tightest.and_then(|limit| usage::until(limit.resets_at, now));
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap(zpx(space::S10))
+            .child(
+                div()
+                    .size(zpx(ROW_ICON_BOX))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(zpx(radius::SM))
+                    .bg(token::pane())
+                    .child(provider_icon(provider, ROW_ICON)),
+            )
+            .child(div().flex_none().child(provider.name()))
+            .children(read.plan.clone().map(|plan| {
+                meta(plan)
+                    .flex_none()
+                    .px(zpx(space::S6))
+                    .rounded(zpx(5.))
+                    .border(line())
+                    .border_color(token::border())
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(zpx(size::META))
+                    .text_color(token::text_faint())
+                    .children(resets.map(|left| format!("Resets in {left}"))),
+            )
+            .child(glyph(
+                if open {
+                    icon::CHEVRON_DOWN
+                } else {
+                    icon::CHEVRON_RIGHT
+                },
+                size::ICON_SMALL,
+                token::text_muted(),
+            ));
+        let strip = (!open && read.error.is_none()).then(|| limit_strip(&read.limits));
+        let details = open.then(|| limit_details(&read.limits, now));
+        let error = read.error.clone().map(|error| {
+            div()
+                .pl(zpx(ROW_INDENT))
+                .text_size(zpx(size::META))
+                .text_color(Tone::Warn.solid())
+                .child(error)
+        });
+        div()
+            .id(("usage-row", index))
+            .px(zpx(space::S10))
+            .py(zpx(space::S8))
+            .flex()
+            .flex_col()
+            .gap(zpx(space::S6))
+            .rounded(zpx(radius::SM))
+            .cursor_pointer()
+            .when(open, |row| row.bg(token::wash(token::text())))
+            .hover(|row| row.bg(token::hover()))
+            .child(heading)
+            .children(strip)
+            .children(details)
+            .children(error)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.usage_detail = (this.usage_detail != Some(provider)).then_some(provider);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+}
+
+/// A provider in the status bar: its plan windows as stacked bars (session
+/// above week), their shares, and when the tightest resets. A model's own
+/// limit shows only once it nears its end.
+fn bar_entry(read: &Usage, now: u64) -> impl IntoElement + use<> {
+    let entry = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(zpx(7.))
+        .child(provider_icon(read.provider, size::ICON));
+    if read.error.is_some() {
+        return entry.child(div().text_color(token::text_faint()).child("—"));
+    }
+    let shown: Vec<&Limit> = read
+        .limits
+        .iter()
+        .filter(|limit| !limit.scoped || limit.used >= 70.)
+        .collect();
+    let bars = div()
+        .w(zpx(30.))
+        .flex()
+        .flex_col()
+        .gap(zpx(space::S2))
+        .children(
+            read.limits
+                .iter()
+                .filter(|limit| !limit.scoped)
+                .map(|limit| meter(limit.used, fill(limit.used)).w_full().h(zpx(3.))),
+        );
+    let shares = div().flex().items_center().gap(zpx(space::S4)).children(
+        shown.iter().enumerate().flat_map(|(index, limit)| {
+            let separator = (index > 0).then(|| div().text_color(token::text_faint()).child("/"));
+            separator
+                .into_iter()
+                .chain([div().text_color(tint(limit.used)).child(share_text(limit))])
+        }),
+    );
+    let resets = read
+        .tightest()
+        .and_then(|limit| usage::until(limit.resets_at, now))
+        .map(|left| div().text_color(token::text_faint()).child(left));
+    entry.child(bars).child(shares).children(resets)
+}
+
+/// Every limit in one wrapping row: name, bar, share.
+fn limit_strip(limits: &[Limit]) -> impl IntoElement + use<> {
+    div()
+        .pl(zpx(ROW_INDENT))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(zpx(space::S12))
+        .gap_y(zpx(space::S4))
+        .children(limits.iter().map(|limit| {
+            div()
+                .flex()
+                .items_center()
+                .gap(zpx(space::S6))
+                .child(meta(limit.short.clone()))
+                .child(meter(limit.used, fill(limit.used)).w(zpx(40.)))
+                .child(
+                    div()
+                        .text_size(zpx(size::META))
+                        .text_color(tint(limit.used))
+                        .child(percent(limit.used)),
+                )
+        }))
+}
+
+/// Every limit at full width, with its share and time left.
+fn limit_details(limits: &[Limit], now: u64) -> impl IntoElement + use<> {
+    div()
+        .pl(zpx(ROW_INDENT))
+        .pt(zpx(space::S2))
+        .flex()
+        .flex_col()
+        .gap(zpx(space::S10))
+        .children(limits.iter().map(|limit| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(zpx(5.))
+                .child(limit.name.clone())
+                .child(meter(limit.used, fill(limit.used)).w_full())
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(zpx(size::META))
+                        .text_color(token::text_muted())
+                        .child(format!("{} used", percent(limit.used)))
+                        .children(
+                            usage::until(limit.resets_at, now)
+                                .map(|left| format!("Resets in {left}")),
+                        ),
+                )
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit(scoped: bool) -> Limit {
+        Limit {
+            short: if scoped { "Fable".into() } else { "5h".into() },
+            name: String::new(),
+            scoped,
+            used: 33.4,
+            resets_at: None,
+        }
+    }
+
+    #[test]
+    fn a_model_limit_names_its_model() {
+        assert_eq!(share_text(&limit(false)), "33%");
+        assert_eq!(share_text(&limit(true)), "33% Fable");
+    }
+}

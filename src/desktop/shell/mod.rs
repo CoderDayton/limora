@@ -1,60 +1,28 @@
 //! The workspace window around the focused terminal.
-//!
-//! State lives here. Behaviour is split by concern (`display`, `zoom`,
-//! `sessions`, `rename`); drawing is split by region (`layout` arranges
-//! `sidebar`, `terminal_card`, `files`, and `status_bar`, with the
-//! `add_space` dialog over them).
-mod add_space;
-mod agent_picker;
-mod agents;
+pub(crate) mod chrome;
 mod display;
-mod empty_pane;
-mod file_drop;
-mod file_menu;
-mod file_tabs;
-mod files;
-mod find;
-mod format;
-mod handoff;
-mod help;
-mod history;
+pub(crate) mod format;
+pub(crate) mod handoff;
 mod layout;
-mod panes;
 mod reads;
-mod rename;
-mod revive;
-mod running;
-mod server_status;
-mod session_menu;
-mod sessions;
-mod settings_controls;
-mod settings_view;
-mod sidebar;
-mod sidebar_menu;
-mod space_drag;
-mod space_edit;
-mod space_menu;
-mod state;
-mod status_bar;
-mod tab_drag;
-mod tab_menu;
-mod tabs;
-mod terminal_card;
-mod usage_bar;
-mod window_chrome;
-mod worktree;
+pub(crate) mod state;
 mod zoom;
 
-use super::components::InputState;
-use super::{
-    PaneCommand, Status, TerminalView,
-    monitors::Probe,
-    names,
-    settings::{self, Settings},
-    theme,
-    workspace::{Snapshot, Space},
+use crate::{
+    desktop::{
+        agents, files,
+        git::{self, history},
+        platform::monitors::Probe,
+        sessions,
+        settings::{self, Settings},
+        spaces, status_bar,
+        tabs::{self, names, panes},
+        terminal::{OpenFile, PaneCommand, ProgramNotice, Status, TerminalView},
+        ui::{components::InputState, theme},
+        workspace::{Snapshot, Space},
+    },
+    terminal::Size,
 };
-use crate::terminal::Size;
 use gpui::{
     AppContext, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task,
     Window, px,
@@ -76,7 +44,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 
 /// The open dialog; one at a time.
 #[derive(Clone, Debug, PartialEq)]
-enum Dialog {
+pub(crate) enum Dialog {
     AddSpace,
     /// Confirm removing the space at this folder.
     RemoveSpace(PathBuf),
@@ -84,9 +52,9 @@ enum Dialog {
     /// Edit the name and icon of the space at this folder.
     EditSpace(PathBuf),
     /// Save or drop these files' edits before their pane or tab closes.
-    Unsaved(Vec<String>, file_tabs::Closing),
+    Unsaved(Vec<String>, files::tabs::Closing),
     /// Stop these running programs, by name, as their pane or tab closes.
-    Running(Vec<String>, file_tabs::Closing),
+    Running(Vec<String>, files::tabs::Closing),
     NewWorktree,
     RemoveWorktree,
     DeleteFile(PathBuf),
@@ -94,27 +62,31 @@ enum Dialog {
 
 /// What an inline rename edits.
 #[derive(Clone, Debug, PartialEq)]
-enum Rename {
+pub(crate) enum Rename {
     Tab(String),
 }
 
 /// A tab's terminal, kept attached while hidden so switching back is instant.
-struct Pane {
-    view: Entity<TerminalView>,
+pub(crate) struct Pane {
+    pub(crate) view: Entity<TerminalView>,
     /// The agent status last shown, so only a change re-renders the chrome.
-    status: crate::terminal::status::Records,
+    pub(crate) status: crate::terminal::status::Records,
     /// When the pane opened, in Unix milliseconds: older records never chime.
-    opened: u64,
+    pub(crate) opened: u64,
     /// The view's focus and whether its first frame is out, kept here
     /// because the chrome reading the view would be built again with
     /// every frame the terminal draws.
-    focus: FocusHandle,
-    revealed: bool,
-    _subscriptions: [Subscription; 4],
+    pub(crate) focus: FocusHandle,
+    pub(crate) revealed: bool,
+    pub(crate) _subscriptions: [Subscription; 4],
 }
 
 impl Pane {
-    fn new(view: Entity<TerminalView>, subscriptions: [Subscription; 4], cx: &gpui::App) -> Self {
+    pub(crate) fn new(
+        view: Entity<TerminalView>,
+        subscriptions: [Subscription; 4],
+        cx: &gpui::App,
+    ) -> Self {
         let (focus, revealed) = {
             let terminal = view.read(cx);
             (terminal.focus.clone(), terminal.revealed())
@@ -134,172 +106,170 @@ impl Pane {
 }
 
 pub(super) struct Shell {
-    root: PathBuf,
-    focus: String,
+    pub(crate) root: PathBuf,
+    pub(crate) focus: String,
     /// The visible pane; none once the last tab is closed.
-    terminal: Option<Entity<TerminalView>>,
-    status: Status,
-    panes: HashMap<String, Pane>,
-    /// Files open in tabs, by pane key (`file_tabs::file_key`).
-    editors: HashMap<String, file_tabs::FileTab>,
+    pub(crate) terminal: Option<Entity<TerminalView>>,
+    pub(crate) status: Status,
+    pub(crate) panes: HashMap<String, Pane>,
+    /// Files open in tabs, by pane key (`files::tabs::file_key`).
+    pub(crate) editors: HashMap<String, files::tabs::FileTab>,
     /// Every space's tabs, each a layout of sessions. A session in no tab
     /// runs on in the sidebar; an ended agent keeps its pane until closed.
-    tabs: Vec<tabs::Tab>,
+    pub(crate) tabs: Vec<tabs::Tab>,
     /// A scrolling tab's strip of panes.
-    pane_scroll: ScrollHandle,
+    pub(crate) pane_scroll: ScrollHandle,
     /// The strip should bring the focused pane into view when next laid out.
-    pane_reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    pub(crate) pane_reveal: std::rc::Rc<std::cell::Cell<bool>>,
     /// Sessions whose pane was closed; they run on in the sidebar only.
     /// Every other running session gets a tab of its own.
-    closed: HashSet<String>,
+    pub(crate) closed: HashSet<String>,
     /// The pane whose place a dragged pane would take.
-    pane_drop: Option<panes::PaneDrop>,
+    pub(crate) pane_drop: Option<panes::PaneDrop>,
     /// A pane filling its tab, hiding the tab's other panes.
-    maximized: Option<String>,
+    pub(crate) maximized: Option<String>,
     /// The focused pane's grid; hidden panes and new sessions follow it.
-    pane_size: Option<Size>,
-    snapshot: Snapshot,
-    expanded: HashSet<PathBuf>,
+    pub(crate) pane_size: Option<Size>,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) expanded: HashSet<PathBuf>,
     /// The Files tree's scroll and the folder it shows; saved offsets per
     /// folder in design pixels; an offset waiting for the tree's next
     /// render, and the rem size it last drew at.
-    files_scroll: gpui::UniformListScrollHandle,
-    files_scrolled_for: Option<PathBuf>,
-    files_offsets: std::collections::BTreeMap<PathBuf, f32>,
-    files_pending: std::cell::Cell<Option<f32>>,
-    files_rem: std::cell::Cell<gpui::Pixels>,
-    spinners: crate::desktop::components::Spinners,
-    glows: crate::desktop::components::Glows,
-    agent_marks: crate::desktop::components::AgentMarks,
+    pub(crate) files_scroll: gpui::UniformListScrollHandle,
+    pub(crate) files_scrolled_for: Option<PathBuf>,
+    pub(crate) files_offsets: std::collections::BTreeMap<PathBuf, f32>,
+    pub(crate) files_pending: std::cell::Cell<Option<f32>>,
+    pub(crate) files_rem: std::cell::Cell<gpui::Pixels>,
+    pub(crate) spinners: crate::desktop::ui::components::Spinners,
+    pub(crate) glows: crate::desktop::ui::components::Glows,
+    pub(crate) agent_marks: crate::desktop::ui::components::AgentMarks,
     /// Spaces shown as open cards besides the focused one, and the focused
     /// space when folded; any number can be open at once.
-    unfolded: HashSet<PathBuf>,
-    folded: HashSet<PathBuf>,
-    sidebar: bool,
-    files: bool,
+    pub(crate) unfolded: HashSet<PathBuf>,
+    pub(crate) folded: HashSet<PathBuf>,
+    pub(crate) sidebar: bool,
+    pub(crate) files: bool,
     /// Side panel widths in design pixels.
-    sidebar_width: f32,
-    files_width: f32,
-    refreshes: u64,
+    pub(crate) sidebar_width: f32,
+    pub(crate) files_width: f32,
+    pub(crate) refreshes: u64,
     /// The focused space's folder at the last refresh. A just-opened session
     /// is not in the snapshot yet; its space stays shown meanwhile.
-    space_path: Option<PathBuf>,
+    pub(crate) space_path: Option<PathBuf>,
     /// The tab strip's scroll, and the tab it last brought into view.
-    tab_scroll: ScrollHandle,
-    scrolled_to: Option<String>,
-    error: Option<String>,
+    pub(crate) tab_scroll: ScrollHandle,
+    pub(crate) scrolled_to: Option<String>,
+    pub(crate) error: Option<String>,
     /// Last title each session's program set while it was open.
-    titles: HashMap<String, String>,
+    pub(crate) titles: HashMap<String, String>,
     /// The program last in front of each session, to notice one exiting.
-    fronts: HashMap<String, String>,
+    pub(crate) fronts: HashMap<String, String>,
     /// A title left behind by a program that has exited; shells rarely clear
     /// it, so it stops naming the session until something else is set.
-    stale_titles: HashMap<String, String>,
+    pub(crate) stale_titles: HashMap<String, String>,
     /// Custom tab names, saved under the root.
-    names: HashMap<String, String>,
+    pub(crate) names: HashMap<String, String>,
     /// The empty pane's start menu is open.
-    launcher: bool,
+    pub(crate) launcher: bool,
     /// An ended shell's tab is about to close.
-    closing_ended: bool,
+    pub(crate) closing_ended: bool,
     /// The focused program's directory that last triggered a refresh; stops
     /// [`Self::follow_cwd`] repeating it while that refresh runs.
-    cwd_seen: Option<PathBuf>,
-    dialog: Option<Dialog>,
-    space_edit: Option<space_edit::SpaceEdit>,
-    worktree_draft: Option<worktree::Draft>,
-    worktree_removal: Option<worktree::Removal>,
-    new_tab_menu: bool,
-    agents_probing: bool,
-    last_agent: Option<String>,
-    settings_ui: settings_view::SettingsUi,
-    dialog_focus: FocusHandle,
+    pub(crate) cwd_seen: Option<PathBuf>,
+    pub(crate) dialog: Option<Dialog>,
+    pub(crate) space_edit: Option<spaces::edit::SpaceEdit>,
+    pub(crate) worktree_draft: Option<git::worktrees::Draft>,
+    pub(crate) worktree_removal: Option<git::worktrees::Removal>,
+    pub(crate) new_tab_menu: bool,
+    pub(crate) agents_probing: bool,
+    pub(crate) last_agent: Option<String>,
+    pub(crate) settings_ui: settings::view::SettingsUi,
+    pub(crate) dialog_focus: FocusHandle,
     /// The space whose menu is open.
-    space_menu: Option<PathBuf>,
-    files_menu: bool,
-    file_menu: Option<file_menu::FileMenu>,
-    file_edit: Option<file_menu::FileEdit>,
-    files_error: Option<String>,
-    history_input: Entity<InputState>,
-    _history_changes: Subscription,
-    history_search: bool,
+    pub(crate) space_menu: Option<PathBuf>,
+    pub(crate) files_menu: bool,
+    pub(crate) file_menu: Option<files::menu::FileMenu>,
+    pub(crate) file_edit: Option<files::menu::FileEdit>,
+    pub(crate) files_error: Option<String>,
+    pub(crate) history_input: Entity<InputState>,
+    pub(crate) _history_changes: Subscription,
+    pub(crate) history_search: bool,
     /// The tab whose right-click menu is open.
-    tab_menu: Option<tab_menu::TabMenu>,
+    pub(crate) tab_menu: Option<tabs::menu::TabMenu>,
     /// The session whose right-click menu is open.
-    session_menu: Option<session_menu::SessionMenu>,
-    worktree_menu: Option<PathBuf>,
-    menu_point: Option<gpui::Point<gpui::Pixels>>,
-    tab_drop: Option<tab_drag::TabDrop>,
-    space_drag: Option<space_drag::SpaceDrag>,
+    pub(crate) session_menu: Option<sessions::menu::SessionMenu>,
+    pub(crate) worktree_menu: Option<PathBuf>,
+    pub(crate) menu_point: Option<gpui::Point<gpui::Pixels>>,
+    pub(crate) tab_drop: Option<tabs::drag::TabDrop>,
+    pub(crate) space_drag: Option<spaces::drag::SpaceDrag>,
     /// Each opened space's last git state (`None` outside git), so a space
     /// shows its branch at once when reopened. A space missing here is not
     /// read yet.
-    space_git: HashMap<PathBuf, Option<crate::desktop::workspace::SpaceGit>>,
+    pub(crate) space_git: HashMap<PathBuf, Option<crate::desktop::workspace::SpaceGit>>,
     /// The tab or space being renamed and its draft.
-    renaming: Option<(Rename, String)>,
-    rename_focus: FocusHandle,
+    pub(crate) renaming: Option<(Rename, String)>,
+    pub(crate) rename_focus: FocusHandle,
     /// Whether the Files card shows the tree or the changes.
-    files_view: files::FilesView,
+    pub(crate) files_view: files::FilesView,
     /// The Files card's search.
-    find: find::Find,
-    find_inputs: find::FindInputs,
-    _rename_blur: Subscription,
-    settings: Settings,
+    pub(crate) find: files::search::Find,
+    pub(crate) find_inputs: files::search::FindInputs,
+    pub(crate) _rename_blur: Subscription,
+    pub(crate) settings: Settings,
     /// Focus outside the terminal, where zoom keys apply.
-    chrome_focus: FocusHandle,
+    pub(crate) chrome_focus: FocusHandle,
     /// Re-sizes unset defaults when the window lands on another monitor.
-    _screen: Subscription,
-    monitors: Probe,
+    pub(crate) _screen: Subscription,
+    pub(crate) monitors: Probe,
     /// The pending settled check after a bounds change; replacing it cancels it.
-    screen_check: Task<()>,
+    pub(crate) screen_check: Task<()>,
     /// GPUI's display id at the last check.
-    display_seen: Option<gpui::DisplayId>,
+    pub(crate) display_seen: Option<gpui::DisplayId>,
     /// Each space's last focused session.
-    space_focus: HashMap<PathBuf, String>,
+    pub(crate) space_focus: HashMap<PathBuf, String>,
     /// Where each file and diff tab was left, as of the last save.
-    places: std::collections::BTreeMap<String, crate::desktop::file_view::Place>,
-    sources: std::collections::HashSet<String>,
+    pub(crate) places: std::collections::BTreeMap<String, crate::desktop::views::file::Place>,
+    pub(crate) sources: std::collections::HashSet<String>,
     /// The last space shown, kept until the first refresh knows the current one.
-    last_space: Option<PathBuf>,
+    pub(crate) last_space: Option<PathBuf>,
     /// The window's size and place, kept for the saved state.
-    window_state: Option<state::WindowState>,
+    pub(crate) window_state: Option<state::WindowState>,
     /// The saved state's version and fields this build does not know.
-    state_other: serde_json::Map<String, serde_json::Value>,
+    pub(crate) state_other: serde_json::Map<String, serde_json::Value>,
     /// Where each live shell has settled, kept across refreshes.
-    cwds: std::sync::Arc<std::sync::Mutex<super::workspace::Cwds>>,
+    pub(crate) cwds: std::sync::Arc<std::sync::Mutex<super::workspace::Cwds>>,
     /// The bytes last handed to `writer`, and whether a write is due.
-    saved: Vec<u8>,
-    writer: state::Writer,
-    save_pending: bool,
-    _persist: [Subscription; 3],
+    pub(crate) saved: Vec<u8>,
+    pub(crate) writer: state::Writer,
+    pub(crate) save_pending: bool,
+    pub(crate) _persist: [Subscription; 3],
     /// Per session, the newest finished agent report the user has seen.
-    seen: HashMap<String, u64>,
+    pub(crate) seen: HashMap<String, u64>,
     /// Panes whose bell rang while the user was looking elsewhere.
-    rang: std::collections::HashSet<String>,
-    chimed: HashMap<String, std::time::Instant>,
-    notices: agents::Notices,
+    pub(crate) rang: std::collections::HashSet<String>,
+    pub(crate) chimed: HashMap<String, std::time::Instant>,
+    pub(crate) notices: agents::Notices,
     /// Results count as seen only while the window is in front.
-    _activation: Subscription,
+    pub(crate) _activation: Subscription,
     /// Plan usage per signed-in provider, as last read.
-    usage: Vec<crate::desktop::usage::Usage>,
-    usage_loading: bool,
-    usage_open: bool,
+    pub(crate) usage: Vec<crate::desktop::usage::Usage>,
+    pub(crate) usage_loading: bool,
+    pub(crate) usage_open: bool,
     /// Where the language server menu opened, while it is open.
-    server_open: bool,
-    server_at: status_bar::Spot,
+    pub(crate) server_open: bool,
+    pub(crate) server_at: status_bar::Spot,
     /// The sidebar's help menu is open.
-    help_menu: bool,
-    sidebar_menu: bool,
+    pub(crate) help_menu: bool,
+    pub(crate) sidebar_menu: bool,
     /// The sidebar row under the pointer, by element id, for its fill.
-    row_hover: Option<SharedString>,
+    pub(crate) row_hover: Option<SharedString>,
     /// The provider whose limits the usage popover lists in full.
-    usage_detail: Option<crate::desktop::usage::Provider>,
-    usage_focus: gpui::FocusHandle,
-    reads: reads::Reads,
+    pub(crate) usage_detail: Option<crate::desktop::usage::Provider>,
+    pub(crate) usage_focus: gpui::FocusHandle,
+    pub(crate) reads: reads::Reads,
 }
 
-pub(super) use files::badge_tint;
 pub(super) use handoff::{Message, folder_session, launch_space, send as hand_off};
-pub(super) use revive::saved_sessions as revive_saved;
 
 /// The root's saved state, read once at start for the window and its shell.
 pub(super) struct Saved(state::State);
@@ -334,7 +304,7 @@ impl Shell {
         let document = saved
             .focus
             .clone()
-            .filter(|pane| file_tabs::is_document(pane));
+            .filter(|pane| files::tabs::is_document(pane));
         // Nothing restored may point at a session that is gone.
         state::prune(&mut saved, &root, &focus);
         let writer = state::Writer::new(root.clone());
@@ -342,8 +312,8 @@ impl Shell {
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));
-        crate::desktop::input::set_close_key(settings.text("keys.close_pane"), cx);
-        theme::look::set(settings.look(settings_view::system_light(window)));
+        crate::desktop::terminal::input::set_close_key(settings.text("keys.close_pane"), cx);
+        theme::look::set(settings.look(settings::view::system_light(window)));
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let rename_focus = cx.focus_handle();
@@ -459,8 +429,8 @@ impl Shell {
                 "history" => files::FilesView::History,
                 _ => files::FilesView::default(),
             },
-            find: find::Find::default(),
-            find_inputs: find::find_inputs(window, cx),
+            find: files::search::Find::default(),
+            find_inputs: files::search::find_inputs(window, cx),
             _rename_blur: rename_blur,
             settings,
             chrome_focus: cx.focus_handle(),
@@ -503,7 +473,7 @@ impl Shell {
             new_tab_menu: false,
             agents_probing: false,
             last_agent: saved.agent,
-            settings_ui: settings_view::SettingsUi::default(),
+            settings_ui: settings::view::SettingsUi::default(),
             usage_detail: None,
             usage_focus: cx.focus_handle(),
             reads: Default::default(),
@@ -560,7 +530,7 @@ impl Shell {
 
     /// Save within [`SAVE_DELAY`] of a change. A burst of changes saves once,
     /// and a steady stream still saves every [`SAVE_DELAY`].
-    fn persist_soon(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn persist_soon(&mut self, cx: &mut Context<Self>) {
         if self.save_pending {
             return;
         }
@@ -585,7 +555,7 @@ impl Shell {
         self.places
             .retain(|pane, _| tabs.iter().any(|tab| tab.contains(pane)));
         if let Some(space) = self.space_now() {
-            if file_tabs::remembered(&self.focus) {
+            if files::tabs::remembered(&self.focus) {
                 self.space_focus.insert(space.clone(), self.focus.clone());
             }
             self.last_space = Some(space);
@@ -636,7 +606,7 @@ impl Shell {
                     .spawn(async move {
                         diffs
                             .into_iter()
-                            .filter(|(_, cwd, id)| !crate::desktop::git_diff::in_history(cwd, id))
+                            .filter(|(_, cwd, id)| !crate::desktop::git::diff::in_history(cwd, id))
                             .map(|(key, ..)| key)
                             .collect()
                     })
@@ -681,7 +651,7 @@ impl Shell {
     }
 
     /// A pane on `selector`, re-rendering the chrome when its status changes.
-    fn attach(
+    pub(crate) fn attach(
         root: &Path,
         selector: &str,
         settings: &Settings,
@@ -755,16 +725,14 @@ impl Shell {
                 command => this.command(*command, window, cx),
             }
         });
-        let links = cx.subscribe_in(
-            &terminal,
-            window,
-            |this, _, link: &super::OpenFile, window, cx| this.edit_file(link.clone(), window, cx),
-        );
+        let links = cx.subscribe_in(&terminal, window, |this, _, link: &OpenFile, window, cx| {
+            this.edit_file(link.clone(), window, cx)
+        });
         let key = selector.to_owned();
         let notices = cx.subscribe_in(
             &terminal,
             window,
-            move |this, _, notice: &super::ProgramNotice, window, cx| {
+            move |this, _, notice: &ProgramNotice, window, cx| {
                 this.program_notice(&key, notice, window, cx)
             },
         );
@@ -818,19 +786,19 @@ impl Shell {
     }
 
     /// Whether the visible terminal has keyboard focus.
-    fn terminal_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(crate) fn terminal_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.shown()
             .is_some_and(|pane| pane.focus.is_focused(window))
             || self.file_focused(window, cx)
     }
 
     /// The visible terminal's pane.
-    fn shown(&self) -> Option<&Pane> {
+    pub(crate) fn shown(&self) -> Option<&Pane> {
         let terminal = self.terminal.as_ref()?;
         self.panes.values().find(|pane| &pane.view == terminal)
     }
 
-    fn current_space(&self) -> Option<&Space> {
+    pub(crate) fn current_space(&self) -> Option<&Space> {
         self.snapshot
             .session(&self.focus)
             .map(|(space, _)| space)
@@ -867,7 +835,7 @@ impl Shell {
         }
     }
 
-    fn cwd(&self) -> Option<PathBuf> {
+    pub(crate) fn cwd(&self) -> Option<PathBuf> {
         self.snapshot
             .cwd
             .clone()

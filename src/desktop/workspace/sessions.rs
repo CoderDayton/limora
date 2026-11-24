@@ -1,6 +1,6 @@
 use super::Space;
-use crate::core::agents;
 use crate::terminal::status::Records;
+use limora_core::agents;
 use limora_core::api::{Recording, RecordingState};
 use serde_json::Value;
 use std::{

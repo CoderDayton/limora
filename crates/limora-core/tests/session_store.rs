@@ -1,5 +1,5 @@
 use anyhow::Result;
-use limora_core::core::Session;
+use limora_core::session::Session;
 use limora_core::terminal::{Event, Size};
 use rusqlite::Connection;
 use tempfile::tempdir;

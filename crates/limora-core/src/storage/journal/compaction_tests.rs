@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::Session;
+use crate::session::Session;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;

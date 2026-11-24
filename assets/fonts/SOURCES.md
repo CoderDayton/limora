@@ -1,6 +1,6 @@
 # Bundled fonts
 
-Built into the app by `src/desktop/fonts.rs`.
+Built into the app by `src/desktop/ui/fonts.rs`.
 
 | File | Source | Licence |
 |---|---|---|

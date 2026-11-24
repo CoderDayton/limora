@@ -8,16 +8,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use limora_core::core::{
-    Session,
+use limora_core::{
     attach::Replica,
     coordinator::{
         self,
         wire::{self, Cursor, Packet, Request},
     },
+    session::Session,
+    terminal::{Event, Size},
     worker::protocol::{self, Request as WorkerRequest},
 };
-use limora_core::terminal::{Event, Size};
 use serde_json::{Value, json};
 
 struct Harness {
@@ -963,7 +963,7 @@ fn directory_selected_interactive_controls_survive_reconnect_and_detach() -> Res
 
 #[test]
 fn a_burst_of_output_never_holds_the_view_thread() -> Result<()> {
-    use limora_core::core::client::Client;
+    use limora_core::client::Client;
     let harness = Harness::new()?;
     let started = harness.start(
         &uuid::Uuid::new_v4().to_string(),
@@ -1009,7 +1009,7 @@ fn a_burst_of_output_never_holds_the_view_thread() -> Result<()> {
 }
 
 /// The client's whole terminal text and grid, read on its mirror thread.
-fn screen(client: &limora_core::core::client::Client) -> Option<(String, Size)> {
+fn screen(client: &limora_core::client::Client) -> Option<(String, Size)> {
     client.ask(|mirror| {
         let view = mirror.engine()?.view().ok()?;
         Some((view.text, view.size))
@@ -1018,7 +1018,7 @@ fn screen(client: &limora_core::core::client::Client) -> Option<(String, Size)> 
 
 #[test]
 fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> {
-    use limora_core::core::client::Client;
+    use limora_core::client::Client;
     let mut harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(),
         r#"stty -echo; printf 'ready\n'; while IFS= read -r line; do [ "$line" = stop ] && break; printf 'received:%s\n' "$line"; done"#)?;
@@ -1079,7 +1079,7 @@ fn native_client_reconnects_without_blocking_or_replaying_input() -> Result<()> 
 
 #[test]
 fn native_client_accepts_keystrokes_faster_than_round_trips() -> Result<()> {
-    use limora_core::core::client::Client;
+    use limora_core::client::Client;
     let harness = Harness::new()?;
     let started = harness.start(
         &uuid::Uuid::new_v4().to_string(),
@@ -1126,7 +1126,7 @@ fn bounded_requests_give_up_on_a_stalled_coordinator() -> Result<()> {
 
 #[test]
 fn native_client_controls_do_not_block_the_ui_on_a_stopped_worker() -> Result<()> {
-    use limora_core::core::client::Client;
+    use limora_core::client::Client;
     let harness = Harness::new()?;
     let started = harness.start(&uuid::Uuid::new_v4().to_string(), "IFS= read -r stop")?;
     let mut paused = PausedWorkers(Vec::new());
@@ -1374,7 +1374,7 @@ fn lc_shell(root: &Path, bin: &Path, shell: &Path, args: &[&str]) -> Result<Valu
 /// What a reboot does to a session: its worker and every process in its
 /// terminal die at once, with no chance to record an exit.
 fn kill_session(directory: &Path) -> Result<()> {
-    let info = limora_core::core::worker::status(directory)?;
+    let info = limora_core::worker::status(directory)?;
     let process = &info["process"];
     let worker = process["worker_pid"].as_i64().context("worker pid")? as i32;
     let leader = process["child_pid"].as_i64().context("child pid")?;
@@ -1391,7 +1391,7 @@ fn kill_session(directory: &Path) -> Result<()> {
             continue;
         };
         let session: Option<i64> =
-            limora_core::core::agents::stat_field(&stat, 3).and_then(|field| field.parse().ok());
+            limora_core::agents::stat_field(&stat, 3).and_then(|field| field.parse().ok());
         if session == Some(leader) {
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(pid),
@@ -1484,7 +1484,7 @@ fn revive_times(root: &Path, bin: &Path, here: &str, panes: usize) -> Result<(Du
 fn fake_claude(root: &Path) -> Result<PathBuf> {
     let bin = root.join("bin");
     std::fs::create_dir(&bin)?;
-    let hook = limora_core::core::agents::agent("claude")
+    let hook = limora_core::agents::agent("claude")
         .context("claude")?
         .hook();
     let wait_dir = root.join("wait");
@@ -1529,7 +1529,7 @@ fn a_new_shell_types_its_command_at_the_first_prompt_and_stays_after_it() -> Res
     wait(|| Ok(screen_text(root, &name)?.contains("typed-42")))?;
     lc_json(root, &["send", &name, "echo still-$exit_code"])?;
     wait(|| Ok(screen_text(root, &name)?.contains("still-7")))?;
-    let process = &limora_core::core::worker::status(&directory)?["process"];
+    let process = &limora_core::worker::status(&directory)?["process"];
     assert_eq!(process["command"], json!(["/bin/sh"]));
     Ok(())
 }
@@ -1560,7 +1560,7 @@ fn a_resume_waits_for_a_shell_that_asks_something_first() -> Result<()> {
     wait(|| Ok(screen_text(root, &name)?.contains("answered:n")))?;
     lc_json(root, &["send", &name, "claude"])?;
     wait(|| {
-        let process = &limora_core::core::worker::status(&directory)?["process"];
+        let process = &limora_core::worker::status(&directory)?["process"];
         Ok(process["agent"]["id"] == "conv-1" && process["foreground"] == "claude")
     })?;
 
@@ -1596,11 +1596,11 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
     lc_json(root, &["send", &shell_name, "echo before-restart"])?;
     // The worker confirms the report once it sees claude in front.
     wait(|| {
-        let process = &limora_core::core::worker::status(&agent_dir)?["process"];
+        let process = &limora_core::worker::status(&agent_dir)?["process"];
         Ok(process["agent"]["id"] == "conv-1" && process["foreground"] == "claude")
     })
     .with_context(|| {
-        let status = limora_core::core::worker::status(&agent_dir);
+        let status = limora_core::worker::status(&agent_dir);
         let text = screen_text(root, &agent_name).unwrap_or_default();
         format!("agent never confirmed: {status:?}\n{text}")
     })?;
@@ -1623,9 +1623,9 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
             r"cd wait; printf '\033[2;6r\033[20;1HLEFT%sSTATUS\033[8;1H' OVER-",
         ],
     )?;
-    let space = limora_core::core::worker::status(&shell_dir)?["process"]["cwd"].clone();
+    let space = limora_core::worker::status(&shell_dir)?["process"]["cwd"].clone();
     wait(|| {
-        let process = &limora_core::core::worker::status(&shell_dir)?["process"];
+        let process = &limora_core::worker::status(&shell_dir)?["process"];
         Ok(screen_text(root, &shell_name)?.contains("LEFTOVER-STATUS")
             && process["directory"]
                 .as_str()
@@ -1668,7 +1668,7 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
     // A shell at its prompt comes back as a shell; nothing is typed.
     let revived = limora_core::cli::revive_session(root, &shell_name, size)?;
     let (new_shell_dir, new_shell) = named(&revived)?;
-    let process = limora_core::core::worker::status(&new_shell_dir)?["process"].clone();
+    let process = limora_core::worker::status(&new_shell_dir)?["process"].clone();
     assert_eq!(process["cwd"], space);
     assert!(
         process["directory"]

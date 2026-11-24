@@ -4,4 +4,4 @@ pub mod app;
 #[cfg(unix)]
 pub mod desktop;
 
-pub use limora_core::{core, storage, terminal};
+pub use limora_core::{client, coordinator, storage, terminal, worker};

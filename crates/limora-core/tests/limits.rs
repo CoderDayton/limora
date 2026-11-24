@@ -6,11 +6,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use limora_core::core::{
+use limora_core::{
     coordinator::{self, wire::Request},
+    terminal::Size,
     worker::protocol::{self, Request as WorkerRequest},
 };
-use limora_core::terminal::Size;
 use serde_json::Value;
 
 struct Core {

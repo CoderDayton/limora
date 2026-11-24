@@ -1,7 +1,8 @@
-use super::{Shell, file_tabs::Doc};
+use super::Shell;
 use crate::desktop::{
-    diff_view::parse_key,
-    git_diff::Source,
+    files::tabs::Doc,
+    git::diff::Source,
+    views::diff::parse_key,
     workspace::{self, Query, Snapshot, Space, Target},
 };
 use gpui::Context;
@@ -14,7 +15,7 @@ use std::{
 
 const BACKSTOP: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_secs(3);
-pub(super) const SHOW_NEW: &str = "sidebar.show_new_worktrees";
+pub(crate) const SHOW_NEW: &str = "sidebar.show_new_worktrees";
 
 #[derive(Default)]
 struct Slot {
@@ -24,7 +25,7 @@ struct Slot {
 
 type Checked = (Option<u64>, Instant);
 
-pub(super) struct Reads {
+pub(crate) struct Reads {
     running: bool,
     again: bool,
     target: Option<Target>,
@@ -116,7 +117,7 @@ fn due(last: Option<&Checked>, refs: Option<u64>, now: Instant) -> bool {
 }
 
 impl Shell {
-    pub(super) fn query(&self) -> Query {
+    pub(crate) fn query(&self) -> Query {
         Query {
             root: self.root.clone(),
             focus: self.focus.clone(),
@@ -124,8 +125,8 @@ impl Shell {
             space: self.space_path.clone(),
             expanded: self.expanded.clone(),
             cwds: self.cwds.clone(),
-            commits: self.files_view == super::files::FilesView::History,
-            lines: self.files_view == super::files::FilesView::Changes,
+            commits: self.files_view == crate::desktop::files::FilesView::History,
+            lines: self.files_view == crate::desktop::files::FilesView::Changes,
             listed: self.signals(),
             show_new: self.settings.flag(SHOW_NEW),
         }
@@ -152,7 +153,7 @@ impl Shell {
         signals
     }
 
-    pub(super) fn listen_for_changes(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn listen_for_changes(&mut self, cx: &mut Context<Self>) {
         let (Some(woken), Some(relist)) = (self.reads.woken.take(), self.reads.relist.take())
         else {
             return;
@@ -206,7 +207,7 @@ impl Shell {
         .detach();
     }
 
-    pub(super) fn due_commit_diffs(&mut self) -> Vec<(String, PathBuf, String)> {
+    pub(crate) fn due_commit_diffs(&mut self) -> Vec<(String, PathBuf, String)> {
         let diffs = self.commit_diffs();
         let now = Instant::now();
         self.reads
@@ -234,7 +235,7 @@ impl Shell {
             .map(|(_, watch)| watch.refs())
     }
 
-    pub(super) fn read_soon(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_soon(&mut self, cx: &mut Context<Self>) {
         if self.reads.running {
             self.reads.again = true;
             return;
@@ -285,7 +286,7 @@ impl Shell {
         .detach();
     }
 
-    pub(super) fn read_if_moved(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_if_moved(&mut self, cx: &mut Context<Self>) {
         let target = workspace::target(&self.query(), &self.snapshot);
         if self.reads.target.as_ref() != Some(&target) {
             self.read_soon(cx);
@@ -325,7 +326,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn watch_repositories(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn watch_repositories(&mut self, cx: &mut Context<Self>) {
         let commons = repositories(&self.snapshot.spaces);
         self.reads
             .repositories
@@ -402,7 +403,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::{BACKSTOP, backoff, due, in_repository, moved, repositories, uncommitted};
-    use crate::desktop::{diff_view::key, git_diff::Source, workspace::Space};
+    use crate::desktop::{git::diff::Source, views::diff::key, workspace::Space};
     use std::{
         path::PathBuf,
         time::{Duration, Instant},

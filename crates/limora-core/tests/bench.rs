@@ -14,14 +14,14 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use limora_core::core::{
+use limora_core::{
     coordinator::{
         self,
         wire::{self, Packet, Request},
     },
+    terminal::{Event, Size},
     worker::protocol::{self, Request as WorkerRequest},
 };
-use limora_core::terminal::{Event, Size};
 use serde_json::Value;
 
 const IDLE_SESSIONS: usize = 32;

@@ -7,14 +7,14 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use limora_core::core::{
-    Session,
+use limora_core::{
+    session::Session,
+    terminal::Size,
     worker::{
         self,
         protocol::{self, Request},
     },
 };
-use limora_core::terminal::Size;
 use serde_json::Value;
 
 /// A core of its own in a private temporary root, stopped on drop.
@@ -81,7 +81,7 @@ impl Live {
         Ok(Self { directory, core })
     }
 
-    fn view(&self) -> Result<limora_core::core::SessionView> {
+    fn view(&self) -> Result<limora_core::session::SessionView> {
         Session::open_read_only(&self.directory.join("session.db"))?.view()
     }
 
