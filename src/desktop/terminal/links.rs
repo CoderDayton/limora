@@ -111,12 +111,18 @@ impl Line {
 
 /// The web addresses and existing files in the logical line through `row`.
 pub(crate) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
-    let (first, last) = span(frame.cells.len(), &frame.wraps, row, |index| {
-        visible(frame, index)
-            .into_iter()
-            .map(|(_, shown)| shown)
-            .collect()
-    });
+    let (first, last) = span(
+        frame.cells.len(),
+        &frame.wraps,
+        row,
+        |index| {
+            visible(frame, index)
+                .into_iter()
+                .map(|(_, shown)| shown)
+                .collect()
+        },
+        |before, after| carried(before, after, cwd),
+    );
     let mut text = String::new();
     let mut cells = Vec::new();
     for index in first..=last {
@@ -173,7 +179,13 @@ fn visible(frame: &Frame, row: usize) -> Vec<(usize, String)> {
 
 const CALL_ROWS: usize = 4;
 
-fn span(len: usize, wraps: &[bool], row: usize, text: impl Fn(usize) -> String) -> (usize, usize) {
+fn span(
+    len: usize,
+    wraps: &[bool],
+    row: usize,
+    text: impl Fn(usize) -> String,
+    carried: impl Fn(&str, &[String]) -> usize,
+) -> (usize, usize) {
     let soft = |index: usize| wraps.get(index) == Some(&true);
     let end = |start: usize| {
         let (mut last, mut joined) = (start, text(start));
@@ -181,13 +193,27 @@ fn span(len: usize, wraps: &[bool], row: usize, text: impl Fn(usize) -> String) 
             if soft(last) && last + 1 < len {
                 last += 1;
                 joined.push_str(&text(last));
-            } else if last + 1 < len && last - start < CALL_ROWS && opens_call(&joined) {
+                continue;
+            }
+            if last + 1 >= len || last - start >= CALL_ROWS {
+                return last;
+            }
+            let rows = if opens_call(&joined) {
+                1
+            } else {
+                let after: Vec<String> = (last + 1..len.min(last + 1 + CALL_ROWS))
+                    .map(&text)
+                    .collect();
+                carried(&joined, &after)
+            };
+            if rows == 0 {
+                return last;
+            }
+            for _ in 0..rows {
                 last += 1;
                 let kept = joined.trim_end().len();
                 joined.truncate(kept);
                 joined.push_str(text(last).trim_start());
-            } else {
-                return last;
             }
         }
     };
@@ -200,6 +226,39 @@ fn span(len: usize, wraps: &[bool], row: usize, text: impl Fn(usize) -> String) 
         first -= 1;
     }
     (first, end(first).max(row))
+}
+
+fn carried(before: &str, after: &[String], cwd: Option<&Path>) -> usize {
+    let opens = |word: &str, past: usize| {
+        find(word).into_iter().any(|found| {
+            found.end > past
+                && matches!(found.kind, Kind::Path { .. })
+                && found.kind.target(|text| resolve(text, cwd)).is_some()
+        })
+    };
+    let head = before
+        .trim_end()
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or_default();
+    if head.is_empty() || (opens(head, 0) && !head.ends_with('/')) {
+        return 0;
+    }
+    let mut word = head.to_owned();
+    for (count, row) in after.iter().enumerate() {
+        let Some(tail) = row.split_whitespace().next() else {
+            return 0;
+        };
+        let cut = word.chars().count();
+        word.push_str(tail);
+        if opens(&word, cut) {
+            return count + 1;
+        }
+        if tail.len() < row.trim().len() {
+            return 0;
+        }
+    }
+    0
 }
 
 fn opens_call(text: &str) -> bool {
@@ -500,6 +559,35 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_path_a_program_cut_at_the_edge_opens_from_both_rows() -> anyhow::Result<()> {
+        use crate::terminal::{Event, Size};
+        let disk = tempfile::tempdir()?;
+        let file = disk.path().join("light-dialog-alert.png");
+        std::fs::write(&file, "")?;
+        let full = file.display().to_string();
+        let (head, tail) = full.split_at(full.len() - 7);
+        let cols = u16::try_from(head.chars().count() + 2)?;
+        let mut engine = crate::terminal::Engine::new(Size::new(cols, 4)?)?;
+        let output = format!("- {head}\r\n  {tail}\r\nnext");
+        engine.apply(&Event::Output(output.into_bytes()))?;
+        let frame = Frame::capture(&engine)?;
+        let first = line(&frame, 0, None);
+        let link = first.at(0, 2).expect("the cut path opens");
+        assert_eq!(
+            link.target,
+            Target::File {
+                path: file,
+                line: None,
+                column: None
+            }
+        );
+        assert_eq!(first.at(1, 2), Some(link.clone()));
+        assert_eq!(line(&frame, 1, None).at(1, 8), Some(link));
+        assert!(!first.covers(2));
+        Ok(())
+    }
+
     fn kinds(line: &str) -> Vec<(usize, usize, Kind)> {
         find(line)
             .into_iter()
@@ -555,26 +643,58 @@ mod tests {
             "x",
         ];
         let text = |index: usize| rows[index].to_owned();
+        let none = |before: &str, after: &[String]| carried(before, after, None);
         let hard = [false; 4];
-        assert_eq!(span(4, &hard, 0, text), (0, 1));
-        assert_eq!(span(4, &hard, 1, text), (0, 1));
-        assert_eq!(span(4, &hard, 2, text), (2, 2));
+        assert_eq!(span(4, &hard, 0, text, none), (0, 1));
+        assert_eq!(span(4, &hard, 1, text, none), (0, 1));
+        assert_eq!(span(4, &hard, 2, text, none), (2, 2));
 
         let plain = ["see /tmp/a/compare/", "pic.png"];
         assert_eq!(
-            span(2, &[false; 2], 0, |index| plain[index].to_owned()),
+            span(2, &[false; 2], 0, |index| plain[index].to_owned(), none),
             (0, 0)
         );
         let closed = ["Read(/tmp/a.rs)", "next"];
         assert_eq!(
-            span(2, &[false; 2], 1, |index| closed[index].to_owned()),
+            span(2, &[false; 2], 1, |index| closed[index].to_owned(), none),
             (1, 1)
         );
         let soft = ["Read(/tmp/a/very", "/long/", "name.png)"];
         assert_eq!(
-            span(3, &[true, false, false], 1, |index| soft[index].to_owned()),
+            span(
+                3,
+                &[true, false, false],
+                1,
+                |index| soft[index].to_owned(),
+                none
+            ),
             (0, 2)
         );
+    }
+
+    #[test]
+    fn a_cut_path_joins_the_rows_only_when_the_joined_one_is_there() -> anyhow::Result<()> {
+        let disk = tempfile::tempdir()?;
+        let base = disk.path().display().to_string();
+        std::fs::write(disk.path().join("a.txt"), "")?;
+        std::fs::write(disk.path().join("a.txtb"), "")?;
+        std::fs::create_dir(disk.path().join("shots"))?;
+        std::fs::write(disk.path().join("shots/long-name.png"), "")?;
+        let rows = |before: &str, after: &[&str]| {
+            let after: Vec<String> = after.iter().map(|row| (*row).to_owned()).collect();
+            carried(before, &after, None)
+        };
+        let cut = format!("- {base}/sho");
+        assert_eq!(rows(&cut, &["  ts/long-", "  name.png", "x"]), 2);
+        assert_eq!(rows(&cut, &["  ts and more"]), 1);
+        assert_eq!(rows(&format!("- {base}/"), &["  shots"]), 1);
+        assert_eq!(rows(&cut, &["  xx"]), 0);
+        assert_eq!(rows(&cut, &["  ts/long- and", "  name.png"]), 0);
+        assert_eq!(rows(&format!("- {base}/a.txt"), &["  b"]), 0);
+        assert_eq!(rows("see https://a.io/x", &["  y"]), 0);
+        assert_eq!(rows("a plain", &["  sentence"]), 0);
+        assert_eq!(rows(&cut, &["", "ts"]), 0);
+        Ok(())
     }
 
     #[test]
