@@ -4,11 +4,11 @@ use crate::desktop::ui::theme::{
     token::{self, Tone},
 };
 use gpui::{
-    Anchor, Anchored, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Empty,
-    InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, SharedString,
-    SpringAnimation, SpringAnimationElement, SpringConfig, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
-    size as extent,
+    Anchor, Anchored, AnchoredPositionMode, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div,
+    ElementId, Empty, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement,
+    RenderOnce, SharedString, SpringAnimation, SpringAnimationElement, SpringConfig, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px, size as extent,
 };
 use std::rc::Rc;
 
@@ -130,10 +130,52 @@ pub(crate) fn more_menu(
                 .on_click(toggle),
         )
         .when(open, |more| {
-            more.child(
-                deferred(div().absolute().top(zpx(34.)).right_0().child(popup)).with_priority(2),
-            )
+            more.child(deferred(dropdown(size::ROW, space::S2, true, popup)).with_priority(2))
         })
+}
+
+#[derive(IntoElement)]
+pub(crate) struct Dropdown {
+    height: f32,
+    gap: f32,
+    right: bool,
+    popup: AnyElement,
+}
+
+pub(crate) fn dropdown(height: f32, gap: f32, right: bool, popup: impl IntoElement) -> Dropdown {
+    Dropdown {
+        height,
+        gap,
+        right,
+        popup: popup.into_any_element(),
+    }
+}
+
+impl RenderOnce for Dropdown {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let design = |value: f32| zpx(value).to_pixels(window.rem_size());
+        let (anchor, corner) = if self.right {
+            (Anchor::TopRight, Anchor::BottomRight)
+        } else {
+            (Anchor::TopLeft, Anchor::BottomLeft)
+        };
+        let trigger = Bounds::new(point(px(0.), px(0.)), extent(px(0.), design(self.height)));
+        let at = div().absolute().top_0();
+        let at = if self.right {
+            at.right_0()
+        } else {
+            at.left_0()
+        };
+        at.child(
+            anchored()
+                .position_mode(AnchoredPositionMode::Local)
+                .anchor(anchor)
+                .attach(trigger, corner)
+                .offset(point(px(0.), design(self.gap)))
+                .snap_to_window_with_margin(px(8.))
+                .child(self.popup),
+        )
+    }
 }
 
 pub(crate) fn menu_at(at: gpui::Point<gpui::Pixels>) -> Anchored {

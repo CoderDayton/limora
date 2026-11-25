@@ -100,6 +100,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - Drag a pane by its header onto another to move it into that place; the panes in between shift along and the layout keeps its shape.
 - Ctrl+Shift+W (rebindable in Settings) ends the focused pane's session and closes the pane, asking first when an agent or a program is running.
 - A right-click menu opens at the cursor, below and to the right when it fits there; near the bottom or right edge it opens above or to the left instead. A menu that fits on neither side goes where it sticks out less and slides back into the window.
+- A button's menu (a space's **…**, Files' **…**, the new-tab **+**, a settings dropdown) opens below the button, or above it when there's no room below.
 - Popup menus close on a click outside them. A right-click outside also closes one, and a right-click on another session, tab or space opens that target's menu in place.
 
 ## Files and the status bar

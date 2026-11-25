@@ -4,7 +4,9 @@ use crate::desktop::{
     settings::catalog::Item,
     shell::Shell,
     ui::{
-        components::{chip, glyph, icon_button, menu, menu_item, menu_separator, meta, zpx},
+        components::{
+            chip, dropdown, glyph, icon_button, menu, menu_item, menu_separator, meta, zpx,
+        },
         program_icons,
         theme::{icon, radius, size, space, token},
     },
@@ -173,16 +175,9 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_new_tab_menu(cx))),
             )
             .when(open, |anchor| {
-                anchor.child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top(zpx(size::HEADER - space::S6))
-                            .left_0()
-                            .child(self.new_tab_menu_popup(cx)),
-                    )
-                    .with_priority(2),
-                )
+                let popup = self.new_tab_menu_popup(cx);
+                let below = dropdown(size::HEADER, -space::S6, false, popup);
+                anchor.child(deferred(below).with_priority(2))
             })
     }
 

@@ -4,7 +4,7 @@ use crate::desktop::{
     shell::Shell,
     ui::{
         components::{
-            Steps, glyph, line, menu, menu_option, meta, outlined, outlined_button, pill,
+            Steps, dropdown, glyph, line, menu, menu_option, meta, outlined, outlined_button, pill,
             segmented, slider as track, switch, zpx,
         },
         theme::{
@@ -186,16 +186,9 @@ impl Shell {
             .relative()
             .child(trigger)
             .when(open, |wrap| {
-                wrap.child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top(zpx(space::S4 + 34.))
-                            .right_0()
-                            .child(self.select_popup(item, options, query.as_deref(), cx)),
-                    )
-                    .with_priority(DIALOG_POPUP),
-                )
+                let popup = self.select_popup(item, options, query.as_deref(), cx);
+                let below = dropdown(34., space::S4, true, popup);
+                wrap.child(deferred(below).with_priority(DIALOG_POPUP))
             })
             .into_any_element()
     }

@@ -1,7 +1,9 @@
 use crate::desktop::{
     shell::Shell,
     ui::{
-        components::{dismiss_layer, empty, glyph, keep_focus, label, line, menu, meta, zpx},
+        components::{
+            dismiss_layer, dropdown, empty, glyph, keep_focus, label, line, menu, meta, zpx,
+        },
         paths,
         theme::{
             icon, radius, size, space,
@@ -51,7 +53,9 @@ impl Shell {
                             .child(self.start_button(shell, cx))
                             .when(self.launcher, |anchor| {
                                 // Deferred, so it paints over the hint below it.
-                                anchor.child(deferred(self.start_menu(shell, cx)).with_priority(1))
+                                let menu = self.start_menu(shell, cx);
+                                let below = dropdown(size::ROW + 4., MENU_GAP, false, menu);
+                                anchor.child(deferred(below).with_priority(1))
                             }),
                     )
                     .child(meta("or press Ctrl+Shift+T").mt(zpx(space::S6))),
@@ -137,9 +141,6 @@ impl Shell {
 
     fn start_menu(&self, shell: &str, cx: &mut Context<Self>) -> impl IntoElement {
         keep_focus(menu("start-menu", MENU_WIDTH))
-            .absolute()
-            .top(zpx(size::ROW + 4. + MENU_GAP))
-            .left_0()
             .child(
                 choice(
                     "start-shell",

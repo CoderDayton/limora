@@ -5,7 +5,7 @@ use super::{
 use crate::desktop::{
     shell::Shell,
     ui::{
-        components::{IconButton, clipped, dot, glyph, icon_button, keyed, menu_at, zpx},
+        components::{IconButton, clipped, dot, dropdown, glyph, icon_button, keyed, menu_at, zpx},
         paths,
         theme::{
             icon, size, space,
@@ -218,11 +218,7 @@ impl Shell {
             let popup = self.space_menu_popup(&space.path, cx);
             let placed = match self.menu_point {
                 Some(point) => menu_at(point).child(popup).into_any_element(),
-                None => {
-                    let at = div().absolute().top(zpx(top));
-                    let at = if right { at.right_0() } else { at.left_0() };
-                    at.child(popup).into_any_element()
-                }
+                None => dropdown(top, 0., right, popup).into_any_element(),
             };
             row.child(deferred(placed).with_priority(2))
         });
