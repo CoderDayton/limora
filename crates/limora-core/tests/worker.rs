@@ -276,6 +276,26 @@ fn killed_worker_leaves_history_and_releases_writer_without_respawning() -> Resu
     Ok(())
 }
 
+fn gone(pid: u64) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .is_some_and(|(_, rest)| rest.starts_with('Z')),
+        Err(_) => true,
+    }
+}
+
+#[test]
+fn deleting_a_live_sessions_folder_ends_its_program_and_worker() -> Result<()> {
+    let live = Live::start("printf 'orphan-ready\\n'; exec sleep 600")?;
+    live.wait_text("orphan-ready")?;
+    let process = &protocol::request(&live.directory, Request::Status)?["process"];
+    let worker = process["worker_pid"].as_u64().context("worker pid")?;
+    let program = process["child_pid"].as_u64().context("child pid")?;
+    std::fs::remove_dir_all(&live.directory)?;
+    wait(|| Ok(gone(worker) && gone(program)))
+}
+
 #[test]
 fn failed_spawn_is_recorded_and_existing_sessions_are_never_overwritten() -> Result<()> {
     let core = Core::start()?;

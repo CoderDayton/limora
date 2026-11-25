@@ -107,6 +107,7 @@ const STATUS_SAVE: Duration = Duration::from_millis(100);
 /// How often, at most, to note the program in front, its folder and its
 /// agent report while output flows.
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+const RECORDING_CHECK: Duration = Duration::from_secs(1);
 /// A revived shell gets its typed command at its first prompt mark, or once
 /// it reads a command line (see [`reads_command`]) and has printed and gone
 /// quiet this long, or been up for [`TYPE_CAP`].
@@ -461,6 +462,7 @@ fn run_inner(
             printed: false,
             prompted: false,
         }),
+        recording_checked: Instant::now(),
     };
     owner.serve()
 }
@@ -520,6 +522,7 @@ struct Owner<'a> {
     sampled: Instant,
     /// A revived session's command, until it is typed.
     typing: Option<TypeAhead>,
+    recording_checked: Instant,
 }
 
 /// Bytes to type once the program is ready, for a revived session.
@@ -811,6 +814,7 @@ impl Owner<'_> {
         }
         self.check_reporter();
         self.sample();
+        self.check_recording()?;
         self.type_ahead();
         self.sync_size()?;
         if !self.replies.is_empty() && !self.eof && self.pending_input.is_empty() {
@@ -912,6 +916,18 @@ impl Owner<'_> {
             self.reporters.remove(&id);
             self.status_dirty |= self.runtime.status.ended(&id);
         }
+    }
+
+    fn check_recording(&mut self) -> Result<()> {
+        if self.exited || self.recording_checked.elapsed() < RECORDING_CHECK {
+            return Ok(());
+        }
+        self.recording_checked = Instant::now();
+        if !self.session.deleted() {
+            return Ok(());
+        }
+        eprintln!("recording deleted; ending its program");
+        self.child.terminate(self.master.process_group_leader())
     }
 
     /// Note the program in front, the shell's folder and a new agent

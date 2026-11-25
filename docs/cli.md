@@ -105,6 +105,7 @@ Limits that change what a recording means (terminal size, image storage, output 
 ## Session behavior
 
 - Each session lives in its own folder under the root, named by its request id, holding `session.db`, `worker.sock` and `worker.log`. The core finds recordings in the root's immediate child folders.
+- Deleting a session's folder ends the session: within a second its worker ends the program, as `end` does, and exits. Moving or renaming the folder, including to the trash, leaves it running.
 - Worker status probes take at most 100 ms each, with a shared 500 ms budget per listing. A failed or skipped sample shows the session as not connected, which does not establish that its process exited. Heartbeats use the same budget, so stopped or busy workers do not force reconnects.
 - Initial attachment restores a binary snapshot, including unfinished parser input, then streams committed journal events. Archived events stay available to reconnecting clients. A stalled viewer never blocks the worker's recording.
 - Input is disabled while an attachment is disconnected. The worker writes what the PTY accepts and keeps the rest queued until the PTY has accepted nothing of it for 2 seconds, or 30 seconds after it reached the front of the queue; no byte is written twice or resent. Later inputs wait behind it in order.

@@ -66,6 +66,11 @@ impl Session {
         &self.store.id
     }
 
+    #[cfg(unix)]
+    pub(crate) fn deleted(&self) -> bool {
+        self.store.deleted()
+    }
+
     pub fn append(&mut self, event: Event) -> Result<i64> {
         self.append_inner(event, false)
             .map(|(sequence, _)| sequence)

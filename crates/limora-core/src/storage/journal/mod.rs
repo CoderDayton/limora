@@ -19,7 +19,7 @@ pub struct Store {
     pub id: String,
     writable: bool,
     // Drop the SQLite connection before releasing the writer's advisory lease.
-    _writer: Option<File>,
+    writer: Option<File>,
 }
 
 pub struct Recovery {
@@ -170,7 +170,7 @@ impl Store {
             connection,
             id,
             writable: true,
-            _writer: Some(file),
+            writer: Some(file),
         })
     }
 
@@ -210,8 +210,17 @@ impl Store {
             connection,
             id,
             writable,
-            _writer: writer,
+            writer,
         })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn deleted(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        self.writer
+            .as_ref()
+            .and_then(|file| file.metadata().ok())
+            .is_some_and(|metadata| metadata.nlink() == 0)
     }
 
     /// Recover from one consistent SQLite read transaction.
