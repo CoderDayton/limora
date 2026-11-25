@@ -431,6 +431,15 @@ fn damaged_recordings_do_not_hide_healthy_sessions() -> Result<()> {
 }
 
 #[test]
+fn a_core_whose_socket_is_removed_stops_so_a_new_one_can_start() -> Result<()> {
+    let mut harness = Harness::new()?;
+    std::fs::remove_file(harness.root.path().join("core.sock"))?;
+    wait(|| Ok(harness.core.try_wait()?.is_some()))?;
+    harness.core = spawn_core(harness.root.path())?;
+    wait(|| Ok(coordinator::request(harness.root.path(), Request::List).is_ok()))
+}
+
+#[test]
 fn coordinator_rejects_shared_roots_and_preserves_existing_files() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755))?;

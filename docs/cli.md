@@ -57,6 +57,7 @@ lc attach a1b2c3d4
 - `restart` stops a running core, then starts `lc serve` detached with the same binary and waits up to 5 s for its socket. If it does not come up, run `lc serve` to see why.
 - The window starts `lc serve --root ROOT` itself when no core answers, so `restart` is only needed after rebuilding the core or changing `core.json`. A running core keeps launching workers from the build it started with.
 - The core holds a single-instance lock, refuses a root others can read, and never replaces a regular file at `core.sock`. Commit hints from workers use `notify.sock`; if it cannot be set up, the core reads each journal every 25 ms instead.
+- A core whose `core.sock` is removed or replaced stops within about 2 s, so the window can start a new one. Sessions keep running.
 - A core can be killed and restarted with the same root while shells keep running. Attachments reconnect on their own, pin the recording identity and resume after their last fully applied event.
 
 ## Sessions

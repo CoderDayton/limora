@@ -201,7 +201,7 @@ pub fn serve(root: &Path) -> Result<()> {
         if let Some(hints) = hints {
             tokio::spawn(hint_loop(hints, Arc::clone(&state)));
         }
-        accept(listener, state).await
+        accept(listener, state, &socket).await
     })
 }
 
@@ -234,10 +234,28 @@ async fn hint_loop(socket: UnixDatagram, state: Arc<ContextState>) {
     }
 }
 
-async fn accept(listener: UnixListener, state: Arc<ContextState>) -> Result<()> {
+const SOCKET_CHECK: Duration = Duration::from_secs(2);
+
+fn identity(socket: &Path) -> std::io::Result<(u64, u64)> {
+    fs::symlink_metadata(socket).map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+async fn accept(listener: UnixListener, state: Arc<ContextState>, socket: &Path) -> Result<()> {
+    let bound = identity(socket)?;
     let listener = tokio::net::UnixListener::from_std(listener)?;
     loop {
-        let stream = match listener.accept().await {
+        let Ok(accepted) = tokio::time::timeout(SOCKET_CHECK, listener.accept()).await else {
+            ensure!(
+                identity(socket).map_or_else(
+                    |error| error.kind() != std::io::ErrorKind::NotFound,
+                    |now| now == bound
+                ),
+                "{} was removed or replaced; stopping so a new core can start",
+                socket.display()
+            );
+            continue;
+        };
+        let stream = match accepted {
             Ok((stream, _)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => {
