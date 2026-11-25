@@ -32,6 +32,23 @@ fn same_entry(a: &Path, b: &Path) -> bool {
     }
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use nix::{
+        errno::Errno,
+        fcntl::{AT_FDCWD, RenameFlags, renameat2},
+    };
+    match renameat2(AT_FDCWD, from, AT_FDCWD, to, RenameFlags::RENAME_NOREPLACE) {
+        Err(Errno::EINVAL | Errno::ENOSYS) => fs::rename(from, to),
+        result => result.map_err(io::Error::from),
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
 fn said(error: io::Error, doing: &str) -> String {
     match error.kind() {
         io::ErrorKind::PermissionDenied => format!("Could not {doing}: permission denied."),
@@ -62,10 +79,16 @@ pub(crate) fn rename(path: &Path, name: &str) -> Outcome<PathBuf> {
     if target == path {
         return Ok(target);
     }
-    if taken(&target) && !same_entry(path, &target) {
+    let itself = same_entry(path, &target);
+    if taken(&target) && !itself {
         return Err(format!("“{name}” already exists here."));
     }
-    fs::rename(path, &target).map_err(|error| said(error, "rename it"))?;
+    let renamed = if itself {
+        fs::rename(path, &target)
+    } else {
+        rename_new(path, &target)
+    };
+    renamed.map_err(|error| said(error, "rename it"))?;
     Ok(target)
 }
 
@@ -135,7 +158,7 @@ pub(crate) fn move_into(path: &Path, folder: &Path) -> Outcome<Option<PathBuf>> 
             name.to_string_lossy()
         ));
     }
-    match fs::rename(path, &target) {
+    match rename_new(path, &target) {
         Ok(()) => Ok(Some(target)),
         Err(error) if error.raw_os_error() == Some(18) => {
             Err("It is on another drive; move it from a file manager.".into())
@@ -213,6 +236,19 @@ mod tests {
         fs::write(&upper, "kept").expect("write");
         assert!(rename(&lower, "X.txt").is_err());
         assert_eq!(fs::read_to_string(&upper).expect("read"), "kept");
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn taking_a_name_never_replaces_what_appeared_there() {
+        let root = dir();
+        let a = create(root.path(), "a.txt", false).expect("a");
+        let b = create(root.path(), "b.txt", false).expect("b");
+        fs::write(&b, "kept").expect("write");
+        let error = rename_new(&a, &b).expect_err("refused");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&b).expect("read"), "kept");
+        assert!(a.exists());
     }
 
     #[test]
