@@ -219,10 +219,9 @@ impl Shell {
 
     fn files_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
-            .pl(zpx(theme::space::S16))
+            .pl(zpx(space::S10))
             .pr(zpx(space::S8))
             .gap(zpx(space::S2))
-            .child(drag_region(div().flex_1().h_full()))
             .child(self.action_button(
                 "hide-files",
                 icon::SIDEBAR,
@@ -233,6 +232,7 @@ impl Shell {
                     cx.notify();
                 },
             ))
+            .child(drag_region(div().flex_1().h_full()))
             .children(self.window_controls(window, cx))
     }
 
