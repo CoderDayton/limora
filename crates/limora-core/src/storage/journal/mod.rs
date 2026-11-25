@@ -402,6 +402,9 @@ impl Store {
     }
 
     pub(crate) fn input_receipt(&self, id: &str) -> Result<Option<serde_json::Value>> {
+        if user_version(&self.connection)? < 3 {
+            return Ok(None);
+        }
         optional_json(
             &self.connection,
             "SELECT payload FROM input_receipts WHERE id = ?1",
@@ -704,6 +707,19 @@ mod tests {
         }));
         assert_eq!(store.recover()?.sequence, 0);
         store.verify()?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_schema_has_no_input_receipts() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("session.db");
+        drop(Store::create(&path, Size::new(20, 4)?)?);
+        Connection::open(&path)?.execute_batch(
+            "DROP TABLE runtime; DROP TABLE input_receipts; PRAGMA user_version = 2;",
+        )?;
+        let store = Store::open(&path, false)?;
+        assert_eq!(store.input_receipt("x")?, None);
         Ok(())
     }
 
