@@ -19,7 +19,7 @@ How Limora keeps terminal state durable, and the limits that follow from those c
 
 Each session is a detached Unix PTY worker started in its own OS session. The worker owns the PTY and the recording and saves output with no viewer attached, so closing a client, the coordinator or the launcher never stops the shell. The worker answers on `worker.sock` and logs to `worker.log` in the session directory.
 
-A release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and the workers it launches inherit it. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. Without a systemd user bus the core stays where it started. Debug builds stay put, so a test run keeps its own limits.
+A release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and each worker moves into one of its own, `limora-session-<pid>.scope` (the worker's pid), before it starts the program. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. A scope per session also matters under memory pressure: systemd-oomd ends a whole unit, so it ends only the session using the memory instead of all of them. Moving costs about 5 ms when a session starts. Without a systemd user bus the core and its workers stay where they started. Debug builds stay put, so a test run keeps its own limits.
 
 ## A restartable coordinator
 

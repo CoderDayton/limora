@@ -8,7 +8,7 @@
 mod heads;
 mod hub;
 mod registry;
-mod unit;
+pub(crate) mod unit;
 mod viewer;
 pub mod wire;
 

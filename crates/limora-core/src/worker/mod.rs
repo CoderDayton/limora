@@ -318,6 +318,7 @@ pub fn run(
     #[cfg(target_os = "linux")]
     let _ = nix::sys::prctl::set_name(c"lc-worker");
     nix::unistd::setsid().context("detach worker from launcher session")?;
+    crate::coordinator::unit::isolate(directory);
     ensure!(!command.is_empty(), "worker requires a command");
     let path = directory.join(DATABASE);
     let mut session = match &seed {
