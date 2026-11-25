@@ -372,9 +372,18 @@ fn enable_hermes(home: &Path, enabled: bool) -> Result<()> {
 fn hermes_plugin_listed(text: &str, enabled: bool) -> Option<String> {
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     // Top level only: a nested `plugins:` key belongs to something else.
-    let plugins = lines
-        .iter()
-        .position(|line| line.trim_end() == "plugins:" && indent(line) == 0);
+    let plugins = lines.iter().position(|line| {
+        indent(line) == 0
+            && line
+                .split_once(':')
+                .is_some_and(|(key, _)| key == "plugins")
+    });
+    if let Some((_, value)) = plugins.and_then(|at| lines[at].split_once(':')) {
+        let value = value.split_once('#').map_or(value, |(value, _)| value);
+        if !value.trim().is_empty() {
+            return (!enabled).then(|| text.to_owned());
+        }
+    }
     let listed = plugins.is_some_and(|plugins| {
         lines[plugins + 1..block_end(&lines, plugins)]
             .iter()
@@ -968,6 +977,15 @@ mod tests {
         assert_eq!(
             hermes_plugin_listed("plugins:\n  enabled: [a, b]\n", true),
             None
+        );
+        let commented = "plugins:  # mine\n  enabled:\n    - orca\n";
+        let added = hermes_plugin_listed(commented, true).unwrap();
+        assert_eq!(added.matches("plugins:").count(), 1, "{added:?}");
+        assert_eq!(hermes_plugin_listed(&added, false).unwrap(), commented);
+        assert_eq!(hermes_plugin_listed("plugins: {}\n", true), None);
+        assert_eq!(
+            hermes_plugin_listed("plugins: {}\n", false).as_deref(),
+            Some("plugins: {}\n")
         );
         // A plugin's own `enabled` setting is not the list.
         let nested = "plugins:\n    entries:\n        orca:\n            enabled: true\n";
