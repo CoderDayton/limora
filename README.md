@@ -80,7 +80,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You need power-loss guarantees | A system with a journaled workflow of its own | Tests cover process crashes, not power loss |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You need native Wayland or the Kitty keyboard protocol | Another terminal for now | Native Wayland startup is untested; the Kitty keyboard protocol and alternate-scroll mode are not supported |
-| You need hard resource isolation | Containers or cgroups | The limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
+| You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
 | You record very long sessions | Plan around memory | Memory grows with scrollback; disk-backed paging is pending |
 
 ## Contributing

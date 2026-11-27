@@ -19,11 +19,13 @@ How Limora keeps terminal state durable, and the limits that follow from those c
 
 Each session is a detached Unix PTY worker started in its own OS session. The worker owns the PTY and the recording and saves output with no viewer attached, so closing a client, the coordinator or the launcher never stops the shell. The worker answers on `worker.sock` and logs to `worker.log` in the session directory.
 
+A worker whose `session.db` is deleted ends its program, as `end` does, and exits within a second: with the recording gone, nothing can attach to the session, read its history or revive it. The worker checks the link count of the recording it holds open, so moving the folder or trashing it, which keeps the file, leaves the session running.
+
 A release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and each worker moves into one of its own, `limora-session-<pid>.scope` (the worker's pid), before it starts the program. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. A scope per session also matters under memory pressure: systemd-oomd ends a whole unit, so it ends only the session using the memory instead of all of them. Moving costs about 5 ms when a session starts. Without a systemd user bus the core and its workers stay where they started. Debug builds stay put, so a test run keeps its own limits.
 
 ## A restartable coordinator
 
-The coordinator discovers recordings and brokers attachments; it holds no terminal state that a recording cannot rebuild. It can be killed and restarted on the same root while shells keep running. Attachments pin the recording identity and resume after their last fully applied event, so a restart costs a reconnect, not a restart of the program. A single-instance lock prevents two coordinators on one root.
+The coordinator discovers recordings and brokers attachments; it holds no terminal state that a recording cannot rebuild. It can be killed and restarted on the same root while shells keep running. Attachments pin the recording identity and resume after their last fully applied event, so a restart costs a reconnect, not a restart of the program. A single-instance lock prevents two coordinators on one root. A core whose `core.sock` is removed or replaced exits within about 2 s: no client can reach it any more, and its lock would keep a new core from starting.
 
 ## One controller per session
 

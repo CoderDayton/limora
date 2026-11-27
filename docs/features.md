@@ -11,6 +11,8 @@ Everything Limora does, one line each, with the number or limit that goes with i
 ## Sessions
 
 - **Terminals outlive the window.** Each session is a detached PTY worker that records with no viewer attached. Closing the window, killing the coordinator or losing a client leaves the shell running. [Design](design.md#workers-own-the-shells)
+- **One unit per session.** A release worker runs in its own systemd user scope, so systemd-oomd under memory pressure ends only the session using the memory; the other sessions and the core keep running. [Design](design.md#workers-own-the-shells)
+- **Deleting a folder ends its session.** Within a second its worker ends the program and exits; moving the folder or trashing it keeps the session running. [CLI](cli.md#session-behavior)
 - **Reattach where you left off.** An attachment restores a binary snapshot, then the committed journal after its last applied event. [Design](design.md#snapshots-pin-the-engine)
 - **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused. [Design](design.md#one-controller-per-session)
 - **Input is never retried.** A paste of up to 1 MiB is queued in the worker until the program has read nothing of it for 2 seconds (at most 30 seconds in all), each byte is written once, and delivery is reported as written, partial or uncertain. [Design](design.md#input-is-never-retried)
@@ -40,6 +42,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
 - **Files.** The focused session's folder with git badges and file-type icons; right-click to create, rename, duplicate or trash, and drag rows to move them between folders. [Desktop](desktop.md#files-and-the-status-bar)
 - **Find in the terminal.** Ctrl+Shift+F searches a pane's whole scrollback, with match case, whole word and regex, highlights every match and jumps to each one (up to 10,000). [Desktop](desktop.md#the-terminal)
+- **Terminal links.** Ctrl+click a web address, an OSC 8 hyperlink or a file path in the output; a file opens in a tab at its `:line:column`, also when a program broke the path across rows. [Desktop](desktop.md#the-terminal)
 - **Inline images.** Kitty graphics in the terminal, including images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)
 - **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation. [Desktop](desktop.md#images)
 - **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%. [Desktop](desktop.md#zoom-and-default-size)
@@ -49,7 +52,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 ## The CLI and the core
 
 - **Same sessions from a terminal.** `lc` lists, starts, attaches to, reads and types into the sessions the window shows; any unique start of an id names one. [CLI](cli.md)
-- **A restartable coordinator.** `lc stop` and `lc restart` leave sessions running; a restart costs a reconnect. [Design](design.md#a-restartable-coordinator)
+- **A restartable coordinator.** `lc stop` and `lc restart` leave sessions running; a restart costs a reconnect. A core whose `core.sock` is removed stops within about 2 s, so a new one can start. [Design](design.md#a-restartable-coordinator)
 - **No GUI dependencies.** The core ships on its own as the `limora-core` crate and the `lc` binary.
 - **Bounded by default.** 256 concurrent requests, 2048 attached panes and 4096 recordings per root, all configurable in `ROOT/core.json`. These are bounds, not isolation guarantees. [CLI](cli.md#limits)
 - **Measured.** Output throughput, latency, memory and window frame cost are in [Performance](performance.md).
