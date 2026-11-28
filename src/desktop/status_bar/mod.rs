@@ -1,5 +1,8 @@
 //! The window-wide status bar, fixed along the bottom edge under every card.
+mod branch;
 mod server;
+
+pub(crate) use branch::BranchMenu;
 
 use super::agents::AgentSummary;
 use crate::desktop::{
@@ -43,11 +46,21 @@ pub(super) fn above(spot: &Spot, popup: impl IntoElement, window: &Window) -> An
         .into_any_element()
 }
 
+fn chip_above(spot: &Spot, popup: impl IntoElement, width: f32, window: &Window) -> AnyElement {
+    let room = window.viewport_size().width - zpx(width + 8.).to_pixels(window.rem_size());
+    div()
+        .absolute()
+        .left(spot.get().left().min(room).max(gpui::px(8.)))
+        .bottom(zpx(size::FOOTER + 4.))
+        .child(popup)
+        .into_any_element()
+}
+
 pub(super) fn status_button(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
     div()
         .id(id)
         .h(zpx(26.))
-        .px(zpx(space::S8))
+        .px(zpx(space::S6))
         .flex()
         .items_center()
         .rounded(zpx(radius::SM))
@@ -77,6 +90,7 @@ impl Shell {
     pub(super) fn close_status_menus(&mut self) {
         self.usage_open = false;
         self.server_open = false;
+        self.branch_menu = None;
     }
 
     pub(super) fn menu_opened_at(&self, pressed: gpui::Point<gpui::Pixels>) -> bool {
@@ -106,20 +120,15 @@ impl Shell {
         self.sidebar_menu = false;
     }
 
-    fn git_status(&self) -> Option<Div> {
+    fn git_status(&self, cx: &mut Context<Self>) -> Option<Div> {
         let show = |key| self.settings.flag(key);
         let git = self.snapshot.cwd_git.as_ref()?;
-        let group = status_item(token::text_muted()).gap(zpx(space::S12)).when(
-            show("status.branch"),
-            |group| {
-                group.child(
-                    status_item(token::text_muted())
-                        .gap(zpx(space::S6))
-                        .child(glyph(icon::BRANCH, size::ICON_SMALL, token::text_muted()))
-                        .child(git.branch.clone().unwrap_or_else(|| "HEAD".into())),
-                )
-            },
-        );
+        let name = git.branch.clone().unwrap_or_else(|| "HEAD".into());
+        let group = status_item(token::text_muted())
+            .gap_0()
+            .when(show("status.branch"), |group| {
+                group.child(self.branch_item(name, cx))
+            });
         if !show("status.changed") {
             return Some(group);
         }
@@ -134,6 +143,7 @@ impl Shell {
             mark("~", git.files, Tone::Warm.solid()),
         ];
         let marks = status_item(token::text_muted())
+            .px(zpx(space::S6))
             .children(upstream.into_iter().flatten())
             .when(git.files > 0, |marks| {
                 marks
@@ -218,11 +228,9 @@ impl Shell {
             }))
             .flex_none()
             // The directory chip's own padding lines its icon up with the edge.
-            .pl(zpx(space::S8))
-            .pr(zpx(space::S6))
+            .px(zpx(space::S6))
             .flex()
             .items_center()
-            .gap(zpx(theme::space::S4))
             .border_t(line())
             .border_color(token::border())
             .bg(token::pane())
@@ -230,24 +238,21 @@ impl Shell {
             .text_size(zpx(if compact { size::LABEL } else { size::META }))
             .text_color(token::text_muted())
             .when_some(agents, |bar, agents| {
-                bar.child(agents).child(
-                    divider(18.)
-                        .ml(zpx(space::S2))
-                        .when(directory.is_none(), |line| line.mr(zpx(space::S8))),
-                )
+                bar.child(agents).child(divider(18.).mx(zpx(space::S6)))
             })
             .children(directory)
             .when(self.snapshot.core_error.is_some(), |bar| {
                 bar.child(
                     status_item(Tone::Danger.solid())
-                        .pr(zpx(space::S8))
+                        .px(zpx(space::S6))
                         .child(dot(Tone::Danger.solid()))
                         .child("core unreachable"),
                 )
             })
-            .children(self.git_status())
+            .children(self.git_status(cx))
             .child(
                 div()
+                    .px(zpx(space::S6))
                     .flex_1()
                     .min_w_0()
                     .truncate()

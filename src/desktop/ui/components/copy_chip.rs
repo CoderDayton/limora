@@ -2,7 +2,7 @@ use super::{Tooltip, glyph, status_item, zpx};
 use crate::desktop::ui::theme::{self, radius, size, space};
 use gpui::{
     ClipboardItem, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled,
+    StatefulInteractiveElement, Styled, prelude::FluentBuilder,
 };
 
 /// A status-bar entry showing `text` that reveals `full` in a tooltip and
@@ -15,20 +15,28 @@ pub(crate) fn copy_chip(
 ) -> Stateful<Div> {
     let full: SharedString = full.into();
     let copied = full.clone();
-    status_item(theme::token::text_muted())
-        .id(id)
-        .h(zpx(size::ROW - 4.))
-        .px(zpx(space::S8))
-        .rounded(zpx(radius::MD))
-        .cursor_pointer()
-        .hover(|chip| {
-            chip.bg(theme::token::raised())
-                .text_color(theme::token::text())
-        })
+    status_chip(id, false)
         .child(glyph(icon, size::ICON_SMALL, theme::token::text_muted()))
         .child(text.into())
         .tooltip(Tooltip::build(full, Some("Click to copy".into())))
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
+        })
+}
+
+pub(crate) fn status_chip(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
+    status_item(theme::token::text_muted())
+        .id(id)
+        .h(zpx(size::ROW - 4.))
+        .px(zpx(space::S6))
+        .rounded(zpx(radius::MD))
+        .cursor_pointer()
+        .when(open, |chip| {
+            chip.bg(theme::token::raised())
+                .text_color(theme::token::text())
+        })
+        .hover(|chip| {
+            chip.bg(theme::token::raised())
+                .text_color(theme::token::text())
         })
 }

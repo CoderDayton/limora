@@ -54,7 +54,11 @@ impl Shell {
             let pressed = window.mouse_position();
             let _ = shell.update(cx, |this, cx| {
                 if !this.menu_opened_at(pressed) {
+                    let refocus = this.branch_menu.is_some();
                     this.close_menus();
+                    if refocus {
+                        this.focus_pane(window, cx);
+                    }
                     cx.notify();
                 }
             });
@@ -217,6 +221,7 @@ impl Render for Shell {
                     || self.new_tab_menu
                     || self.usage_open
                     || self.server_open
+                    || self.branch_menu.is_some()
                     || self.help_menu
                     || self.sidebar_menu
                     || self.files_menu,
@@ -257,6 +262,10 @@ impl Render for Shell {
                     deferred(status_bar::above(&self.server_at, popup, window)).with_priority(2)
                 }))
             })
+            .children(
+                self.branch_menu_popup(window, cx)
+                    .map(|popup| deferred(popup).with_priority(2)),
+            )
             .when(self.usage_open, |shell| {
                 shell.child(
                     deferred(

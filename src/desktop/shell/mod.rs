@@ -258,6 +258,9 @@ pub(super) struct Shell {
     /// Where the language server menu opened, while it is open.
     pub(crate) server_open: bool,
     pub(crate) server_at: status_bar::Spot,
+    pub(crate) branch_menu: Option<status_bar::BranchMenu>,
+    pub(crate) branch_switching: Option<String>,
+    pub(crate) branch_at: status_bar::Spot,
     /// The sidebar's help menu is open.
     pub(crate) help_menu: bool,
     pub(crate) sidebar_menu: bool,
@@ -464,6 +467,9 @@ impl Shell {
             usage_open: false,
             server_open: false,
             server_at: Default::default(),
+            branch_menu: None,
+            branch_switching: None,
+            branch_at: Default::default(),
             help_menu: false,
             sidebar_menu: false,
             row_hover: None,

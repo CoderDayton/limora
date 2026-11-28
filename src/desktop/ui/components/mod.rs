@@ -38,7 +38,7 @@ pub(crate) use badge::{count_badge, new_mark, status_badge, tag};
 pub(crate) use card::panel;
 pub(crate) use card_header::card_header;
 pub(crate) use clipped::clipped;
-pub(crate) use copy_chip::copy_chip;
+pub(crate) use copy_chip::{copy_chip, status_chip};
 pub(crate) use divider::divider;
 pub(crate) use dot::dot;
 pub(crate) use empty::empty;
