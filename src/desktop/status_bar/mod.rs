@@ -153,48 +153,40 @@ impl Shell {
         let upstream = [
             mark("⇡", git.ahead, token::text_muted()),
             mark("⇣", git.behind, token::text_muted()),
+            mark("~", git.files, Tone::Warm.solid()),
         ];
-        group
+        let marks = status_item(token::text_muted())
             .children(upstream.into_iter().flatten())
-            .when(git.files > 0, |group| {
-                group
+            .when(git.files > 0, |marks| {
+                marks
                     .child(
-                        status_item(Tone::Warm.solid())
-                            .gap(zpx(space::S4))
-                            .child("~")
-                            .child(git.files.to_string()),
+                        div()
+                            .text_color(Tone::Ok.solid())
+                            .child(format!("+{}", git.added)),
                     )
                     .child(
-                        status_item(token::text_muted())
-                            .gap(zpx(space::S6))
-                            .child(
-                                div()
-                                    .text_color(Tone::Ok.solid())
-                                    .child(format!("+{}", git.added)),
-                            )
-                            .child(
-                                div()
-                                    .text_color(Tone::Danger.solid())
-                                    .child(format!("−{}", git.removed)),
-                            ),
+                        div()
+                            .text_color(Tone::Danger.solid())
+                            .child(format!("−{}", git.removed)),
                     )
             })
-            .when(files.conflicted > 0, |group| {
-                group.child(
+            .when(files.conflicted > 0, |marks| {
+                marks.child(
                     status_item(Tone::Danger.solid())
-                        .gap(zpx(space::S4))
+                        .gap(zpx(1.))
                         .child(div().font_weight(gpui::FontWeight::BOLD).child("!"))
                         .child(files.conflicted.to_string()),
                 )
             })
-            .when(git.stashes > 0, |group| {
-                group.child(
+            .when(git.stashes > 0, |marks| {
+                marks.child(
                     status_item(token::text_muted())
-                        .gap(zpx(5.))
+                        .gap(zpx(space::S4))
                         .child(glyph(icon::STASH, size::ICON_SMALL, token::text_muted()))
                         .child(git.stashes.to_string()),
                 )
-            })
+            });
+        group.child(marks)
     }
 
     fn agents_item(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -252,18 +244,25 @@ impl Shell {
             .pr(zpx(space::S6))
             .flex()
             .items_center()
-            .gap(zpx(theme::space::S16))
+            .gap(zpx(theme::space::S4))
             .border_t(line())
             .border_color(token::border())
             .bg(token::pane())
             .font_family(theme::MONO)
             .text_size(zpx(if compact { size::LABEL } else { size::META }))
             .text_color(token::text_muted())
-            .when_some(agents, |bar, agents| bar.child(agents).child(divider(18.)))
+            .when_some(agents, |bar, agents| {
+                bar.child(agents).child(
+                    divider(18.)
+                        .ml(zpx(space::S2))
+                        .when(directory.is_none(), |line| line.mr(zpx(space::S8))),
+                )
+            })
             .children(directory)
             .when(self.snapshot.core_error.is_some(), |bar| {
                 bar.child(
                     status_item(Tone::Danger.solid())
+                        .pr(zpx(space::S8))
                         .child(dot(Tone::Danger.solid()))
                         .child("core unreachable"),
                 )
