@@ -1393,13 +1393,6 @@ pub(crate) const CATEGORIES: &[Category] = &[
                 toggle("status.folder", "Folder", "", true),
                 toggle("status.branch", "Git branch", "", true),
                 toggle("status.changed", "Changed files", "", true),
-                choice(
-                    "status.git_style",
-                    "Git status",
-                    "Symbols: ⇡ ahead, ⇣ behind, = conflicts, + staged, ! modified, ? untracked, $ stashes. Detailed: changed files with lines added and removed.",
-                    "symbols",
-                    &[("symbols", "Symbols"), ("detailed", "Detailed")],
-                ),
                 toggle(
                     "status.agents",
                     "Agents",

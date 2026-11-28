@@ -123,32 +123,10 @@ impl Shell {
         if !show("status.changed") {
             return Some(group);
         }
-        Some(if self.settings.text("status.git_style") != "detailed" {
-            self.symbol_marks(group, git)
-        } else {
-            self.detailed_marks(group, git)
-        })
+        Some(self.git_marks(group, git))
     }
 
-    fn symbol_marks(&self, group: Div, git: &SpaceGit) -> Div {
-        let files = &self.snapshot.git;
-        let marks = [
-            mark("⇡", git.ahead, token::text_muted()),
-            mark("⇣", git.behind, token::text_muted()),
-            mark("=", files.conflicted, Tone::Danger.solid()),
-            mark("+", files.staged, Tone::Ok.solid()),
-            mark("!", files.modified, Tone::Warm.solid()),
-            mark("?", files.untracked, token::text_muted()),
-            mark("$", git.stashes, token::text_muted()),
-        ];
-        group.child(
-            status_item(token::text_muted())
-                .gap(zpx(space::S8))
-                .children(marks.into_iter().flatten()),
-        )
-    }
-
-    fn detailed_marks(&self, group: Div, git: &SpaceGit) -> Div {
+    fn git_marks(&self, group: Div, git: &SpaceGit) -> Div {
         let files = &self.snapshot.git;
         let upstream = [
             mark("⇡", git.ahead, token::text_muted()),
