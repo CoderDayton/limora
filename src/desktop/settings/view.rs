@@ -37,6 +37,8 @@ pub(crate) struct SettingsUi {
     /// The dropdown that is open.
     pub(crate) open_select: Option<&'static str>,
     pub(crate) scroll: ScrollHandle,
+    pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
+    pub(crate) tools_task: Option<gpui::Task<()>>,
 }
 
 impl Shell {
@@ -367,7 +369,7 @@ impl Shell {
                     }),
             )
             .map(|card| match group.extra {
-                Extra::None => card,
+                Extra::None | Extra::LanguageTools => card,
                 Extra::TerminalPreview => card.child(self.terminal_preview()),
                 Extra::SchemePicker => card.child(self.scheme_picker(index, cx)),
             })
@@ -378,6 +380,9 @@ impl Shell {
                     .filter(|item| self.shows_setting(item))
                     .map(|item| self.setting_row(item, None, cx)),
             )
+            .when(group.extra == Extra::LanguageTools, |card| {
+                card.child(self.language_tools(cx))
+            })
             .into_any_element()
     }
 

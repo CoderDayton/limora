@@ -4,7 +4,8 @@ use super::image::is_svg;
 use crate::desktop::{
     bench,
     editor::{
-        CodeEditor, EditorEvent, EditorOptions, EditorTheme, ServerConfig, ServerInfo,
+        Assist, CodeEditor, EditorEvent, EditorOptions, EditorTheme, Formatter, ServerConfig,
+        ServerInfo,
         core::{LineType, Rope, buffer::Selection, rope_identity},
         servers,
     },
@@ -48,6 +49,10 @@ fn auto_save(settings: &Settings) -> Option<Duration> {
         let ms = settings.number("editor.auto_save_delay", 1000.);
         Duration::from_millis(ms.clamp(200., 10_000.) as u64)
     })
+}
+
+fn external_format(settings: &Settings) -> bool {
+    settings.text("editor.formatter") != "server"
 }
 
 /// Where a file or diff tab was left, saved so the next launch returns to it.
@@ -101,11 +106,15 @@ pub(crate) struct FileView {
     hard_tabs: bool,
     show_whitespace: bool,
     word_wrap: bool,
+    assist: Assist,
     /// Save this long after the last edit; `None` when auto save is off.
     auto_save: Option<Duration>,
     auto_save_task: Option<Task<()>>,
     format_on_save: bool,
     language_servers: bool,
+    downloads: bool,
+    external_format: bool,
+    format_error: Option<String>,
     find: find::FindBar,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -158,10 +167,14 @@ impl FileView {
             hard_tabs: font.hard_tabs,
             show_whitespace: font.show_whitespace,
             word_wrap: font.word_wrap,
+            assist: settings.editor_assist(),
             auto_save: auto_save(settings),
             auto_save_task: None,
             format_on_save: settings.flag("editor.format_on_save"),
             language_servers: settings.flag("editor.language_servers"),
+            downloads: settings.flag("editor.download_servers"),
+            external_format: external_format(settings),
+            format_error: None,
             minimap: settings.flag("files.minimap"),
             find: find::FindBar::new(window, cx),
             font: (font.family, font.size, font.line_height),
@@ -271,20 +284,30 @@ impl FileView {
         self.hard_tabs = font.hard_tabs;
         self.show_whitespace = font.show_whitespace;
         self.word_wrap = font.word_wrap;
+        self.assist = settings.editor_assist();
         self.auto_save = auto_save(settings);
         self.format_on_save = settings.flag("editor.format_on_save");
         let servers = settings.flag("editor.language_servers");
-        if servers != self.language_servers {
-            self.language_servers = servers;
+        let downloads = settings.flag("editor.download_servers");
+        let external = external_format(settings);
+        let tools_changed = downloads != self.downloads || external != self.external_format;
+        let servers_changed = servers != self.language_servers || downloads != self.downloads;
+        (self.language_servers, self.downloads) = (servers, downloads);
+        self.external_format = external;
+        if servers_changed {
             self.follow_language_servers(window, cx);
+        }
+        if tools_changed {
+            self.follow_formatter(window, cx);
         }
         self.minimap = settings.flag("files.minimap");
         if let Content::Ready(editor) = &self.content {
             let (family, size, height) = self.font.clone();
             let (blink, minimap, tab_size) = (self.blink, self.minimap, self.tab_size);
             let (hard_tabs, show_whitespace) = (self.hard_tabs, self.show_whitespace);
-            let word_wrap = self.word_wrap;
+            let (word_wrap, assist) = (self.word_wrap, self.assist);
             editor.update(cx, |editor, cx| {
+                editor.set_assist(assist, cx);
                 editor.set_font(&family, size, height, cx);
                 editor.set_tab_size(tab_size, cx);
                 editor.set_whitespace(hard_tabs, show_whitespace, cx);
@@ -305,11 +328,11 @@ impl FileView {
             editor.update(cx, |editor, cx| editor.disconnect_server(cx));
             return;
         }
-        let (editor, path) = (editor.downgrade(), self.path.clone());
+        let (editor, path, downloads) = (editor.downgrade(), self.path.clone(), self.downloads);
         cx.spawn_in(window, async move |_, cx| {
             let server = cx
                 .background_executor()
-                .spawn(async move { servers::for_file(&path) })
+                .spawn(async move { servers::for_file(&path, downloads) })
                 .await;
             if let Some(server) = server {
                 let _ = editor.update(cx, |editor, cx| {
@@ -322,8 +345,38 @@ impl FileView {
         .detach();
     }
 
+    pub(crate) fn tools_removed(&self, window: &Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        let (formatter, server) = editor.read(cx).lost_programs();
+        if server {
+            editor.update(cx, |editor, cx| editor.disconnect_server(cx));
+            self.follow_language_servers(window, cx);
+        }
+        if formatter {
+            self.follow_formatter(window, cx);
+        }
+    }
+
+    fn follow_formatter(&self, window: &Window, cx: &mut Context<Self>) {
+        let Content::Ready(editor) = &self.content else {
+            return;
+        };
+        let (editor, path) = (editor.downgrade(), self.path.clone());
+        let (downloads, wanted) = (self.downloads, self.external_format);
+        cx.spawn_in(window, async move |_, cx| {
+            let formatter = cx
+                .background_executor()
+                .spawn(async move { wanted.then(|| Formatter::for_file(&path, downloads))? })
+                .await;
+            let _ = editor.update(cx, |editor, cx| editor.set_formatter(formatter, cx));
+        })
+        .detach();
+    }
+
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.path.clone();
+        let (path, downloads) = (self.path.clone(), self.downloads);
         let servers = self.language_servers;
         cx.spawn_in(window, async move |this, cx| {
             let (read, server) = cx
@@ -331,7 +384,7 @@ impl FileView {
                 .spawn(async move {
                     let read = read_text(&path);
                     let server = (servers && read.is_ok())
-                        .then(|| servers::for_file(&path))
+                        .then(|| servers::for_file(&path, downloads))
                         .flatten();
                     (read, server)
                 })
@@ -369,6 +422,7 @@ impl FileView {
             hard_tabs: self.hard_tabs,
             show_whitespace: self.show_whitespace,
             word_wrap: self.word_wrap,
+            assist: self.assist,
             server,
             blink: self.blink,
             minimap: self.minimap,
@@ -395,15 +449,23 @@ impl FileView {
                     EditorEvent::Follow { byte } => this.follow(&editor, *byte, cx),
                     EditorEvent::Definition(found) => this.open_definition(found, cx),
                     EditorEvent::Changed { .. } => {
+                        if this.format_error.take().is_some() {
+                            cx.notify();
+                        }
                         this.announce_dirty(cx);
                         this.schedule_auto_save(cx);
                     }
                     // The status bar shows the server's state.
                     EditorEvent::ServerStatus(_) => cx.emit(Dirtied),
+                    EditorEvent::Formatted(error) => {
+                        this.format_error = error.as_ref().map(|e| format!("Not formatted: {e}"));
+                        cx.notify();
+                    }
                 }
             }),
         );
         self.content = Content::Ready(editor);
+        self.follow_formatter(window, cx);
         if let Some(place) = self.restore.take() {
             self.restore(place, window, cx);
         }
@@ -507,16 +569,29 @@ impl FileView {
         }
         let format = editor.update(cx, |editor, cx| editor.format(window, cx));
         cx.spawn(async move |this, cx| {
-            // A slow server never holds the save up for long.
+            // A slow formatter never holds the save up for long; its late
+            // result is dropped with the task, so the saved text stays.
             let wait = cx.background_executor().timer(FORMAT_WAIT);
-            futures_lite::future::race(
+            let finished = futures_lite::future::race(
                 async {
                     format.await;
+                    true
                 },
-                wait,
+                async {
+                    wait.await;
+                    false
+                },
             )
             .await;
-            let _ = this.update(cx, |this, cx| this.save(cx));
+            let _ = this.update(cx, |this, cx| {
+                if !finished {
+                    let limit = FORMAT_WAIT.as_secs();
+                    this.format_error = Some(format!(
+                        "Not formatted: took longer than {limit} s, saved as is"
+                    ));
+                }
+                this.save(cx);
+            });
         })
         .detach();
     }
@@ -753,7 +828,7 @@ impl FileView {
                     ),
             );
         }
-        let error = self.error.clone()?;
+        let error = self.error.clone().or_else(|| self.format_error.clone())?;
         Some(bar().child(div().text_color(Tone::Danger.solid()).child(error)))
     }
 }

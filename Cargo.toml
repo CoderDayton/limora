@@ -25,6 +25,9 @@ serde_json = "1"
 # File-type glyphs and colours for file rows, drawn with the bundled Nerd Font.
 devicons = "0.6"
 uuid = { version = "1", features = ["v4", "v5"] }
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 # GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.

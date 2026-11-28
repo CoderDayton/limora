@@ -1,4 +1,4 @@
-use super::{Block, CodeLine, Content, Inline, Mark, Problem};
+use super::{Block, CodeLine, Inline, Mark, Problem};
 use crate::desktop::editor::{EditorOptions, EditorTheme, token_font};
 use gpui::{
     AnyElement, Div, Font, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -149,23 +149,26 @@ fn run(len: usize, font: Font, color: Hsla) -> TextRun {
     }
 }
 
-pub fn panel(content: &Content, look: &Look) -> Stateful<Div> {
-    let frame = look
-        .frame("editor-hover")
+pub fn panel(problems: &[Problem], docs: Option<&[Block]>, look: &Look) -> Stateful<Div> {
+    look.frame("editor-hover")
         .min_w(look.space(220.))
         .max_w(look.space(580.))
         .max_h(look.space(420.))
         .overflow_y_scroll()
-        .line_height(look.text_size() * PROSE_LINE_HEIGHT);
-    match content {
-        Content::Docs(blocks) => frame.children(sections(blocks, look)),
-        Content::Problems(problems) => frame.children(
+        .line_height(look.text_size() * PROSE_LINE_HEIGHT)
+        .children(
             problems
                 .iter()
                 .enumerate()
                 .map(|(index, found)| problem(index > 0, found, look)),
-        ),
-    }
+        )
+        .when(!problems.is_empty() && docs.is_some(), |frame| {
+            frame.child(look.rule())
+        })
+        .children(
+            docs.map(|blocks| sections(blocks, look))
+                .unwrap_or_default(),
+        )
 }
 
 fn sections(blocks: &[Block], look: &Look) -> Vec<AnyElement> {

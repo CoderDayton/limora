@@ -272,6 +272,35 @@ pub(crate) fn menu_option(
         .child(text.into())
 }
 
+pub(crate) fn menu_command(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    shortcut: &'static str,
+    enabled: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(zpx(size::ROW))
+        .px(zpx(space::S10))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap(zpx(space::S10))
+        .rounded(zpx(radius::SM))
+        .text_size(zpx(size::SMALL))
+        .when(enabled, |command| {
+            command
+                .cursor_pointer()
+                .text_color(token::text_secondary())
+                .hover(|command| command.bg(token::menu_hover()).text_color(token::text()))
+                .active(|command| command.bg(token::menu_press()))
+        })
+        .when(!enabled, |command| command.text_color(token::text_faint()))
+        .child(text.into())
+        .child(div().text_color(token::text_faint()).child(shortcut))
+}
+
 pub(crate) fn menu_separator() -> Empty {
     Empty
 }

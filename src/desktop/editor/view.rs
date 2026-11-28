@@ -65,6 +65,24 @@ pub struct EditorOptions {
     pub minimap: bool,
     /// Wrap long lines at the editor's width.
     pub word_wrap: bool,
+    pub assist: Assist,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Assist {
+    pub hover: bool,
+    pub hover_delay: Duration,
+    pub ctrl_click: bool,
+}
+
+impl Default for Assist {
+    fn default() -> Self {
+        Self {
+            hover: true,
+            hover_delay: Duration::from_millis(300),
+            ctrl_click: true,
+        }
+    }
 }
 impl Default for EditorOptions {
     fn default() -> Self {
@@ -87,6 +105,7 @@ impl Default for EditorOptions {
             blink: false,
             minimap: true,
             word_wrap: false,
+            assist: Assist::default(),
         }
     }
 }
@@ -117,6 +136,32 @@ pub fn coloured_runs<'a>(
     runs
 }
 
+/// Repaint as highlighting arrives. Unit tests skip it: GPUI's test
+/// scheduler rejects wakes from the shared syntax threads.
+fn repaint_on_highlight(syntax: &SyntaxService, cx: &mut Context<CodeEditor>) -> Option<Task<()>> {
+    if cfg!(test) {
+        return None;
+    }
+    let events = syntax.events();
+    Some(cx.spawn(async move |this, cx| {
+        while events.recv().await.is_ok() {
+            if this
+                .update(cx, |this, cx| {
+                    this.clear_cache();
+                    cx.notify();
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    }))
+}
+
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 /// What [`CodeEditor::picture`] returns.
 pub struct Picture {
     pub size: Size<Pixels>,
@@ -132,6 +177,7 @@ pub enum EditorEvent {
     Definition(Vec<lsp_types::LocationLink>),
     Follow { byte: usize },
     ServerStatus(ServerStatus),
+    Formatted(Option<String>),
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RenderStats {
@@ -171,8 +217,9 @@ pub struct CodeEditor {
     pub(crate) completion_index: usize,
     pub(crate) completion_revision: u64,
     pub(crate) completion_start: usize,
-    pub(crate) hover: Option<super::hover::Content>,
-    pub(crate) hover_byte: Option<usize>,
+    pub(crate) hover: hover::Tracker,
+    pub(crate) locations: Option<super::navigate::Locations>,
+    pub(crate) context_menu: Option<Point<Pixels>>,
     pub(crate) link: Option<Range<usize>>,
     link_finder: Option<LinkFinder>,
     /// Language server tasks; reconnecting drops them all.
@@ -180,7 +227,8 @@ pub struct CodeEditor {
     /// Repaints as highlighting arrives; kept apart from `tasks`.
     _syntax_task: Option<Task<()>>,
     pub(crate) completion_task: Option<Task<()>>,
-    pub(crate) hover_task: Option<Task<()>>,
+    pub(crate) formatter: Option<super::Formatter>,
+    pub(crate) formatter_task: Option<Task<()>>,
     pub(crate) lsp: Option<LspState>,
     pub(crate) status: ServerStatus,
     pub(crate) stats: RenderStats,
@@ -206,25 +254,7 @@ impl CodeEditor {
         let syntax = SyntaxService::new(options.language.clone(), options.limits.clone())
             .expect("create syntax worker");
         syntax.update(buffer.text().clone(), None);
-        // Repaint as highlighting arrives. Unit tests skip it: GPUI's test
-        // scheduler rejects wakes from the shared syntax threads.
-        let mut syntax_task = None;
-        if !cfg!(test) {
-            let events = syntax.events();
-            syntax_task = Some(cx.spawn(async move |this, cx| {
-                while events.recv().await.is_ok() {
-                    if this
-                        .update(cx, |this, cx| {
-                            this.clear_cache();
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }));
-        }
+        let syntax_task = repaint_on_highlight(&syntax, cx);
         let server = options.server.take();
         let mut this = Self {
             focus: cx.focus_handle(),
@@ -250,14 +280,16 @@ impl CodeEditor {
             completion_index: 0,
             completion_revision: 0,
             completion_start: 0,
-            hover: None,
-            hover_byte: None,
+            hover: Default::default(),
+            locations: None,
+            context_menu: None,
             link: None,
             link_finder: None,
             tasks: Vec::new(),
             _syntax_task: syntax_task,
             completion_task: None,
-            hover_task: None,
+            formatter: None,
+            formatter_task: None,
             lsp: None,
             status: ServerStatus::Disabled,
             stats: Default::default(),
@@ -435,6 +467,19 @@ impl CodeEditor {
             self.wrap_task = Some((columns, task));
         }
         Some(old)
+    }
+    pub fn set_assist(&mut self, assist: Assist, cx: &mut Context<Self>) {
+        if self.options.assist == assist {
+            return;
+        }
+        self.options.assist = assist;
+        if !assist.hover {
+            self.hover.hide();
+        }
+        if !assist.ctrl_click {
+            self.link = None;
+        }
+        cx.notify();
     }
     /// Indenting with tabs, and showing spaces and tabs.
     pub fn set_whitespace(&mut self, hard_tabs: bool, show: bool, cx: &mut Context<Self>) {
@@ -616,9 +661,9 @@ impl CodeEditor {
         }
         self.diagnostics = Arc::default();
         self.completions.clear();
-        self.hover = None;
-        self.hover_byte = None;
-        self.hover_task = None;
+        self.hover.hide();
+        self.locations = None;
+        self.context_menu = None;
         self.preferred_x = None;
         self.reveal = true;
         if let Some(lsp) = &self.lsp {
@@ -633,7 +678,7 @@ impl CodeEditor {
     pub(crate) fn notify_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.restart_blink(window, cx);
         self.completions.clear();
-        self.hover = None;
+        self.hover.hide();
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -663,14 +708,53 @@ impl CodeEditor {
     }
 
     pub(crate) fn point_link(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let link = at.zip(self.link_finder.clone()).and_then(|(at, finder)| {
+        let found = at.zip(self.link_finder.clone()).and_then(|(at, finder)| {
             let line = self.line_at(self.point_to_byte(at));
             Some(line.bytes(finder(&line.text, line.column)?))
+        });
+        let link = found.or_else(|| {
+            at.filter(|_| self.options.assist.ctrl_click && self.can_navigate())
+                .and_then(|at| self.symbol_at(at))
         });
         if link != self.link {
             self.link = link;
             cx.notify();
         }
+    }
+
+    pub(crate) fn glyph_byte(&self, p: Point<Pixels>) -> Option<usize> {
+        let bounds = self.bounds?;
+        let height = self.options.line_height;
+        let visual = ((f32::from(p.y - bounds.origin.y) + self.scroll_y) / height).floor();
+        if visual < 0. {
+            return None;
+        }
+        let visual = visual as usize;
+        let row = self.wrap.as_ref().map_or(visual, |w| w.locate(visual).0);
+        let layout = self.rows.iter().find(|r| r.row == row)?;
+        let index = layout.glyph_at(p - layout.origin, height)?;
+        Some(layout.start + layout.display.to_source(index))
+    }
+
+    pub(crate) fn hover_target(&self, p: Point<Pixels>) -> Option<Range<usize>> {
+        let byte = self.glyph_byte(p)?;
+        let ch = self.text().chars_at(byte).next()?;
+        if ch.is_whitespace() {
+            return None;
+        }
+        if is_word(ch) {
+            return Some(super::core::motion::word_at(self.text(), byte));
+        }
+        Some(byte..byte + ch.len_utf8())
+    }
+
+    pub(crate) fn symbol_at(&self, p: Point<Pixels>) -> Option<Range<usize>> {
+        self.hover_target(p).filter(|range| {
+            let mut chars = self.text().chars_at(range.start);
+            chars
+                .next()
+                .is_some_and(|ch| is_word(ch) && !ch.is_ascii_digit())
+        })
     }
 
     pub(crate) fn point_to_byte(&self, p: Point<Pixels>) -> usize {
@@ -692,16 +776,18 @@ impl CodeEditor {
         )
     }
     pub(crate) fn popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let anchor = if self.completions.is_empty() {
-            self.byte_bounds(self.hover_byte?)?
-        } else {
-            self.caret_bounds()?
-        };
         let look = Look::new(&self.options);
-        let panel = if self.completions.is_empty() {
-            hover::panel(self.hover.as_ref()?, &look)
+        let (anchor, panel) = if !self.completions.is_empty() {
+            (self.caret_bounds()?, self.completion_list(&look, cx))
+        } else if let Some(locations) = &self.locations {
+            let anchor = self.byte_bounds(locations.anchor).or(self.caret_bounds())?;
+            (anchor, self.locations_panel(locations, &look, cx))
         } else {
-            self.completion_list(&look, cx)
+            let shown = self.hover.shown.as_ref()?;
+            let panel = hover::panel(&shown.problems, shown.docs.as_deref(), &look).on_hover(
+                cx.listener(|this, hovered: &bool, _, cx| this.popup_hover(*hovered, cx)),
+            );
+            (self.byte_bounds(shown.range.start)?, panel)
         };
         Some(
             deferred(
@@ -827,6 +913,7 @@ impl Render for CodeEditor {
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(Self::complete))
             .on_action(cx.listener(Self::definition))
+            .on_action(cx.listener(Self::references))
             .on_action(cx.listener(Self::format_action))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
@@ -849,15 +936,21 @@ impl Render for CodeEditor {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !hovered && this.overview_hover {
+                if *hovered {
+                    return;
+                }
+                if this.overview_hover {
                     this.overview_hover = false;
                     cx.notify();
                 }
+                this.hover_at(None, cx);
             }))
             .on_scroll(cx.listener(Self::scroll))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::open_context_menu))
             .child(EditorElement {
                 editor: cx.entity(),
             })
             .children(self.popup(cx))
+            .children(self.context_menu_overlay(cx))
     }
 }

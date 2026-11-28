@@ -32,6 +32,7 @@ impl Shell {
         if dialog == Dialog::Settings {
             self.reset_settings_ui();
             self.look_for_agents(cx);
+            self.look_for_tools(cx);
         }
         self.dialog = Some(dialog);
         self.launcher = false;

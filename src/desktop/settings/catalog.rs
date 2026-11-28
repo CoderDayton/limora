@@ -61,12 +61,13 @@ impl Initial {
     }
 }
 
-/// Something a group shows above its rows.
+/// Something a group shows besides its rows: previews above, lists below.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Extra {
     None,
     TerminalPreview,
     SchemePicker,
+    LanguageTools,
 }
 
 #[derive(Debug)]
@@ -1201,7 +1202,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "editor.format_on_save",
                         "Format on save",
-                        "Through the file's language server; auto saves are not formatted. Ctrl+Shift+I formats any time.",
+                        "Through Oxfmt, Ruff or the file's language server; auto saves are not formatted. Ctrl+Shift+I formats any time.",
                         false,
                     ),
                 ],
@@ -1209,13 +1210,38 @@ pub(crate) const CATEGORIES: &[Category] = &[
             group(
                 "Language servers",
                 "",
-                &[toggle(
-                    "editor.language_servers",
-                    "Use language servers",
-                    "Errors, completion, hover and formatting from a server found on PATH. One runs per language and project, starts when a file of its language opens, and stops two minutes after the last one closes.",
+                &[
+                    toggle(
+                        "editor.language_servers",
+                        "Use language servers",
+                        "Errors, completion, hover and formatting. One runs per language and project, starts when a file of its language opens, and stops two minutes after the last one closes.",
+                        true,
+                    ),
+                    toggle(
+                        "editor.hover",
+                        "Hover info",
+                        "Types, docs and problems for the word under the pointer. The card stays open while the pointer is on it.",
+                        true,
+                    ),
+                    toggle(
+                        "editor.ctrl_click",
+                        "Ctrl+click goes to definition",
+                        "On a definition itself, it lists where the name is used. Shift+F12 lists uses anywhere.",
+                        true,
+                    ),
+                ],
+            ),
+            Group {
+                title: "Language tools",
+                hint: "What each language uses. Yours come first; the rest download the first time a file needs them.",
+                extra: Extra::LanguageTools,
+                items: &[toggle(
+                    "editor.download_servers",
+                    "Download missing tools",
+                    "Pinned versions, each checked against its SHA-256 before it runs.",
                     true,
                 )],
-            ),
+            },
         ],
     },
     Category {
@@ -1546,13 +1572,37 @@ pub(crate) const CATEGORIES: &[Category] = &[
     },
 ];
 
-/// The row with this key.
-pub(crate) fn item(key: &str) -> Option<&'static Item> {
+pub(crate) const JSON_ONLY: &[Item] = &[
+    stepper(
+        "editor.hover_delay",
+        "Hover delay",
+        "How long the pointer rests on a word before its hover info shows.",
+        300.,
+        0.,
+        2000.,
+        50.,
+        "ms",
+    ),
+    choice(
+        "editor.formatter",
+        "Formatter",
+        "Oxfmt for web files and Ruff for Python, or the language server for every file.",
+        "auto",
+        &[("auto", "Oxfmt and Ruff"), ("server", "Language server")],
+    ),
+];
+
+fn every_item() -> impl Iterator<Item = &'static Item> {
     CATEGORIES
         .iter()
         .flat_map(|category| category.groups)
         .flat_map(|group| group.items)
-        .find(|item| item.key == key)
+        .chain(JSON_ONLY)
+}
+
+/// The row with this key.
+pub(crate) fn item(key: &str) -> Option<&'static Item> {
+    every_item().find(|item| item.key == key)
 }
 
 #[cfg(test)]
@@ -1563,11 +1613,7 @@ mod tests {
     #[test]
     fn every_key_is_unique_and_namespaced() {
         let mut seen = HashSet::new();
-        for item in CATEGORIES
-            .iter()
-            .flat_map(|c| c.groups)
-            .flat_map(|g| g.items)
-        {
+        for item in every_item() {
             assert!(
                 item.key.contains('.'),
                 "{} has no category prefix",
@@ -1579,11 +1625,7 @@ mod tests {
 
     #[test]
     fn defaults_fit_their_controls() {
-        for item in CATEGORIES
-            .iter()
-            .flat_map(|c| c.groups)
-            .flat_map(|g| g.items)
-        {
+        for item in every_item() {
             match (item.control, item.default) {
                 (Control::Toggle, Initial::Bool(_)) => {}
                 (Control::Choice(options), Initial::Text(value)) => {

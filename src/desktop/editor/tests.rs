@@ -1,8 +1,13 @@
+use super::element::RowLayout;
 use super::{
     CodeEditor, EditorOptions,
     core::{buffer::Selection, search::SearchOptions},
 };
-use gpui::{EntityInputHandler, TestAppContext};
+use gpui::{
+    EntityInputHandler, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
+};
+use std::time::Duration;
 
 #[gpui::test]
 fn native_typing_grapheme_delete_and_undo(cx: &mut TestAppContext) {
@@ -332,6 +337,137 @@ fn long_lines_wrap_and_down_moves_within_them(cx: &mut TestAppContext) {
     cx.refresh().unwrap();
     assert!(editor.read_with(cx, |e, _| e.wrap.is_none()));
 }
+fn glyph_point(
+    editor: &gpui::Entity<CodeEditor>,
+    cx: &mut VisualTestContext,
+    row: usize,
+    x: impl Fn(&RowLayout) -> Pixels,
+) -> Point<Pixels> {
+    editor.read_with(cx, |e, _| {
+        let layout = e.rows.iter().find(|r| r.row == row).unwrap();
+        layout.origin + point(x(layout), px(e.options.line_height / 2.))
+    })
+}
+
+fn glyph(index: usize) -> impl Fn(&RowLayout) -> Pixels {
+    move |layout| layout.line.x_for_index(index) + px(1.)
+}
+
+fn past_hover_delay(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+}
+
+fn move_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+}
+
+fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+}
+
+fn warning(line: u32, start: u32, end: u32, message: &str) -> lsp_types::Diagnostic {
+    lsp_types::Diagnostic {
+        range: lsp_types::Range::new(
+            lsp_types::Position::new(line, start),
+            lsp_types::Position::new(line, end),
+        ),
+        severity: Some(lsp_types::DiagnosticSeverity::WARNING),
+        message: message.into(),
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn only_characters_under_the_pointer_are_hover_targets(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("let value = 1;   \n\n    next", &[0], cx);
+    let target = |cx: &mut VisualTestContext, row, x: &dyn Fn(&RowLayout) -> Pixels| {
+        let at = glyph_point(&editor, cx, row, x);
+        editor.read_with(cx, |e, _| e.hover_target(at))
+    };
+    assert_eq!(target(cx, 0, &glyph(5)), Some(4..9));
+    assert_eq!(target(cx, 0, &glyph(10)), Some(10..11));
+    assert_eq!(target(cx, 0, &glyph(15)), None);
+    assert_eq!(target(cx, 0, &|l| l.line.width + px(40.)), None);
+    assert_eq!(target(cx, 1, &glyph(0)), None);
+    assert_eq!(target(cx, 2, &glyph(1)), None);
+    assert_eq!(target(cx, 2, &glyph(5)), Some(23..27));
+}
+
+#[gpui::test]
+fn a_hover_stays_while_the_pointer_crosses_to_it(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("bad\ngood", &[0], cx);
+    cx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let found = vec![warning(0, 0, 3, "first"), warning(1, 0, 4, "second")];
+            e.set_diagnostics(found, cx);
+        })
+    });
+    cx.refresh().unwrap();
+    let shown = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| e.hover.shown.as_ref().map(|s| s.range.clone()))
+    };
+    let first = glyph_point(&editor, cx, 0, glyph(1));
+    let second = glyph_point(&editor, cx, 1, glyph(1));
+    move_to(cx, first);
+    assert_eq!(shown(cx), None, "nothing shows before the delay");
+    past_hover_delay(cx);
+    assert_eq!(shown(cx), Some(0..3));
+    move_to(cx, second);
+    cx.update(|_, cx| editor.update(cx, |e, cx| e.popup_hover(true, cx)));
+    past_hover_delay(cx);
+    assert_eq!(shown(cx), Some(0..3), "the card under the pointer stays");
+    cx.update(|_, cx| editor.update(cx, |e, cx| e.popup_hover(false, cx)));
+    past_hover_delay(cx);
+    assert_eq!(shown(cx), None, "leaving the card closes it");
+    move_to(cx, second);
+    past_hover_delay(cx);
+    assert_eq!(shown(cx), Some(4..8));
+}
+
+#[gpui::test]
+fn hover_can_be_turned_off(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("bad", &[0], cx);
+    cx.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_diagnostics(vec![warning(0, 0, 3, "first")], cx);
+            let assist = super::Assist {
+                hover: false,
+                ..Default::default()
+            };
+            e.set_assist(assist, cx);
+        })
+    });
+    cx.refresh().unwrap();
+    let at = glyph_point(&editor, cx, 0, glyph(1));
+    move_to(cx, at);
+    past_hover_delay(cx);
+    assert!(editor.read_with(cx, |e, _| e.hover.shown.is_none()));
+}
+
+#[gpui::test]
+fn right_click_opens_the_menu_and_keeps_a_selection_under_it(cx: &mut TestAppContext) {
+    let (editor, cx) = editor_with("alpha beta", &[0], cx);
+    cx.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let words = Selection { anchor: 0, head: 5 };
+            e.set_selections(vec![words], w, cx).unwrap();
+        })
+    });
+    cx.refresh().unwrap();
+    let inside = glyph_point(&editor, cx, 0, glyph(2));
+    right_click(cx, inside);
+    editor.read_with(cx, |e, _| {
+        assert!(e.context_menu.is_some());
+        assert_eq!(e.selections()[0].range(), 0..5);
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(editor.read_with(cx, |e, _| e.context_menu.is_none()));
+    let outside = glyph_point(&editor, cx, 0, |l| l.line.x_for_index(8));
+    right_click(cx, outside);
+    assert_eq!(heads(&editor, cx), vec![8]);
+}
+
 #[gpui::test]
 fn brackets_pair_while_typing(cx: &mut TestAppContext) {
     let (editor, cx) = cx.add_window_view(|w, cx| CodeEditor::new(EditorOptions::default(), w, cx));

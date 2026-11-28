@@ -494,7 +494,7 @@ fn matches(options: &'static [&'static str], query: &str) -> Vec<&'static str> {
     first.into_iter().chain(rest).collect()
 }
 
-fn band() -> Div {
+pub(super) fn band() -> Div {
     div()
         .border_t(line())
         .border_color(token::border())

@@ -2,7 +2,7 @@
 //! what is running and for which project, with restart and stop.
 use super::{measure, status_button};
 use crate::desktop::{
-    editor::{ServerInfo, ServerStatus, servers::uri_path},
+    editor::{ServerInfo, ServerStatus, downloads, servers::uri_path},
     shell::Shell,
     ui::{
         components::{dot, menu, menu_item, menu_separator, meta, status_item, zpx},
@@ -27,6 +27,7 @@ const LOG_LINES: usize = 4;
 fn look(status: &ServerStatus) -> (Hsla, Option<&'static str>) {
     match status {
         ServerStatus::Ready => (Tone::Ok.solid(), None),
+        ServerStatus::Installing => (Tone::Warm.solid(), Some("installing")),
         ServerStatus::Starting => (Tone::Warm.solid(), Some("starting")),
         ServerStatus::Failed(_) => (Tone::Danger.solid(), Some("failed")),
         ServerStatus::Stopped => (token::text_muted(), Some("stopped")),
@@ -96,12 +97,16 @@ impl Shell {
         let (tint, _) = look(&info.status);
         let state = match &info.status {
             ServerStatus::Ready => "Running".to_owned(),
+            ServerStatus::Installing => "Downloading".to_owned(),
             ServerStatus::Starting => "Starting".to_owned(),
             ServerStatus::Failed(error) => format!("Failed: {error}"),
             ServerStatus::Stopped => "Stopped".to_owned(),
             ServerStatus::Disabled => "Off".to_owned(),
         };
-        let running = matches!(info.status, ServerStatus::Ready | ServerStatus::Starting);
+        let running = matches!(
+            info.status,
+            ServerStatus::Ready | ServerStatus::Starting | ServerStatus::Installing
+        );
         let command = std::iter::once(tilde(std::path::Path::new(&info.program)))
             .chain(info.args.iter().cloned())
             .collect::<Vec<_>>()
@@ -155,6 +160,10 @@ impl Shell {
                         .pb(zpx(space::S4))
                         .child(row("Project", tilde(&uri_path(&info.root_uri))))
                         .child(row("Language", info.language_id.clone()))
+                        .child(row(
+                            "Source",
+                            downloads::source(std::path::Path::new(&info.program)),
+                        ))
                         .child(row("Command", command)),
                 )
                 .when(!info.log.is_empty(), |menu| {

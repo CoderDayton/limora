@@ -96,6 +96,23 @@ impl RowLayout {
             None => index.max(start),
         }
     }
+    pub fn glyph_at(&self, local: Point<Pixels>, height: f32) -> Option<usize> {
+        if local.x < px(0.) || local.y < px(0.) {
+            return None;
+        }
+        let row = (f32::from(local.y) / height).floor() as usize;
+        if row >= self.rows() {
+            return None;
+        }
+        let index = self.line.index_for_x(local.x + self.row_x(row))?;
+        let start = if row == 0 { 0 } else { self.breaks[row - 1] };
+        let end = self
+            .breaks
+            .get(row)
+            .copied()
+            .unwrap_or(self.line.text.len());
+        (start..end).contains(&index).then_some(index)
+    }
     /// Rectangles from `origin` covering display `a..b`, one per wrapped
     /// row; `past_end` runs the last one on past the text.
     pub fn spans(&self, a: usize, b: usize, past_end: bool, height: f32) -> Vec<Bounds<Pixels>> {

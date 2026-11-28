@@ -1,7 +1,11 @@
 mod markdown;
 mod render;
+mod track;
 
 pub use render::{Look, panel};
+pub(crate) use track::Tracker;
+
+pub type Docs = Vec<Block>;
 
 use super::core::{
     LineType, Rope,
@@ -11,12 +15,6 @@ use lsp_types::DiagnosticSeverity;
 use std::ops::Range;
 
 const MAX_CODE_LINES: usize = 200;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Content {
-    Docs(Vec<Block>),
-    Problems(Vec<Problem>),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
@@ -73,11 +71,11 @@ impl Inline {
     }
 }
 
-pub fn docs(markdown: &str, language: &str) -> Option<Content> {
+pub fn docs(markdown: &str, language: &str) -> Option<Docs> {
     non_empty(markdown::parse(markdown, language))
 }
 
-pub fn plain(text: &str) -> Option<Content> {
+pub fn plain(text: &str) -> Option<Docs> {
     non_empty(
         text.split("\n\n")
             .map(str::trim)
@@ -87,26 +85,43 @@ pub fn plain(text: &str) -> Option<Content> {
     )
 }
 
-pub fn code(text: &str, language: &str) -> Option<Content> {
+pub fn code(text: &str, language: &str) -> Option<Docs> {
     let text = text.trim_end();
-    (!text.trim().is_empty()).then(|| Content::Docs(vec![Block::Code(highlight(text, language))]))
+    (!text.trim().is_empty()).then(|| vec![Block::Code(highlight(text, language))])
 }
 
-pub fn joined(parts: impl IntoIterator<Item = Content>) -> Option<Content> {
+pub fn from_lsp(contents: lsp_types::HoverContents, language: &str) -> Option<Docs> {
+    use lsp_types::{HoverContents, MarkupKind};
+    match contents {
+        HoverContents::Markup(m) => match m.kind {
+            MarkupKind::Markdown => docs(&m.value, language),
+            MarkupKind::PlainText => plain(&m.value),
+        },
+        HoverContents::Scalar(s) => marked(s, language),
+        HoverContents::Array(a) => joined(a.into_iter().filter_map(|s| marked(s, language))),
+    }
+}
+
+fn marked(s: lsp_types::MarkedString, language: &str) -> Option<Docs> {
+    match s {
+        lsp_types::MarkedString::String(s) => docs(&s, language),
+        lsp_types::MarkedString::LanguageString(s) => code(&s.value, &s.language),
+    }
+}
+
+pub fn joined(parts: impl IntoIterator<Item = Docs>) -> Option<Docs> {
     let mut blocks = Vec::new();
-    for part in parts {
-        if let Content::Docs(more) = part {
-            if !blocks.is_empty() {
-                blocks.push(Block::Rule);
-            }
-            blocks.extend(more);
+    for more in parts {
+        if !blocks.is_empty() {
+            blocks.push(Block::Rule);
         }
+        blocks.extend(more);
     }
     non_empty(blocks)
 }
 
-fn non_empty(blocks: Vec<Block>) -> Option<Content> {
-    (!blocks.is_empty()).then_some(Content::Docs(blocks))
+fn non_empty(blocks: Vec<Block>) -> Option<Docs> {
+    (!blocks.is_empty()).then_some(blocks)
 }
 
 fn highlight(text: &str, language: &str) -> Vec<CodeLine> {
@@ -150,7 +165,7 @@ mod tests {
     #[test]
     fn joined_parts_are_split_by_a_rule() {
         let parts = [plain("a"), code("fn f()", "rs")].into_iter().flatten();
-        let Some(Content::Docs(blocks)) = joined(parts) else {
+        let Some(blocks) = joined(parts) else {
             unreachable!()
         };
         assert!(matches!(

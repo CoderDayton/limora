@@ -5,7 +5,8 @@ use super::{
         Rope, annotations::Diagnostics, buffer::Change, document::Journal, lsp::Client,
         positions::*,
     },
-    hover,
+    downloads::{self, Tool},
+    formatter::{Formatter, changed_span},
 };
 use anyhow::{Result, bail};
 use gpui::{Context, Window};
@@ -27,6 +28,7 @@ pub struct ServerConfig {
     pub debounce: Duration,
     pub max_document_bytes: usize,
     pub accept_unversioned_diagnostics: bool,
+    pub(crate) install: Option<&'static Tool>,
 }
 impl ServerConfig {
     pub fn new(
@@ -46,12 +48,14 @@ impl ServerConfig {
             debounce: Duration::from_millis(60),
             max_document_bytes: 4 * 1024 * 1024,
             accept_unversioned_diagnostics: true,
+            install: None,
         }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerStatus {
     Disabled,
+    Installing,
     Starting,
     Ready,
     Failed(String),
@@ -202,7 +206,7 @@ fn linger(server: Arc<Server>) {
     held.push((std::time::Instant::now() + LINGER, server));
 }
 #[derive(Clone)]
-struct Session {
+pub(crate) struct Session {
     client: Client,
     /// Keeps the shared server running while this document is open.
     _server: Arc<Server>,
@@ -243,7 +247,10 @@ impl Session {
         self.document.lock().unwrap().journal.discard_through(&text);
         Ok((text, revision))
     }
-    async fn request(
+    pub(crate) fn document_uri(&self) -> &str {
+        &self.config.document_uri
+    }
+    pub(crate) async fn request(
         &self,
         method: &str,
         params: Value,
@@ -341,8 +348,13 @@ impl CodeEditor {
             capabilities: Value::Null,
             config: config.clone(),
         });
-        self.set_server_status(ServerStatus::Starting, cx);
+        let install = config.install;
+        let status = install.map_or(ServerStatus::Starting, |_| ServerStatus::Installing);
+        self.set_server_status(status, cx);
         self.tasks.push(cx.spawn(async move |this, cx| {
+            if !installed(&this, install, cx).await {
+                return;
+            }
             let connection = cx
                 .background_executor()
                 .spawn(async move {
@@ -504,6 +516,13 @@ impl CodeEditor {
         let Some(config) = self.lsp.as_ref().map(|l| l.config.clone()) else {
             return;
         };
+        if let Some(tool) = config.install {
+            downloads::retry(tool);
+        }
+        if let Some(tool) = self.formatter.as_ref().and_then(|f| f.install) {
+            downloads::retry(tool);
+            self.set_formatter(self.formatter.clone(), cx);
+        }
         if let Some(s) = self.lsp.as_ref().and_then(|l| l.session.as_ref()) {
             s.client.kill("restarted");
         }
@@ -542,8 +561,23 @@ impl CodeEditor {
             }
         }));
     }
-    /// Whether a running server can format this document.
+    pub(crate) fn lost_programs(&self) -> (bool, bool) {
+        let gone = |program: &std::path::Path| program.is_absolute() && !program.exists();
+        let formatter = self
+            .formatter
+            .as_ref()
+            .is_some_and(|f| f.install.is_none() && gone(&f.program));
+        let server = !matches!(self.status, ServerStatus::Installing)
+            && self
+                .lsp
+                .as_ref()
+                .is_some_and(|l| gone(std::path::Path::new(&l.config.program)));
+        (formatter, server)
+    }
     pub fn can_format(&self) -> bool {
+        self.ready_formatter().is_some() || self.server_formats()
+    }
+    fn server_formats(&self) -> bool {
         self.lsp.as_ref().is_some_and(|l| {
             l.session.is_some()
                 && l.capabilities
@@ -551,12 +585,83 @@ impl CodeEditor {
                     .is_some_and(|p| p.as_bool() != Some(false))
         })
     }
-    /// Format the document through its server, as one undo step. Resolves
-    /// true once formatted; false with no server, a failure, or an edit made
-    /// meanwhile.
+    fn ready_formatter(&self) -> Option<Formatter> {
+        self.formatter.clone().filter(|f| f.install.is_none())
+    }
+    pub fn set_formatter(&mut self, formatter: Option<Formatter>, cx: &mut Context<Self>) {
+        self.formatter = formatter.clone();
+        self.formatter_task = None;
+        let Some((formatter, tool)) = formatter.and_then(|f| Some((f.clone(), f.install?))) else {
+            return;
+        };
+        self.formatter_task = Some(cx.spawn(async move |this, cx| {
+            let installed = cx
+                .background_executor()
+                .spawn(async move { downloads::install(tool) })
+                .await;
+            let _ = this.update(cx, |this, cx| match installed {
+                Ok(program) => {
+                    this.formatter = Some(formatter.installed(program));
+                    cx.notify();
+                }
+                Err(error) => {
+                    let error = format!("{} download failed: {error:#}", tool.label);
+                    cx.emit(EditorEvent::Formatted(Some(error)));
+                }
+            });
+        }));
+    }
+    fn format_with(
+        &mut self,
+        formatter: Formatter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<bool> {
+        let (text, revision) = (self.text().clone(), self.revision());
+        cx.spawn_in(window, async move |this, cx| {
+            let formatted = cx
+                .background_executor()
+                .spawn(async move {
+                    let old = text.to_string();
+                    formatter.run(&old).map(|new| (old, new))
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let (old, new) = match formatted {
+                    Ok(texts) => texts,
+                    Err(error) => {
+                        cx.emit(EditorEvent::Formatted(Some(format!("{error:#}"))));
+                        return false;
+                    }
+                };
+                cx.emit(EditorEvent::Formatted(None));
+                if this.options.read_only || this.revision() != revision {
+                    return false;
+                }
+                let (from, to) = changed_span(&old, &new);
+                if from.is_empty() && to.is_empty() {
+                    return true;
+                }
+                match this.buffer.apply(vec![(from, new[to].to_owned())]) {
+                    Ok(change) => {
+                        this.changed(change, window, cx);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            })
+            .unwrap_or(false)
+        })
+    }
+    /// Format the document through its formatter or server, as one undo
+    /// step. Resolves true once formatted; false with neither, a failure, or
+    /// an edit made meanwhile.
     pub fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Task<bool> {
+        if let Some(formatter) = self.ready_formatter() {
+            return self.format_with(formatter, window, cx);
+        }
         let session = self.lsp.as_ref().and_then(|l| l.session.clone());
-        let (Some(s), true) = (session, self.can_format()) else {
+        let (Some(s), true) = (session, self.server_formats()) else {
             return gpui::Task::ready(false);
         };
         let revision = self.revision();
@@ -665,102 +770,36 @@ impl CodeEditor {
         let _ = self.apply_lsp_edits(edits, window, cx);
         self.completions.clear();
     }
-    pub(crate) fn request_hover(&mut self, byte: usize, cx: &mut Context<Self>) {
-        if self.hover_byte == Some(byte) {
-            return;
-        }
-        self.hover_byte = Some(byte);
-        self.hover_task = None;
-        self.hover = None;
-        let diagnostics = self.diagnostics.query(byte..byte.saturating_add(1));
-        if !diagnostics.is_empty() {
-            self.hover = Some(hover::Content::Problems(
-                diagnostics
-                    .iter()
-                    .map(|d| hover::Problem {
-                        severity: d.severity,
-                        message: d.message.clone(),
-                    })
-                    .collect(),
-            ));
-            cx.notify();
-            return;
-        }
-        let Some(s) = self.lsp.as_ref().and_then(|l| l.session.clone()) else {
-            return;
-        };
-        let revision = self.revision();
-        let position = byte_to_utf16(self.text(), byte);
-        let language = self.options.language.clone();
-        self.hover_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(300))
-                .await;
-            if this
-                .update(cx, |this, _| this.revision() != revision)
-                .unwrap_or(true)
-            {
-                return;
-            }
-            let result = s
-                .request(
-                    "textDocument/hover",
-                    json!({"textDocument":{"uri":s.config.document_uri},"position":position}),
-                    revision,
-                    cx.background_executor().clone(),
-                )
-                .await;
-            if let Ok(value) = result {
-                let hover = serde_json::from_value::<Option<lsp_types::Hover>>(value)
-                    .ok()
-                    .flatten();
-                let content = hover.and_then(|h| hover_content(h.contents, &language));
-                let _ = this.update(cx, |this, cx| {
-                    if this.revision() == revision && this.hover_byte == Some(byte) {
-                        this.hover = content;
-                        cx.notify();
-                    }
-                });
-            }
-        }));
+    pub(crate) fn session(&self) -> Option<Session> {
+        self.lsp.as_ref().and_then(|l| l.session.clone())
     }
-    pub fn request_definition(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.lsp.as_ref().and_then(|l| l.session.clone()) else {
-            return;
-        };
-        let revision = self.revision();
-        let position = byte_to_utf16(self.text(), self.buffer.primary().head);
-        self.tasks.retain(|task| !task.is_ready());
-        self.tasks.push(cx.spawn(async move |this, cx| {
-            let result = s
-                .request(
-                    "textDocument/definition",
-                    json!({"textDocument":{"uri":s.config.document_uri},"position":position}),
-                    revision,
-                    cx.background_executor().clone(),
-                )
-                .await;
-            if let Ok(value) = result {
-                let response =
-                    serde_json::from_value::<Option<lsp_types::GotoDefinitionResponse>>(value)
-                        .ok()
-                        .flatten();
-                let links = match response {
-                    Some(lsp_types::GotoDefinitionResponse::Link(l)) => l,
-                    Some(lsp_types::GotoDefinitionResponse::Scalar(l)) => vec![link(l)],
-                    Some(lsp_types::GotoDefinitionResponse::Array(l)) => {
-                        l.into_iter().map(link).collect()
-                    }
-                    None => vec![],
-                };
-                let _ = this.update(cx, |this, cx| {
-                    if this.revision() == revision {
-                        cx.emit(EditorEvent::Definition(links));
-                    }
-                });
-            }
-        }));
+    pub(crate) fn can_navigate(&self) -> bool {
+        self.lsp.as_ref().is_some_and(|l| l.session.is_some())
     }
+    pub(crate) fn project_uri(&self) -> Option<&str> {
+        Some(&self.lsp.as_ref()?.config.root_uri)
+    }
+}
+async fn installed(
+    this: &gpui::WeakEntity<CodeEditor>,
+    tool: Option<&'static Tool>,
+    cx: &mut gpui::AsyncApp,
+) -> bool {
+    let Some(tool) = tool else {
+        return true;
+    };
+    let result = cx
+        .background_executor()
+        .spawn(async move { downloads::install(tool) })
+        .await;
+    let status = match result {
+        Ok(_) => ServerStatus::Starting,
+        Err(error) => ServerStatus::Failed(format!("Download failed: {error:#}")),
+    };
+    let ready = status == ServerStatus::Starting;
+    this.update(cx, |this, cx| this.set_server_status(status, cx))
+        .is_ok()
+        && ready
 }
 fn save_options(capabilities: &Value) -> Option<bool> {
     match capabilities.pointer("/capabilities/textDocumentSync/save")? {
@@ -778,31 +817,6 @@ fn save_params(uri: &str, text: Option<String>) -> Value {
     match text {
         Some(text) => json!({"textDocument":{"uri":uri},"text":text}),
         None => json!({"textDocument":{"uri":uri}}),
-    }
-}
-fn link(l: lsp_types::Location) -> lsp_types::LocationLink {
-    lsp_types::LocationLink {
-        origin_selection_range: None,
-        target_uri: l.uri,
-        target_range: l.range,
-        target_selection_range: l.range,
-    }
-}
-fn hover_content(contents: lsp_types::HoverContents, language: &str) -> Option<hover::Content> {
-    use lsp_types::{HoverContents, MarkupKind};
-    match contents {
-        HoverContents::Markup(m) => match m.kind {
-            MarkupKind::Markdown => hover::docs(&m.value, language),
-            MarkupKind::PlainText => hover::plain(&m.value),
-        },
-        HoverContents::Scalar(s) => marked(s, language),
-        HoverContents::Array(a) => hover::joined(a.into_iter().filter_map(|s| marked(s, language))),
-    }
-}
-fn marked(s: lsp_types::MarkedString, language: &str) -> Option<hover::Content> {
-    match s {
-        lsp_types::MarkedString::String(s) => hover::docs(&s, language),
-        lsp_types::MarkedString::LanguageString(s) => hover::code(&s.value, &s.language),
     }
 }
 

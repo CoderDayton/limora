@@ -3,6 +3,7 @@
 //! Unset sizes follow the screen, so the default suits each display.
 pub(crate) mod catalog;
 pub(crate) mod controls;
+mod tools;
 pub(crate) mod view;
 
 use crate::desktop::ui::theme::zoom;
@@ -393,6 +394,16 @@ impl Settings {
             hard_tabs: self.text("editor.indent") == "tabs",
             show_whitespace: self.flag("editor.show_whitespace"),
             word_wrap: self.flag("editor.word_wrap"),
+        }
+    }
+
+    pub fn editor_assist(&self) -> crate::desktop::editor::Assist {
+        crate::desktop::editor::Assist {
+            hover: self.flag("editor.hover"),
+            hover_delay: std::time::Duration::from_millis(
+                self.number("editor.hover_delay", 300.) as u64
+            ),
+            ctrl_click: self.flag("editor.ctrl_click"),
         }
     }
 

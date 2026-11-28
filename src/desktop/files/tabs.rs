@@ -642,6 +642,14 @@ impl Shell {
             tab.view.restyle(&self.settings, window, cx);
         }
     }
+
+    pub(crate) fn tools_removed(&self, window: &Window, cx: &mut Context<Self>) {
+        for tab in self.editors.values() {
+            if let Doc::File(view) = &tab.view {
+                view.update(cx, |view, cx| view.tools_removed(window, cx));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ actions!(
         Escape,
         Complete,
         Definition,
+        References,
         Format,
         WordLeft,
         WordRight,
@@ -104,6 +105,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Escape, Some("FastCodeEditor")),
         KeyBinding::new("ctrl-space", Complete, Some("FastCodeEditor")),
         KeyBinding::new("f12", Definition, Some("FastCodeEditor")),
+        KeyBinding::new("shift-f12", References, Some("FastCodeEditor")),
         KeyBinding::new("ctrl-shift-i", Format, Some("FastCodeEditor")),
     ]);
     cx.bind_keys([
@@ -227,6 +229,13 @@ impl CodeEditor {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if !extend
+            && lines.abs() == 1
+            && self.completions.is_empty()
+            && self.step_location(lines > 0, cx)
+        {
+            return;
+        }
         if !extend && !self.completions.is_empty() && lines.abs() == 1 {
             self.completion_index = if lines > 0 {
                 (self.completion_index + 1).min(self.completions.len() - 1)
@@ -497,6 +506,9 @@ impl CodeEditor {
         self.delete_direction(true, w, cx);
     }
     pub(crate) fn enter(&mut self, _: &Enter, w: &mut Window, cx: &mut Context<Self>) {
+        if self.completions.is_empty() && self.open_location(None, cx) {
+            return;
+        }
         if !self.completions.is_empty() {
             self.accept_completion(w, cx);
             return;
@@ -701,8 +713,9 @@ impl CodeEditor {
     }
     pub(crate) fn escape(&mut self, _: &Escape, w: &mut Window, cx: &mut Context<Self>) {
         self.completions.clear();
-        self.hover = None;
-        self.hover_task = None;
+        self.hover.hide();
+        self.locations = None;
+        self.context_menu = None;
         self.completion_task = None;
         self.buffer.commit_composition();
         self.marked = None;
@@ -716,6 +729,9 @@ impl CodeEditor {
     pub(crate) fn definition(&mut self, _: &Definition, _: &mut Window, cx: &mut Context<Self>) {
         self.request_definition(cx);
     }
+    pub(crate) fn references(&mut self, _: &References, _: &mut Window, cx: &mut Context<Self>) {
+        self.request_references(cx);
+    }
     pub(crate) fn format_action(&mut self, _: &Format, w: &mut Window, cx: &mut Context<Self>) {
         if !self.options.read_only {
             self.format(w, cx).detach();
@@ -728,10 +744,12 @@ impl CodeEditor {
         cx: &mut Context<Self>,
     ) {
         self.focus(w, cx);
+        self.context_menu = None;
+        self.locations = None;
         if let Some(drag) = self.overview_press(e.position) {
             self.scroll_drag = Some(drag);
             self.reveal = false;
-            self.hover = None;
+            self.hover.hide();
             cx.notify();
             return;
         }
@@ -766,7 +784,8 @@ impl CodeEditor {
         let _ = self.buffer.set_selections(selections);
         self.preferred_x = None;
         self.notify_selection(w, cx);
-        if e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && e.click_count == 1 {
+        let plain_ctrl = e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt;
+        if plain_ctrl && e.click_count == 1 && self.link.is_some() {
             self.dragging = false;
             cx.emit(EditorEvent::Follow { byte });
         }
@@ -834,21 +853,22 @@ impl CodeEditor {
             cx.notify();
         }
         if over && !self.dragging {
-            self.hover = None;
+            self.hover.hide();
+            return;
+        }
+        if !self.dragging {
+            let target = self.hover_target(e.position);
+            self.hover_at(target, cx);
             return;
         }
         let byte = self.point_to_byte(e.position);
-        if self.dragging {
-            let anchor = self.buffer.primary().anchor;
-            let _ = self
-                .buffer
-                .set_selections(vec![Selection { anchor, head: byte }]);
-            // Dragging past an edge scrolls the text along.
-            self.reveal = true;
-            self.notify_selection(w, cx);
-        } else {
-            self.request_hover(byte, cx);
-        }
+        let anchor = self.buffer.primary().anchor;
+        let _ = self
+            .buffer
+            .set_selections(vec![Selection { anchor, head: byte }]);
+        // Dragging past an edge scrolls the text along.
+        self.reveal = true;
+        self.notify_selection(w, cx);
     }
     pub(crate) fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = match e.delta {
@@ -861,7 +881,7 @@ impl CodeEditor {
         self.scroll_x = (self.scroll_x - delta.x).max(0.);
         self.scroll_y = (self.scroll_y - delta.y).max(0.);
         self.reveal = false;
-        self.hover = None;
+        self.hover.hide();
         cx.stop_propagation();
         cx.notify();
     }
