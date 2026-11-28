@@ -189,13 +189,13 @@ impl Shell {
         .detach();
     }
 
-    /// Give each pane its session's folder, so relative paths in its text
-    /// resolve as links.
+    /// Give each pane its session's folder and process, so relative paths
+    /// and Claude Code's pasted images in its text resolve as links.
     fn share_cwds(&self, cx: &mut Context<Self>) {
         for (selector, pane) in &self.panes {
             if let Some((_, session)) = self.snapshot.session(selector) {
-                let cwd = session.cwd.clone();
-                pane.view.update(cx, |view, _| view.set_cwd(cwd));
+                let (cwd, pid) = (session.cwd.clone(), session.pid);
+                pane.view.update(cx, |view, _| view.set_session(cwd, pid));
             }
         }
     }

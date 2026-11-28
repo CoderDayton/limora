@@ -91,6 +91,9 @@ pub(crate) struct TerminalView {
     link_press: Option<links::Hovered>,
     /// The session's folder, for relative paths when the shell reports none.
     cwd: Option<PathBuf>,
+    /// The session's own process, whose terminal may have Claude Code in front.
+    pid: Option<u32>,
+    pasted: Option<(PastedKey, Option<PathBuf>)>,
     /// The link answer for the last cell under the pointer, and the links
     /// of its line; cleared with each new frame.
     link_cell: Option<((usize, usize), Option<links::Hovered>)>,
@@ -103,6 +106,10 @@ pub(crate) struct TerminalView {
     error: Option<String>,
     find: find::FindBar,
 }
+
+/// Claude's process and its record's time, which the pasted images folder
+/// is kept against.
+type PastedKey = (u32, Option<std::time::SystemTime>);
 
 /// One cell: the font's advance plus the letter spacing setting.
 fn cell_width(window: &Window, text: &settings::TerminalFont) -> f32 {
@@ -273,6 +280,8 @@ impl TerminalView {
             link_menu: None,
             link_press: None,
             cwd: None,
+            pid: None,
+            pasted: None,
             sent_cell: None,
             link_cell: None,
             link_line: None,

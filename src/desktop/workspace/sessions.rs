@@ -213,10 +213,15 @@ pub(super) fn session(entry: &Recording) -> Option<Session> {
 /// The program in front on `pid`'s terminal: its foreground process group's
 /// leader, by name.
 pub fn foreground(pid: u32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let group = foreground_group(&stat)?;
+    let group = foreground_leader(pid)?;
     let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
     agents::program_name(&cmdline)
+}
+
+/// The leader of the process group in front on `pid`'s terminal.
+pub fn foreground_leader(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    foreground_group(&stat)
 }
 
 /// `tpgid` from `/proc/PID/stat`, the sixth field after the bracketed name

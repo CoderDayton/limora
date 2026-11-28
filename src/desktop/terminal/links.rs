@@ -109,8 +109,15 @@ impl Line {
     }
 }
 
-/// The web addresses and existing files in the logical line through `row`.
-pub(crate) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
+/// The web addresses and existing files in the logical line through `row`,
+/// and Claude Code's `[Image #N]` in the folder `images` finds, asked only
+/// when the line mentions one.
+pub(crate) fn line(
+    frame: &Frame,
+    row: usize,
+    cwd: Option<&Path>,
+    images: impl FnOnce() -> Option<PathBuf>,
+) -> Line {
     let (first, last) = span(
         frame.cells.len(),
         &frame.wraps,
@@ -145,19 +152,75 @@ pub(crate) fn line(frame: &Frame, row: usize, cwd: Option<&Path>) -> Line {
             }
         }
     }
-    let links = find(&text)
+    let covering = |range: std::ops::Range<usize>, target| {
+        let mut covered = cells.get(range)?.to_vec();
+        covered.dedup();
+        Some(Hovered {
+            cells: covered,
+            target,
+        })
+    };
+    let mut links: Vec<Hovered> = find(&text)
         .into_iter()
         .filter_map(|found| {
             let target = found.kind.target(|text| resolve(text, cwd))?;
-            let mut covered = cells.get(found.start..found.end)?.to_vec();
-            covered.dedup();
-            Some(Hovered {
-                cells: covered,
-                target,
-            })
+            covering(found.start..found.end, target)
         })
         .collect();
+    let mentions = image_mentions(&text);
+    if let Some(folder) = (!mentions.is_empty()).then(images).flatten() {
+        links.extend(mentions.into_iter().filter_map(|(range, number)| {
+            let path = pasted_image(&folder, number)?;
+            let target = Target::File {
+                path,
+                line: None,
+                column: None,
+            };
+            covering(range, target)
+        }));
+    }
     Line { first, last, links }
+}
+
+const IMAGE_MENTION: &str = "[Image #";
+const IMAGE_FORMATS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+
+/// Each `[Image #N]` in `line`, as char indices and its number.
+fn image_mentions(line: &str) -> Vec<(std::ops::Range<usize>, u32)> {
+    line.match_indices(IMAGE_MENTION)
+        .filter_map(|(at, _)| {
+            let rest = &line[at + IMAGE_MENTION.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let number = rest[..digits].parse().ok()?;
+            rest[digits..].starts_with(']').then(|| {
+                let start = line[..at].chars().count();
+                (start..start + IMAGE_MENTION.len() + digits + 1, number)
+            })
+        })
+        .collect()
+}
+
+fn pasted_image(folder: &Path, number: u32) -> Option<PathBuf> {
+    IMAGE_FORMATS
+        .iter()
+        .map(|format| folder.join(format!("{number}.{format}")))
+        .find(|path| path.is_file())
+}
+
+/// The images pasted into the conversation a Claude Code process record
+/// (`sessions/<pid>.json`) names: `<scratch>/<project>/<conversation>/images`.
+pub(crate) fn claude_images(record: &[u8], scratch: &Path) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_slice(record).ok()?;
+    let id = value["sessionId"].as_str()?;
+    let valid = !id.is_empty() && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-');
+    if !valid {
+        return None;
+    }
+    std::fs::read_dir(scratch)
+        .ok()?
+        .flatten()
+        .map(|project| project.path().join(id).join("images"))
+        .find(|folder| folder.is_dir())
 }
 
 fn visible(frame: &Frame, row: usize) -> Vec<(usize, String)> {
@@ -548,7 +611,7 @@ mod tests {
         // The address must cross the wrap, so the cells asserted below sit on both rows.
         engine.apply(&Event::Output(b"see https://a.io/x ok".to_vec()))?;
         let frame = Frame::capture(&engine)?;
-        let line = line(&frame, 1, None);
+        let line = line(&frame, 1, None, || None);
         assert_eq!((line.first, line.last), (0, 1));
         assert!(line.covers(0) && !line.covers(2));
         let link = line.at(1, 2).expect("the address spans the wrap");
@@ -572,7 +635,7 @@ mod tests {
         let output = format!("- {head}\r\n  {tail}\r\nnext");
         engine.apply(&Event::Output(output.into_bytes()))?;
         let frame = Frame::capture(&engine)?;
-        let first = line(&frame, 0, None);
+        let first = line(&frame, 0, None, || None);
         let link = first.at(0, 2).expect("the cut path opens");
         assert_eq!(
             link.target,
@@ -583,8 +646,45 @@ mod tests {
             }
         );
         assert_eq!(first.at(1, 2), Some(link.clone()));
-        assert_eq!(line(&frame, 1, None).at(1, 8), Some(link));
+        assert_eq!(line(&frame, 1, None, || None).at(1, 8), Some(link));
         assert!(!first.covers(2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pasted_image_opens_from_its_mention() -> anyhow::Result<()> {
+        use crate::terminal::{Event, Size};
+        let scratch = tempfile::tempdir()?;
+        let images = scratch.path().join("-home-a-web/c-9/images");
+        std::fs::create_dir_all(&images)?;
+        std::fs::create_dir_all(scratch.path().join("-home-a-api"))?;
+        std::fs::write(images.join("11.png"), "")?;
+        let record = |id: &str| serde_json::json!({"pid": 7, "sessionId": id}).to_string();
+        let folder = claude_images(record("c-9").as_bytes(), scratch.path());
+        assert_eq!(folder.as_deref(), Some(images.as_path()));
+        let lookup = |id: &str| claude_images(record(id).as_bytes(), scratch.path());
+        assert_eq!(lookup("c-8"), None);
+        assert_eq!(lookup("../c-9"), None);
+
+        let mut engine = crate::terminal::Engine::new(Size::new(40, 2)?)?;
+        engine.apply(&Event::Output(
+            b"  [Image #11] [Image #12] [Image #x]".to_vec(),
+        ))?;
+        let frame = Frame::capture(&engine)?;
+        let line = line(&frame, 0, None, || folder.clone());
+        let link = line.at(0, 6).expect("image 11 is on disk");
+        assert_eq!(link.cells.first(), Some(&(0, 2)));
+        assert_eq!(link.cells.last(), Some(&(0, 12)));
+        assert_eq!(
+            link.target,
+            Target::File {
+                path: images.join("11.png"),
+                line: None,
+                column: None
+            }
+        );
+        assert_eq!(line.at(0, 16), None);
+        assert_eq!(line.at(0, 30), None);
         Ok(())
     }
 

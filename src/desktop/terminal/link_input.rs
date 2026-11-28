@@ -12,8 +12,9 @@ use crate::desktop::ui::{
 use gpui::{AnyElement, anchored, deferred};
 
 impl TerminalView {
-    pub(crate) fn set_cwd(&mut self, cwd: PathBuf) {
+    pub(crate) fn set_session(&mut self, cwd: PathBuf, pid: Option<u32>) {
         self.cwd = Some(cwd);
+        self.pid = pid;
         self.forget_links();
     }
 
@@ -21,6 +22,37 @@ impl TerminalView {
     pub(crate) fn forget_links(&mut self) {
         self.link_cell = None;
         self.link_line = None;
+    }
+
+    /// The images pasted into the Claude Code conversation in front in this
+    /// pane, from the record Claude keeps per process; reread only when
+    /// that record changes.
+    fn pasted_images(&mut self) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let leader = crate::desktop::workspace::foreground_leader(self.pid?)?;
+        let cmdline = std::fs::read(format!("/proc/{leader}/cmdline")).ok()?;
+        if limora_core::agents::program_name(&cmdline).as_deref() != Some("claude") {
+            return None;
+        }
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))?;
+        let record = config.join("sessions").join(format!("{leader}.json"));
+        let modified = std::fs::metadata(&record)
+            .and_then(|meta| meta.modified())
+            .ok();
+        if let Some((seen, folder)) = &self.pasted
+            && *seen == (leader, modified)
+        {
+            return folder.clone();
+        }
+        let uid = std::fs::metadata(format!("/proc/{leader}")).ok()?.uid();
+        let scratch = std::env::temp_dir().join(format!("claude-{uid}"));
+        let folder = std::fs::read(&record)
+            .ok()
+            .and_then(|bytes| links::claude_images(&bytes, &scratch));
+        self.pasted = Some(((leader, modified), folder.clone()));
+        folder
     }
 
     /// The link at a window point, if links are on. The answer for the
@@ -47,7 +79,9 @@ impl TerminalView {
             {
                 let reported = self.client.view().directory.clone();
                 let cwd = reported.or_else(|| self.cwd.clone());
-                self.link_line = Some(links::line(&frame, at.row, cwd.as_deref()));
+                self.link_line = Some(links::line(&frame, at.row, cwd.as_deref(), || {
+                    self.pasted_images()
+                }));
             }
             link = self
                 .link_line
