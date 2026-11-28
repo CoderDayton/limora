@@ -26,7 +26,7 @@ impl TerminalView {
 
     /// The images pasted into the Claude Code conversation in front in this
     /// pane, from the record Claude keeps per process; reread only when
-    /// that record changes.
+    /// that record changes or no folder was found yet.
     fn pasted_images(&mut self) -> Option<PathBuf> {
         use std::os::unix::fs::MetadataExt;
         let leader = crate::desktop::workspace::foreground_leader(self.pid?)?;
@@ -34,20 +34,21 @@ impl TerminalView {
         if limora_core::agents::program_name(&cmdline).as_deref() != Some("claude") {
             return None;
         }
-        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))?;
+        let environ = std::fs::read(format!("/proc/{leader}/environ")).unwrap_or_default();
+        let var = |name: &str| links::environ_path(&environ, name, std::env::var_os(name));
+        let config = var("CLAUDE_CONFIG_DIR").or_else(|| Some(var("HOME")?.join(".claude")))?;
         let record = config.join("sessions").join(format!("{leader}.json"));
         let modified = std::fs::metadata(&record)
             .and_then(|meta| meta.modified())
             .ok();
-        if let Some((seen, folder)) = &self.pasted
+        if let Some((seen, Some(folder))) = &self.pasted
             && *seen == (leader, modified)
         {
-            return folder.clone();
+            return Some(folder.clone());
         }
         let uid = std::fs::metadata(format!("/proc/{leader}")).ok()?.uid();
-        let scratch = std::env::temp_dir().join(format!("claude-{uid}"));
+        let tmp = var("TMPDIR").unwrap_or_else(|| PathBuf::from("/tmp"));
+        let scratch = tmp.join(format!("claude-{uid}"));
         let folder = std::fs::read(&record)
             .ok()
             .and_then(|bytes| links::claude_images(&bytes, &scratch));

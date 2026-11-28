@@ -223,6 +223,22 @@ pub(crate) fn claude_images(record: &[u8], scratch: &Path) -> Option<PathBuf> {
         .find(|folder| folder.is_dir())
 }
 
+pub(crate) fn environ_path(
+    environ: &[u8],
+    name: &str,
+    fallback: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let prefix = format!("{name}=");
+    environ
+        .split(|&byte| byte == 0)
+        .find_map(|entry| entry.strip_prefix(prefix.as_bytes()))
+        .map(|value| std::ffi::OsStr::from_bytes(value).to_os_string())
+        .or(fallback)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 fn visible(frame: &Frame, row: usize) -> Vec<(usize, String)> {
     frame.cells.get(row).map_or_else(Vec::new, |line| {
         line.iter()
@@ -686,6 +702,17 @@ mod tests {
         assert_eq!(line.at(0, 16), None);
         assert_eq!(line.at(0, 30), None);
         Ok(())
+    }
+
+    #[test]
+    fn the_process_environment_wins_over_the_fallback() {
+        let environ = b"HOME=/home/a\0TMPDIR=\0CLAUDE_CONFIG_DIR_X=/no\0";
+        let fallback = || Some(std::ffi::OsString::from("/fallback"));
+        let path = |name| environ_path(environ, name, fallback());
+        assert_eq!(path("HOME"), Some(PathBuf::from("/home/a")));
+        assert_eq!(path("CLAUDE_CONFIG_DIR"), Some(PathBuf::from("/fallback")));
+        assert_eq!(path("TMPDIR"), None);
+        assert_eq!(environ_path(b"", "HOME", None), None);
     }
 
     fn kinds(line: &str) -> Vec<(usize, usize, Kind)> {
