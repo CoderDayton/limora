@@ -219,7 +219,7 @@ pub struct CodeEditor {
     pub(crate) completion_start: usize,
     pub(crate) hover: hover::Tracker,
     pub(crate) locations: Option<super::navigate::Locations>,
-    pub(crate) context_menu: Option<Point<Pixels>>,
+    pub(crate) context_menu: Option<super::context_menu::ContextMenu>,
     pub(crate) link: Option<Range<usize>>,
     link_finder: Option<LinkFinder>,
     /// Language server tasks; reconnecting drops them all.
