@@ -47,10 +47,12 @@ pub(super) fn above(spot: &Spot, popup: impl IntoElement, window: &Window) -> An
 }
 
 fn chip_above(spot: &Spot, popup: impl IntoElement, width: f32, window: &Window) -> AnyElement {
-    let room = window.viewport_size().width - zpx(width + 8.).to_pixels(window.rem_size());
+    let width = zpx(width).to_pixels(window.rem_size());
+    let room = window.viewport_size().width - width - gpui::px(8.);
+    let left = spot.get().center().x - width / 2.;
     div()
         .absolute()
-        .left(spot.get().left().min(room).max(gpui::px(8.)))
+        .left(left.min(room).max(gpui::px(8.)))
         .bottom(zpx(size::FOOTER + 4.))
         .child(popup)
         .into_any_element()
