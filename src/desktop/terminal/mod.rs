@@ -494,6 +494,10 @@ impl TerminalView {
         self.send_with(move |_| Ok(bytes), cx);
     }
 
+    pub(crate) fn press_enter(&mut self) {
+        let _ = self.client.attempt(|mirror| mirror.send(b"\r".to_vec()));
+    }
+
     /// Send the latest pointer motion. It neither clears the selection nor
     /// shows the cursor, as typing does.
     fn flush_motion(&mut self) {

@@ -344,6 +344,8 @@ pub mod icon {
     pub const WINDOW_RESTORE: &str = "hugeicons/change-screen-mode.svg";
     pub const SPINNER: &str = "ui/spinner.svg";
     pub const PIN: &str = "ui/pin.svg";
+    pub const AUTO_APPROVE: &str = "hugeicons/flash.svg";
+    pub const ASK_APPROVE: &str = "hugeicons/shield-01.svg";
     pub const DETACH: &str = "ui/detach.svg";
     /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
     pub const ZOOM_IN: &str = "ui/zoom-in.svg";

@@ -245,6 +245,7 @@ pub(super) struct Shell {
     pub(crate) _persist: [Subscription; 3],
     /// Per session, the newest finished agent report the user has seen.
     pub(crate) seen: HashMap<String, u64>,
+    pub(crate) approve: HashMap<String, bool>,
     /// Panes whose bell rang while the user was looking elsewhere.
     pub(crate) rang: std::collections::HashSet<String>,
     pub(crate) chimed: HashMap<String, std::time::Instant>,
@@ -460,6 +461,7 @@ impl Shell {
             save_pending: false,
             _persist: persist,
             seen: saved.seen.into_iter().collect(),
+            approve: saved.approve.into_iter().collect(),
             rang: Default::default(),
             chimed: Default::default(),
             notices: Default::default(),
@@ -535,6 +537,7 @@ impl Shell {
             unfolded: self.unfolded.iter().cloned().collect(),
             folded: self.folded.iter().cloned().collect(),
             seen: self.seen.clone().into_iter().collect(),
+            approve: self.approve.clone().into_iter().collect(),
             agent: self.last_agent.clone(),
             other: self.state_other.clone(),
         }
@@ -682,17 +685,7 @@ impl Shell {
                 pane.revealed = revealed;
                 cx.notify();
             }
-            let records = terminal.read(cx).agent_status();
-            if let Some(pane) = this.panes.get_mut(&key)
-                && pane.status != *records
-            {
-                let alert = agents::alert(&pane.status, records, pane.opened);
-                pane.status = records.clone();
-                if let Some(alert) = alert {
-                    this.announce(alert, &key, window, cx);
-                }
-                cx.notify();
-            }
+            this.follow_agent(&key, &terminal, window, cx);
             if this.terminal.as_ref() != Some(&terminal) {
                 // A split's other panes still name their headers.
                 this.note_title(&key, &terminal, cx);

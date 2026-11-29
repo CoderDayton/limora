@@ -1371,6 +1371,16 @@ pub(crate) const CATEGORIES: &[Category] = &[
                 ],
             ),
             group(
+                "Permissions",
+                "",
+                &[toggle(
+                    "agents.approve",
+                    "Approve permission requests",
+                    "Presses Enter when an agent asks for permission, which picks its highlighted choice (Yes in Claude Code and Codex). A tab's right-click menu turns this on or off for its session.",
+                    false,
+                )],
+            ),
+            group(
                 "After a restart",
                 "",
                 &[toggle(

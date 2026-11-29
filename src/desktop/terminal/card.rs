@@ -170,6 +170,7 @@ impl Shell {
             .when(active, connected)
             .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
             .child(self.tab_name(&selector, active, cx))
+            .children(self.approve_mark(&selector))
             .when(count > 1, |tab| tab.child(count_badge(count, None)))
             .child(self.tab_slot(index, active, &id, cx));
         let element = if pinned {

@@ -5,7 +5,7 @@ use crate::desktop::{
     tabs,
     terminal::PaneCommand,
     ui::{
-        components::{Tooltip, glyph, menu, menu_item, menu_separator, zpx},
+        components::{Menu, Tooltip, glyph, menu, menu_item, menu_separator, zpx},
         theme::{color, icon, size, space, token},
     },
 };
@@ -43,9 +43,6 @@ impl Shell {
         let others = closable(&strip);
         let right = place.map_or_else(Vec::new, |place| closable(&strip[place + 1..]));
         let focus = current.map(|tab| tab.focus.clone());
-        let renamable = focus
-            .as_ref()
-            .is_some_and(|focus| self.snapshot.session(focus).is_some());
         let split = |id: &'static str, glyph, label, stacked| {
             let focus = focus.clone();
             menu_item(id, glyph, label, false).on_click(cx.listener(
@@ -71,7 +68,7 @@ impl Shell {
                     cx.notify();
                 }))
         };
-        menu("tab-menu", MENU_WIDTH)
+        let menu = menu("tab-menu", MENU_WIDTH)
             .child(split(
                 "tab-split-right",
                 icon::SPLIT_RIGHT,
@@ -97,27 +94,47 @@ impl Shell {
                     tabs::set_pinned(&mut this.tabs, tab, !pinned);
                     cx.notify();
                 })),
-            )
-            .when(renamable, |menu| {
-                let focus = focus.clone();
-                menu.child(
-                    menu_item("tab-rename", icon::PENCIL, "Rename", false).on_click(cx.listener(
-                        move |this, _, window: &mut Window, cx| {
-                            this.tab_menu = None;
-                            if let Some(focus) = &focus {
-                                this.rename_selector(focus, window, cx);
-                            }
-                            cx.notify();
-                        },
-                    )),
-                )
-            })
+            );
+        self.session_items(menu, focus, cx)
             .child(menu_separator())
             .child(close("tab-close", "Close", vec![tab]))
             .child(close("tab-close-others", "Close others", others))
             .child(close("tab-close-right", "Close to the right", right))
             .child(menu_separator())
             .child(self.colour_row(tab, chosen, cx))
+    }
+
+    fn session_items(&self, menu: Menu, focus: Option<String>, cx: &Context<Self>) -> Menu {
+        let Some(focus) = focus.filter(|focus| self.snapshot.session(focus).is_some()) else {
+            return menu;
+        };
+        let approving = self.approves(&focus);
+        let rename = focus.clone();
+        menu.child(
+            menu_item("tab-rename", icon::PENCIL, "Rename", false).on_click(cx.listener(
+                move |this, _, window: &mut Window, cx| {
+                    this.tab_menu = None;
+                    this.rename_selector(&rename, window, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            menu_item(
+                "tab-approve",
+                icon::AGENT,
+                if approving {
+                    "Stop auto-approving permissions"
+                } else {
+                    "Auto-approve permissions"
+                },
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tab_menu = None;
+                this.flip_approve(&focus, cx);
+            })),
+        )
     }
 
     /// "Tab colour" and a swatch per colour, the first clearing it.

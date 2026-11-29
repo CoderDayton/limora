@@ -54,6 +54,7 @@ pub(crate) struct State {
     /// Per session, the newest finished agent report the user has seen
     /// (Unix milliseconds); a newer one is unread.
     pub seen: BTreeMap<String, u64>,
+    pub approve: BTreeMap<String, bool>,
     pub agent: Option<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -80,6 +81,7 @@ impl Default for State {
             unfolded: BTreeSet::new(),
             folded: BTreeSet::new(),
             seen: BTreeMap::new(),
+            approve: BTreeMap::new(),
             agent: None,
             other: Map::new(),
         }
@@ -218,6 +220,7 @@ pub(crate) fn prune(state: &mut State, root: &Path, keep: &str) {
     state.maximized = state.maximized.take().filter(|pane| exists(pane));
     state.closed.retain(|pane| recorded(root, pane));
     state.seen.retain(|pane, _| exists(pane));
+    state.approve.retain(|pane, _| recorded(root, pane));
 }
 
 /// Whether `pane` names a recording folder directly under `root`.

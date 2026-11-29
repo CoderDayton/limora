@@ -8,12 +8,19 @@ use crate::{
     desktop::{
         platform::sound::{self, Sound},
         shell::Shell,
-        ui::{components::Mood, theme::token::Tone},
+        terminal::TerminalView,
+        ui::{
+            components::{Mood, Tooltip, glyph},
+            theme::{icon, size, token, token::Tone},
+        },
         workspace::Session,
     },
-    terminal::status::{Kind, Records, State},
+    terminal::status::{Kind, Record, Records, State},
 };
-use gpui::{App, Context, Hsla, Window};
+use gpui::{
+    App, Context, Div, Entity, Hsla, InteractiveElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, div,
+};
 use std::time::Instant;
 
 /// A session's agent as the chrome shows it: its most urgent record.
@@ -198,23 +205,134 @@ impl Notices {
     }
 }
 
-pub(super) fn alert(old: &Records, new: &Records, since: u64) -> Option<Sound> {
-    let blocked = new.iter().any(|(id, record)| {
+fn newly_blocked<'a>(
+    old: &'a Records,
+    new: &'a Records,
+    since: u64,
+) -> impl Iterator<Item = (&'a str, &'a Record)> {
+    new.iter().filter(move |(id, record)| {
         record.state == State::Blocked
             && record.at > since
             && old
                 .iter()
-                .find(|(was, _)| *was == id)
+                .find(|(was, _)| was == id)
                 .is_none_or(|(_, before)| before.state != State::Blocked || before.at != record.at)
-    });
-    if blocked {
+    })
+}
+
+pub(super) fn alert(old: &Records, new: &Records, since: u64) -> Option<Sound> {
+    if newly_blocked(old, new, since).next().is_some() {
         return Some(Sound::Attention);
     }
     let finished = new.finished_at().filter(|&at| at > since);
     (finished > old.finished_at()).then_some(Sound::Done)
 }
 
+pub(super) fn permission_ask(old: &Records, new: &Records, since: u64) -> Option<(String, u64)> {
+    newly_blocked(old, new, since)
+        .find(|(_, record)| record.kind == Some(Kind::Permission))
+        .map(|(id, record)| (id.to_owned(), record.at))
+}
+
+const APPROVE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+
 impl Shell {
+    pub(crate) fn approves(&self, selector: &str) -> bool {
+        self.approve
+            .get(selector)
+            .copied()
+            .unwrap_or_else(|| self.settings.flag("agents.approve"))
+    }
+
+    pub(crate) fn approve_mark(&self, selector: &str) -> Option<Stateful<Div>> {
+        self.snapshot.session(selector)?;
+        let on = self.approves(selector);
+        if on == self.settings.flag("agents.approve") {
+            return None;
+        }
+        let (path, tint, tip) = if on {
+            (
+                icon::AUTO_APPROVE,
+                token::text_secondary(),
+                "Auto-approving permissions",
+            )
+        } else {
+            (
+                icon::ASK_APPROVE,
+                token::text_muted(),
+                "Asks before approving permissions",
+            )
+        };
+        Some(
+            div()
+                .id(SharedString::from(format!("approve-{selector}")))
+                .flex_none()
+                .child(glyph(path, size::ICON_SMALL, tint))
+                .tooltip(Tooltip::build(tip.into(), None)),
+        )
+    }
+
+    pub(crate) fn flip_approve(&mut self, selector: &str, cx: &mut Context<Self>) {
+        let on = !self.approves(selector);
+        if on == self.settings.flag("agents.approve") {
+            self.approve.remove(selector);
+        } else {
+            self.approve.insert(selector.to_owned(), on);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn follow_agent(
+        &mut self,
+        key: &str,
+        terminal: &Entity<TerminalView>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let records = terminal.read(cx).agent_status();
+        let Some(pane) = self
+            .panes
+            .get_mut(key)
+            .filter(|pane| pane.status != *records)
+        else {
+            return;
+        };
+        let alert = alert(&pane.status, records, pane.opened);
+        let ask = permission_ask(&pane.status, records, pane.opened);
+        pane.status = records.clone();
+        match (ask.filter(|_| self.approves(key)), alert) {
+            (Some(ask), _) => self.approve_soon(key, ask, window, cx),
+            (None, Some(alert)) => self.announce(alert, key, window, cx),
+            (None, None) => {}
+        }
+        cx.notify();
+    }
+
+    fn approve_soon(
+        &mut self,
+        selector: &str,
+        ask: (String, u64),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selector = selector.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(APPROVE_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(view) = this.panes.get(&selector).map(|pane| pane.view.clone()) else {
+                    return;
+                };
+                let waiting = view.read(cx).agent_status().iter().any(|(id, record)| {
+                    id == ask.0 && record.at == ask.1 && record.state == State::Blocked
+                });
+                if waiting && this.approves(&selector) {
+                    view.update(cx, |view, _| view.press_enter());
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Chime and notify for `alert` in `selector`'s pane, as the Agents
     /// settings say. Nothing while the user is already looking at that
     /// pane, unless they asked for it.
@@ -465,6 +583,39 @@ mod tests {
         // A result from before the pane opened is old news.
         assert_eq!(alert(&none, &done, 50), None);
         assert_eq!(alert(&none, &blocked, 50), None);
+    }
+
+    #[test]
+    fn only_a_new_permission_request_is_approved() {
+        let asking = |kind, at| -> Records {
+            serde_json::from_value(serde_json::json!({ "": Record {
+                state: State::Blocked, kind: Some(kind), progress: None, app: None,
+                title: None, msg: None, ended_turn: false, at,
+            } }))
+            .unwrap()
+        };
+        let working = records(State::Working, 20);
+        let permission = asking(Kind::Permission, 30);
+        assert_eq!(
+            permission_ask(&working, &permission, 0),
+            Some((String::new(), 30))
+        );
+        assert_eq!(permission_ask(&permission, &permission, 0), None);
+        assert_eq!(
+            permission_ask(&working, &asking(Kind::Question, 30), 0),
+            None
+        );
+        assert_eq!(permission_ask(&working, &asking(Kind::Auth, 30), 0), None);
+        assert_eq!(
+            permission_ask(&working, &records(State::Blocked, 30), 0),
+            None
+        );
+        assert_eq!(permission_ask(&Records::default(), &permission, 50), None);
+        let again = asking(Kind::Permission, 40);
+        assert_eq!(
+            permission_ask(&permission, &again, 0),
+            Some((String::new(), 40))
+        );
     }
 
     #[test]
