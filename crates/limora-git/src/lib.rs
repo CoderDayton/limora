@@ -1,4 +1,5 @@
 pub mod branch;
+pub mod changes;
 mod cli;
 mod delta;
 pub mod diff;

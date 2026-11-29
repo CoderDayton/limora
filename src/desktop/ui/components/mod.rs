@@ -54,8 +54,8 @@ pub(crate) use keys::{key, keyed};
 pub(crate) use label::{group_header, label};
 pub(crate) use list_row::list_row;
 pub(crate) use menu::{
-    dismiss_layer, dropdown, menu, menu_at, menu_command, menu_item, menu_option, menu_separator,
-    more_menu,
+    Menu, dismiss_layer, dropdown, menu, menu_at, menu_command, menu_item, menu_option,
+    menu_separator, more_menu,
 };
 pub(crate) use meta::{meta, meta_style, meta_wrapped};
 pub(crate) use meter::meter;

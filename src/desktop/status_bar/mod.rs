@@ -1,8 +1,10 @@
 //! The window-wide status bar, fixed along the bottom edge under every card.
 mod branch;
+mod changes;
 mod server;
 
 pub(crate) use branch::BranchMenu;
+pub(crate) use changes::{ChangeAction, ChangesMenu};
 
 use super::agents::AgentSummary;
 use crate::desktop::{
@@ -93,6 +95,7 @@ impl Shell {
         self.usage_open = false;
         self.server_open = false;
         self.branch_menu = None;
+        self.changes_menu = None;
     }
 
     pub(super) fn menu_opened_at(&self, pressed: gpui::Point<gpui::Pixels>) -> bool {
@@ -134,18 +137,23 @@ impl Shell {
         if !show("status.changed") {
             return Some(group);
         }
-        Some(self.git_marks(group, git))
+        let quiet =
+            git.ahead + git.behind + git.files + git.stashes + self.snapshot.git.conflicted == 0;
+        if quiet {
+            return Some(group);
+        }
+        let marks = self.git_marks(git);
+        Some(group.child(self.changes_item(marks, cx)))
     }
 
-    fn git_marks(&self, group: Div, git: &SpaceGit) -> Div {
+    fn git_marks(&self, git: &SpaceGit) -> Div {
         let files = &self.snapshot.git;
         let upstream = [
             mark("⇡", git.ahead, token::text_muted()),
             mark("⇣", git.behind, token::text_muted()),
             mark("~", git.files, Tone::Warm.solid()),
         ];
-        let marks = status_item(token::text_muted())
-            .px(zpx(space::S6))
+        status_item(token::text_muted())
             .children(upstream.into_iter().flatten())
             .when(git.files > 0, |marks| {
                 marks
@@ -175,8 +183,7 @@ impl Shell {
                         .child(glyph(icon::STASH, size::ICON_SMALL, token::text_muted()))
                         .child(git.stashes.to_string()),
                 )
-            });
-        group.child(marks)
+            })
     }
 
     fn agents_item(&self, cx: &mut Context<Self>) -> AnyElement {

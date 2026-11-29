@@ -362,7 +362,7 @@ impl Shell {
     }
 }
 
-fn error_note(error: String) -> Div {
+pub(super) fn error_note(error: String) -> Div {
     div()
         .px(zpx(space::S12))
         .py(zpx(space::S10))
