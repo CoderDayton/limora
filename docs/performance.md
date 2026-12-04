@@ -155,6 +155,19 @@ What the coordinator does now, on Linux with glibc: it encodes each event's wire
 
 The peak is still about 26,000 KiB above the 64-viewer baseline. What holds it was not isolated; a viewer that trails the shared queue still encodes the events it reads from the journal itself, which the 16 stalled viewers do, but that was not measured separately.
 
+## Window memory across git refreshes
+
+Every git status pass reads each file that gix cannot prove unchanged. In a submodule with `* text=auto` whose index was written in the same second as its checkout, that is every file, on every refresh. Freeing one large read raises glibc's dynamic mmap threshold, so the next reads of several MiB land in the heap and thread arenas, which keep them. A window left open for a day on a repository with a Vulkan-Headers submodule held 1.8 GiB, mostly copies of those files.
+
+The window now fixes glibc's mmap threshold at 128 KiB at start, so large buffers are mapped and returned when freed. Release window on Xvfb, a fixture repository with a 62 MiB `text=auto` submodule, 30 refreshes 1.5 s apart, one run each:
+
+| Window RSS | Before | After |
+| --- | --- | --- |
+| 10 s after start | 399 MiB | 283 MiB |
+| After 30 refreshes | 801 MiB (565 MiB anonymous) | 287 MiB (69 MiB anonymous) |
+
+The status pass still reads the submodule's files each time, about 41 MiB per refresh in that repository.
+
 ## Limits that remain
 
 - The 0.92 s burst moved 522 events of up to 64 KiB, so the figure measures a short run on a fast path; a longer burst was not measured.
