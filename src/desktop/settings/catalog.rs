@@ -923,7 +923,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
                             ("hidden", "Hidden"),
                         ],
                     ),
-                    toggle("panes.spinner", "Spinner while an agent works", "", true),
+                    toggle(
+                        "panes.spinner",
+                        "Pulse the outline while an agent works",
+                        "",
+                        true,
+                    ),
                     toggle("panes.lift", "Lift panes while dragging", "", true),
                     toggle(
                         "panes.edge_split",

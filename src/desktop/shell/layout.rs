@@ -171,6 +171,7 @@ impl Render for Shell {
             self.tab_drop = None;
         }
         self.spinners.begin();
+        self.pulses.begin();
         self.glows.begin();
         self.agent_marks.begin();
         let shell = div()
@@ -288,6 +289,7 @@ impl Render for Shell {
                     .map(|dialog| deferred(dialog).with_priority(3)),
             );
         self.spinners.end();
+        self.pulses.end();
         self.glows.end();
         self.agent_marks.end();
         shell

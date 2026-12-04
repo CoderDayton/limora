@@ -66,6 +66,10 @@ impl Agent {
         self.state == State::Working && !self.unread
     }
 
+    pub fn blocked(&self) -> bool {
+        self.state == State::Blocked
+    }
+
     /// Whether the user should look: blocked, or an unread result.
     pub fn wants_you(&self) -> bool {
         self.rank() >= 3

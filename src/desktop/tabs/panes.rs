@@ -8,11 +8,10 @@ use crate::desktop::{
         Shell,
         format::{program_badge, state_tint},
     },
-    sidebar::row_hover_listener,
     tabs,
     terminal::PaneCommand,
     ui::{
-        components::{SNAPPY, WORKING, dot, glyph, key, keyed, line, status_badge, zpx},
+        components::{SNAPPY, dot, glyph, key, keyed, line, status_badge, zpx},
         paths,
         theme::{
             self, icon, radius, size, space,
@@ -31,11 +30,13 @@ use gpui::{
 
 /// Space around and between panes.
 const INSET: f32 = 3.;
-const HEADER: f32 = 34.;
+const HEADER: f32 = 32.;
+/// The dark frame between a pane's outline and its screen.
+const BEZEL: f32 = 4.;
 /// The side of a header button.
 const HEAD_BUTTON: f32 = 26.;
-/// The width the four header buttons take with their gaps and padding.
-const HEAD_BUTTONS: f32 = 6. + 4. * HEAD_BUTTON + 3. * 4.;
+/// How long one breath of the outline takes, working and blocked.
+const BREATH: (u32, u32) = (2400, 1200);
 /// The scroll bar under scrolling panes: its row's height.
 const BAR: f32 = 16.;
 
@@ -514,15 +515,37 @@ impl Shell {
             .p(zpx(2. * self.inset()))
             .flex()
             .child(
-                pane_frame(focused)
-                    .relative()
-                    .child(pane)
+                pane_frame(false)
+                    .child(self.screen().child(pane))
                     .when(focused, |frame| frame.child(focus_ring())),
             )
     }
 
-    /// One pane: its header over its terminal, outlined in the accent while
-    /// focused. A pane being dragged over shows where a drop lands.
+    /// The inner surface of a pane, inside its bezel.
+    fn screen(&self) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .rounded(zpx(radius::MD))
+            .bg(self.center_fill())
+    }
+
+    /// The colour and pace a pane's outline breathes at, while its agent
+    /// works or waits on the user.
+    fn pulse(&self, selector: &str, cx: &mut Context<Self>) -> Option<(Hsla, u32)> {
+        let (_, session) = self.snapshot.session(selector)?;
+        let agent = self.agent(session, cx)?;
+        if agent.blocked() {
+            return Some((Tone::Danger.solid(), BREATH.1));
+        }
+        (agent.working() && self.settings.flag("panes.spinner"))
+            .then(|| (Tone::Warm.solid(), BREATH.0))
+    }
+
+    /// One pane: its header over its screen, outlined in the accent while
+    /// focused, or breathing while its agent works or waits. A pane being
+    /// dragged over shows where a drop lands.
     fn pane_cell(&self, selector: &str, cx: &mut Context<Self>) -> Div {
         let focused = selector == self.focus;
         let view: Option<gpui::AnyView> = match self.panes.get(selector) {
@@ -536,16 +559,19 @@ impl Shell {
             .is_some_and(|drop| drop.target == selector && drop.zone == DropZone::Swap)
             && cx.has_active_drag();
         let (target, dropped_on) = (selector.to_owned(), selector.to_owned());
+        let pulse = self.pulse(selector, cx);
+        let ring = focused && pulse.is_none();
+        let pulse = pulse.map(|props| self.pulses.get(key("pane-pulse", selector), props, cx));
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
-            pane_frame(focused)
+            pane_frame(pulse.is_some())
                 .id(keyed("pane", selector))
-                .relative()
                 .when(self.settings.text("panes.header") != "hidden", |cell| {
                     cell.child(self.pane_header(selector, focused, cx))
                 })
-                .child(div().flex_1().min_h_0().children(view))
+                .child(self.screen().children(view))
                 .when(swap, |cell| cell.child(drop_mark()))
-                .when(focused, |cell| cell.child(focus_ring()))
+                .when(ring, |cell| cell.child(focus_ring()))
+                .children(pulse)
                 .on_drag_move(cx.listener(move |this, event, window, cx| {
                     this.drag_over_pane(&target, event, window, cx)
                 }))
@@ -573,18 +599,20 @@ impl Shell {
         };
         let view = self.panes.get(selector).map(|pane| pane.view.clone());
         let doc = self.editors.get(selector).map(|tab| tab.view.clone());
-        let working = session
-            .and_then(|session| self.agent(session, cx))
-            .is_some_and(|agent| agent.working());
         // Only an agent that wants the user gets a pill.
         let notice = session
             .and_then(|session| self.agent(session, cx))
             .filter(|agent| agent.wants_you())
-            .and_then(|agent| agent.tint().map(|tint| (capital(&agent.label()), tint)));
+            .and_then(|agent| {
+                let tint = match agent.blocked() {
+                    true => Some(Tone::Danger.solid()),
+                    false => agent.tint(),
+                };
+                tint.map(|tint| (capital(&agent.label()), tint))
+            });
         let group = SharedString::from(format!("pane-head-{selector}"));
         let shows = self.settings.text("panes.header");
         let (show_title, show_folder) = (shows != "folder", shows != "program");
-        let working = working && self.settings.flag("panes.spinner");
         let lift = self.settings.flag("panes.lift");
         div()
             .id(group.clone())
@@ -592,13 +620,11 @@ impl Shell {
             .relative()
             .h(zpx(HEADER))
             .flex_none()
-            .pl(zpx(space::S10))
+            .pl(zpx(space::S8))
             .pr(zpx(space::S4))
             .flex()
             .items_center()
             .gap(zpx(space::S8))
-            .border_b(line())
-            .border_color(token::border_subtle())
             .cursor_grab()
             .text_size(zpx(size::LABEL))
             .children(session.map(|session| program_badge(session, 14.)))
@@ -628,9 +654,10 @@ impl Shell {
                         .map(|(cwd, _)| places(cwd))
                         .unwrap_or_default(),
                 };
-                head.child(fitted(folder, token::text_muted().opacity(0.75)))
+                head.child(sized_path(folder, token::text_muted().opacity(0.75)))
             })
-            .when(!show_folder, |head| head.child(div().flex_1()))
+            .children(notice.map(|(label, tint)| status_badge(label, tint)))
+            .child(div().flex_1())
             .when_some(
                 session.filter(|s| s.state != State::Live),
                 |head, session| head.child(dot(state_tint(session.state))),
@@ -640,46 +667,6 @@ impl Shell {
                     .opacity(0.)
                     .group_hover(group.clone(), |buttons| buttons.opacity(1.)),
             )
-            .on_hover(row_hover_listener(group.clone(), cx))
-            // What the agent is doing, last so it draws over the buttons'
-            // fade. It steps left of the buttons while the pointer is on the
-            // header. The spinner's box is a header button's, which rests it
-            // where the close button shows.
-            .when(working || notice.is_some(), |head| {
-                let over = self.row_hover.as_ref() == Some(&group);
-                head.child(
-                    div()
-                        .relative()
-                        .h(zpx(HEAD_BUTTON))
-                        .flex_none()
-                        .pl(zpx(space::S6))
-                        .when(!working, |status| status.pr(zpx(5.)))
-                        .flex()
-                        .items_center()
-                        .gap(zpx(space::S4))
-                        .bg(self.center_fill())
-                        .children(notice.map(|(label, tint)| status_badge(label, tint)))
-                        .when(working, |status| {
-                            status.child(
-                                div()
-                                    .size(zpx(HEAD_BUTTON))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(self.spinners.get(
-                                        key("pane-working", selector),
-                                        (WORKING, Tone::Warm.solid()),
-                                        cx,
-                                    )),
-                            )
-                        })
-                        .with_spring(
-                            keyed("working-slide", selector),
-                            SpringAnimation::new(SNAPPY).to(over),
-                            |status, phase| status.right(zpx(HEAD_BUTTONS * phase.0)),
-                        ),
-                )
-            })
             .on_click(cx.listener(move |this, _, window, cx| this.open(open.clone(), window, cx)))
             .when(self.renaming.is_none(), |head| {
                 head.on_drag(dragged, move |dragged, grab, _, cx| {
@@ -720,8 +707,8 @@ impl Shell {
             .w(zpx(28.))
             .bg(gpui::linear_gradient(
                 90.,
-                gpui::linear_color_stop(self.center_fill().opacity(0.), 0.),
-                gpui::linear_color_stop(self.center_fill(), 1.),
+                gpui::linear_color_stop(token::chrome().opacity(0.), 0.),
+                gpui::linear_color_stop(token::chrome(), 1.),
             ));
         div()
             .absolute()
@@ -729,7 +716,7 @@ impl Shell {
             .bottom_0()
             .right(zpx(4.))
             .pl(zpx(space::S6))
-            .bg(self.center_fill())
+            .bg(token::chrome())
             .flex()
             .items_center()
             .gap(zpx(space::S4))
@@ -961,8 +948,9 @@ impl Shell {
                     .size()?,
             };
             let (width, height) = (f32::from(size.width), f32::from(size.height));
+            let (around, above) = (2. * BEZEL * scale, (HEADER + 2. * BEZEL) * scale);
             (width > 0. && share.w > 0. && share.h > 0.)
-                .then(|| (width / share.w, (height + HEADER * scale) / share.h))
+                .then(|| ((width + around) / share.w, (height + above) / share.h))
         });
         // Nothing measured yet: nothing to judge by.
         let Some((width, height)) = area else {
@@ -1071,19 +1059,51 @@ fn fitted(variants: Vec<SharedString>, tint: gpui::Hsla) -> impl IntoElement {
     .h_full()
 }
 
-/// A pane's rounded outline, in the accent while focused.
-fn pane_frame(focused: bool) -> Div {
+/// The path at the width of its longest form, shortening as room runs out,
+/// so what follows it sits beside it.
+fn sized_path(variants: Vec<SharedString>, tint: Hsla) -> Div {
+    let full = variants.first().cloned().unwrap_or_default();
     div()
+        .relative()
+        .min_w_0()
+        .flex_shrink_1()
+        .h_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .invisible()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(zpx(PATH))
+                .child(full),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .child(fitted(variants, tint)),
+        )
+}
+
+/// A pane's bezel and outline. The outline is left clear while it breathes.
+fn pane_frame(breathing: bool) -> Div {
+    div()
+        .relative()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(zpx(radius::MD))
+        .p(zpx(BEZEL))
+        .bg(token::chrome())
+        .rounded(zpx(radius::XL))
         .border(line())
-        .border_color(if focused {
-            token::focus_ring()
+        .border_color(if breathing {
+            gpui::transparent_black()
         } else {
             token::border()
         })
@@ -1095,7 +1115,7 @@ fn focus_ring() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(radius::MD))
+        .rounded(zpx(radius::XL))
         .border(zpx(1.5))
         .border_color(token::focus_ring())
 }
@@ -1105,7 +1125,7 @@ fn drop_mark() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(radius::MD))
+        .rounded(zpx(radius::XL))
         .bg(Tone::Accent.tint_strong())
         .border(zpx(2.))
         .border_color(token::focus_ring())

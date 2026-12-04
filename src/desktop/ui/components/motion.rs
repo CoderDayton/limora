@@ -1,7 +1,7 @@
 //! Small motions shared by the chrome: springs that settle quickly with a
 //! touch of overshoot, colour blends, and a chevron that turns as it opens.
 use super::zpx;
-use crate::desktop::ui::theme::{self, icon, size};
+use crate::desktop::ui::theme::{self, icon, radius, size};
 use gpui::{
     AnimationExt, App, AppContext, Context, Entity, EntityId, Hsla, IntoElement, ParentElement,
     Render, SpringAnimation, SpringConfig, Styled, Transformation, Window, div, radians, svg,
@@ -10,8 +10,11 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     f32::consts::{FRAC_PI_2, TAU},
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
-    time::Duration,
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 /// Quick and slightly bouncy: hover, press and toggles.
@@ -141,6 +144,59 @@ impl Leaf for Spinner {
         self.tint = tint;
     }
 }
+
+/// A pane outline fading in and out; every pulse shares one clock so panes
+/// breathe together.
+pub(crate) struct Pulse {
+    id: EntityId,
+    tint: Hsla,
+    period: u32,
+}
+
+static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+const PULSE_FLOOR: f32 = 0.22;
+
+fn breath(elapsed_ms: u128, period_ms: u32) -> f32 {
+    let period = u128::from(period_ms.max(1));
+    let turn = (elapsed_ms % period) as f32 / period as f32;
+    PULSE_FLOOR + (1. - PULSE_FLOOR) * (0.5 - 0.5 * (turn * TAU).cos())
+}
+
+impl Leaf for Pulse {
+    type Props = (Hsla, u32);
+
+    fn new((tint, period): Self::Props, cx: &mut Context<Self>) -> Self {
+        let id = cx.entity_id();
+        animate(id, cx);
+        Self { id, tint, period }
+    }
+
+    fn set(&mut self, (tint, period): Self::Props) {
+        self.tint = tint;
+        self.period = period;
+    }
+}
+
+impl Drop for Pulse {
+    fn drop(&mut self) {
+        stop_animating(self.id);
+    }
+}
+
+impl Render for Pulse {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        painted();
+        let alpha = breath(EPOCH.elapsed().as_millis(), self.period);
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(zpx(radius::XL))
+            .border(zpx(1.5))
+            .border_color(self.tint.opacity(alpha))
+    }
+}
+
+pub(crate) type Pulses = Leaves<Pulse>;
 
 pub(crate) struct Glow {
     on: bool,
