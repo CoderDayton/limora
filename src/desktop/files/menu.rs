@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 const MENU_WIDTH: f32 = 272.;
 const DIALOG_WIDTH: f32 = 460.;
+const ERROR_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Clone)]
 pub(crate) struct FileMenu {
@@ -417,6 +418,18 @@ impl Shell {
 
     fn after_file_change(&mut self, done: ops::Outcome<()>, cx: &mut Context<Self>) {
         self.files_error = done.err();
+        if let Some(shown) = self.files_error.clone() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ERROR_SHOWN).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.files_error.as_ref() == Some(&shown) {
+                        this.files_error = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         self.refresh(cx);
         cx.notify();
     }
