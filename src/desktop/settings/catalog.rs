@@ -925,7 +925,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     ),
                     toggle(
                         "panes.spinner",
-                        "Pulse the outline while an agent works",
+                        "Shimmer the title while an agent works",
                         "",
                         true,
                     ),

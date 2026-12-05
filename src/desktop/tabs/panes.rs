@@ -35,8 +35,7 @@ const HEADER: f32 = 32.;
 const BEZEL: f32 = 4.;
 /// The side of a header button.
 const HEAD_BUTTON: f32 = 26.;
-/// How long one breath of the outline takes, working and blocked.
-const BREATH: (u32, u32) = (2400, 1200);
+const BREATH: u32 = 1200;
 /// The scroll bar under scrolling panes: its row's height.
 const BAR: f32 = 16.;
 
@@ -531,20 +530,48 @@ impl Shell {
             .bg(self.center_fill())
     }
 
-    /// The colour and pace a pane's outline breathes at, while its agent
-    /// works or waits on the user.
     fn pulse(&self, selector: &str, cx: &mut Context<Self>) -> Option<(Hsla, u32)> {
         let (_, session) = self.snapshot.session(selector)?;
-        let agent = self.agent(session, cx)?;
-        if agent.blocked() {
-            return Some((Tone::Danger.solid(), BREATH.1));
+        self.agent(session, cx)?
+            .blocked()
+            .then(|| (Tone::Danger.solid(), BREATH))
+    }
+
+    fn header_title(
+        &self,
+        selector: &str,
+        title: String,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let working = self.settings.flag("panes.spinner")
+            && self
+                .snapshot
+                .session(selector)
+                .and_then(|(_, session)| self.agent(session, cx))
+                .is_some_and(|agent| agent.working());
+        let name = div()
+            .flex_none()
+            .max_w(relative(0.5))
+            .truncate()
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        if working {
+            let base = match focused {
+                true => token::text_muted(),
+                false => token::text_muted().opacity(0.7),
+            };
+            let props = (title.into(), base, token::text());
+            return name.child(self.shimmers.get(key("pane-shimmer", selector), props, cx));
         }
-        (agent.working() && self.settings.flag("panes.spinner"))
-            .then(|| (Tone::Warm.solid(), BREATH.0))
+        name.text_color(match focused {
+            true => token::text(),
+            false => token::text_secondary(),
+        })
+        .child(title)
     }
 
     /// One pane: its header over its screen, outlined in the accent while
-    /// focused, or breathing while its agent works or waits. A pane being
+    /// focused, or breathing while its agent waits. A pane being
     /// dragged over shows where a drop lands.
     fn pane_cell(&self, selector: &str, cx: &mut Context<Self>) -> Div {
         let focused = selector == self.focus;
@@ -628,21 +655,7 @@ impl Shell {
             .cursor_grab()
             .text_size(zpx(size::LABEL))
             .children(session.map(|session| program_badge(session, 14.)))
-            .when(show_title, |head| {
-                head.child(
-                    div()
-                        .flex_none()
-                        .max_w(relative(0.5))
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(if focused {
-                            token::text()
-                        } else {
-                            token::text_secondary()
-                        })
-                        .child(title),
-                )
-            })
+            .children(show_title.then(|| self.header_title(selector, title, focused, cx)))
             .when(self.unsaved(selector, cx), |head| {
                 head.child(dot(Tone::Warm.solid()).size(zpx(7.)))
             })

@@ -142,6 +142,7 @@ pub(super) struct Shell {
     pub(crate) files_rem: std::cell::Cell<gpui::Pixels>,
     pub(crate) spinners: crate::desktop::ui::components::Spinners,
     pub(crate) pulses: crate::desktop::ui::components::Pulses,
+    pub(crate) shimmers: crate::desktop::ui::components::Shimmers,
     pub(crate) glows: crate::desktop::ui::components::Glows,
     pub(crate) agent_marks: crate::desktop::ui::components::AgentMarks,
     /// Spaces shown as open cards besides the focused one, and the focused
@@ -386,6 +387,7 @@ impl Shell {
             files_rem: std::cell::Cell::new(gpui::px(theme::zoom::BASE)),
             spinners: Default::default(),
             pulses: Default::default(),
+            shimmers: Default::default(),
             glows: Default::default(),
             agent_marks: Default::default(),
             sidebar: saved.sidebar,

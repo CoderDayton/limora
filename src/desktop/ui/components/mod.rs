@@ -25,6 +25,7 @@ mod modal;
 mod motion;
 mod outlined;
 mod segment;
+mod shimmer;
 mod skeleton;
 mod slider;
 mod status_item;
@@ -65,6 +66,7 @@ pub(crate) use motion::{
 };
 pub(crate) use outlined::{outlined, outlined_button};
 pub(crate) use segment::{chip, pill, segmented, toggle_pill};
+pub(crate) use shimmer::Shimmers;
 pub(crate) use skeleton::skeleton;
 pub(crate) use slider::{Steps, slider};
 pub(crate) use status_item::status_item;

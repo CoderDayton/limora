@@ -172,6 +172,7 @@ impl Render for Shell {
         }
         self.spinners.begin();
         self.pulses.begin();
+        self.shimmers.begin();
         self.glows.begin();
         self.agent_marks.begin();
         let shell = div()
@@ -290,6 +291,7 @@ impl Render for Shell {
             );
         self.spinners.end();
         self.pulses.end();
+        self.shimmers.end();
         self.glows.end();
         self.agent_marks.end();
         shell

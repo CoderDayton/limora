@@ -68,7 +68,7 @@ Release builds on Xwayland, the same isolated root and shell workloads for both,
 
 ## Window redraws
 
-The window's chrome (sidebar, tabs, Files panel, status bar) is one view, rebuilt only when something it shows changes. Spinners, breathing pane outlines, row hover glows and icon buttons are small views of their own, so animating one redraws only it. Spinners and outlines share one clock, which slows to a probe when none is on screen. The Files tree is a virtual list: only rows in view are built.
+The window's chrome (sidebar, tabs, Files panel, status bar) is one view, rebuilt only when something it shows changes. Spinners, title shimmers, breathing pane outlines, row hover glows and icon buttons are small views of their own, so animating one redraws only it. Spinners, shimmers and outlines share one clock, which slows to a probe when none is on screen. The Files tree is a virtual list: only rows in view are built.
 
 | Workload (about 6-8 s each) | Chrome rebuilds before | After |
 | --- | --- | --- |

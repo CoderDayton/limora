@@ -153,7 +153,7 @@ pub(crate) struct Pulse {
     period: u32,
 }
 
-static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+pub(super) static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 const PULSE_FLOOR: f32 = 0.22;
 
 fn breath(elapsed_ms: u128, period_ms: u32) -> f32 {
