@@ -189,6 +189,8 @@ Unset values follow the monitor. Terminal rows are 1.3x the font size. Box-drawi
 ## Closing and reconnecting
 
 - Closing the window detaches everything: the shell keeps running and the next `limora PATH` reattaches to it.
+- With unsaved file edits, closing asks first, from the app's own button or the desktop's (Alt+F4, the taskbar).
+- Closing saves the layout and ends the process at once, without releasing the window first. The NVIDIA Vulkan driver has hung while releasing it, which got the window killed as not responding.
 - While the coordinator is unreachable the window keeps the last state, disables input and reconnects on its own. Input is never queued or retried. Closing waits at most half a second for the coordinator before giving up.
 - Ended or offline sessions stay readable.
 - Like the CLI, the window takes the session's single controller, so a second window on the same session is refused.

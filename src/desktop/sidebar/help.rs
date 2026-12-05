@@ -119,7 +119,7 @@ impl Shell {
                 .spawn()
         });
         match started {
-            Ok(_) => cx.quit(),
+            Ok(_) => self.leave(cx),
             Err(error) => {
                 self.error = Some(format!("Restart failed: {error}"));
                 self.help_menu = false;

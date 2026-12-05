@@ -330,6 +330,7 @@ impl Shell {
         });
         let names = names::load(&root);
         Self::watch(window, cx);
+        Self::leave_on_close_request(window, cx);
         let display_seen = window.display(cx).map(|display| display.id());
         let mut tabs = saved.tabs;
         if !tabs.iter().any(|tab| tab.contains(&focus)) {
@@ -584,6 +585,21 @@ impl Shell {
         };
         self.writer.submit(bytes.clone());
         self.saved = bytes;
+    }
+
+    pub(crate) fn leave(&mut self, cx: &gpui::App) -> ! {
+        self.persist(cx);
+        self.writer.flush();
+        unsafe { nix::libc::_exit(0) }
+    }
+
+    fn leave_on_close_request(window: &mut Window, cx: &mut Context<Self>) {
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| shell.close_window(window, cx))
+                .is_err()
+        });
     }
 
     /// Refresh the workspace periodically, and follow the window's monitor.

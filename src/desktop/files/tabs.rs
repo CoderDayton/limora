@@ -422,7 +422,7 @@ impl Shell {
     pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<String> = self.editors.keys().cloned().collect();
         if !self.ask_unsaved(&files, Closing::Window, window, cx) {
-            window.remove_window();
+            self.leave(cx);
         }
     }
 
@@ -463,7 +463,7 @@ impl Shell {
                 self.terminate(&[pane], cx);
             }
             Closing::Tabs(ids) => self.drop_tabs(&ids, window, cx),
-            Closing::Window => window.remove_window(),
+            Closing::Window => self.leave(cx),
         }
         cx.notify();
     }
