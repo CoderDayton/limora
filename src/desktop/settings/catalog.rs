@@ -662,7 +662,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "terminal.images",
                         "Inline images",
-                        "Pictures programs draw with Kitty graphics, such as kitty +kitten icat.",
+                        "Pictures programs draw with Kitty graphics or Sixel, such as yazi previews.",
                         true,
                     ),
                     text(

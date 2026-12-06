@@ -6,6 +6,7 @@ pub mod find;
 pub mod placeholders;
 #[cfg(unix)]
 pub mod presentation;
+mod sixel;
 pub mod status;
 #[cfg(unix)]
 pub mod surface;
@@ -15,8 +16,9 @@ use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
 use ghostty_vt::style::RgbColor;
 use ghostty_vt::terminal::{
-    ClipboardWritePolicy, CompressionActivity, CompressionMode, CompressionResult, Mode, Point,
-    PointCoordinate,
+    ClipboardWritePolicy, CompressionActivity, CompressionMode, CompressionResult,
+    ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, Mode, Point, PointCoordinate,
+    PrimaryDeviceAttributes,
 };
 use ghostty_vt::{Terminal, TerminalOptions, snapshot};
 use serde::{Deserialize, Serialize};
@@ -103,6 +105,7 @@ pub struct Engine {
     /// A cell's size in pixels, as the window draws it; 0 until a window
     /// says. Kitty images and pixel size reports use it.
     cell: (u32, u32),
+    sixel: sixel::Scanner,
 }
 
 /// Something output asked the window to do.
@@ -152,6 +155,7 @@ impl Engine {
             watch: false,
             effects: Vec::new(),
             cell: (0, 0),
+            sixel: sixel::Scanner::new(IMAGE_MAX_BYTES),
         })
     }
 
@@ -265,6 +269,27 @@ impl Engine {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut start = 0;
+        for (end, body) in self.sixel.feed(bytes) {
+            self.feed(&bytes[start..end])?;
+            self.show_sixel(&body)?;
+            start = end;
+        }
+        self.feed(&bytes[start..])
+    }
+
+    fn show_sixel(&mut self, body: &[u8]) -> Result<()> {
+        let Some(image) = sixel::decode(body) else {
+            return Ok(());
+        };
+        let col = self.terminal.cursor_x()?;
+        self.terminal.vt_write(&sixel::kitty(&image));
+        self.terminal
+            .vt_write(format!("\n\x1b[{}G", u32::from(col) + 1).as_bytes());
+        Ok(())
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> Result<()> {
         // The pinned engine changes columns on SM/RM and mode restore
         // (CSI h/l/r). Split at those action boundaries so a query later
         // in this same batch sees the new geometry. This also handles
@@ -470,6 +495,16 @@ fn configure(terminal: &mut Terminal) -> Result<Size> {
     terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
     terminal.set_apc_max_bytes_kitty(Some(IMAGE_MAX_BYTES))?;
     terminal.set_kitty_image_from_file_allowed(true)?;
+    terminal.set_device_attributes(Some(DeviceAttributes {
+        primary: PrimaryDeviceAttributes::new(
+            ConformanceLevel::LEVEL_2,
+            &[
+                DeviceAttributeFeature::SIXEL,
+                DeviceAttributeFeature::ANSI_COLOR,
+            ],
+        ),
+        ..DeviceAttributes::default()
+    }));
     refresh_geometry(terminal, (0, 0))
 }
 

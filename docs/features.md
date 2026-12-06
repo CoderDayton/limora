@@ -45,7 +45,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Servers without setup.** Opening a Rust, TypeScript, JavaScript or Python file with no server installed downloads one (rust-analyzer, TypeScript 7, Pyrefly), and Oxfmt and Ruff for formatting; each is a pinned version checked against its SHA-256. Installed servers come first. [Desktop](desktop.md#files-and-the-status-bar)
 - **Find in the terminal.** Ctrl+Shift+F searches a pane's whole scrollback, with match case, whole word and regex, highlights every match and jumps to each one (up to 10,000). [Desktop](desktop.md#the-terminal)
 - **Terminal links.** Ctrl+click a web address, an OSC 8 hyperlink or a file path in the output; a file opens in a tab at its `:line:column`, also when a program broke the path across rows. [Desktop](desktop.md#the-terminal)
-- **Inline images.** Kitty graphics in the terminal, including images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)
+- **Inline images.** Kitty graphics and Sixel in the terminal, including Kitty images placed with Unicode placeholders. [Desktop](desktop.md#the-terminal)
 - **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation. [Desktop](desktop.md#images)
 - **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%. [Desktop](desktop.md#zoom-and-default-size)
 - **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)

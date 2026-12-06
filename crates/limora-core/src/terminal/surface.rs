@@ -582,6 +582,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sixel_image_is_placed_at_the_cursor_and_the_cursor_moves_below_it() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 6)?)?;
+        engine.set_cell_pixels(10, 20)?;
+        engine.apply(&Event::Output(
+            b"ab\x1bPq#1;2;100;0;0#2;2;0;100;0#1~~#2~~-#1~~#2~~\x1b\\after".to_vec(),
+        ))?;
+        let placements = engine.kitty_placements(&[], &|_, _| false)?;
+        let [placement] = placements.as_slice() else {
+            panic!("one placement, got {placements:?}");
+        };
+        assert_eq!((placement.col, placement.row), (2, 0));
+        assert_eq!(placement.image_size, (4, 12));
+        let pixels = placement.pixels.as_deref().expect("pixels");
+        assert_eq!(
+            &pixels[..16],
+            &[
+                255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255
+            ]
+        );
+        let text = engine.view()?.text;
+        assert_eq!(text.lines().nth(1), Some("  after"), "{text:?}");
+        Ok(())
+    }
+
+    #[test]
     fn a_kitty_image_sent_as_a_file_path_is_placed() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("pixels.rgb");
@@ -614,6 +639,33 @@ mod tests {
             placements[0].pixels.as_deref(),
             Some(&[255, 0, 0, 255, 0, 255, 0, 255][..])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn device_attributes_offer_sixel() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 6)?)?;
+        let live = engine.apply_live(&Event::Output(b"\x1b[c".to_vec()))?;
+        assert_eq!(live.replies, [b"\x1b[?62;4;22c".to_vec()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_sixel_split_across_outputs_is_still_drawn() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 6)?)?;
+        engine.set_cell_pixels(10, 20)?;
+        for part in [
+            &b"\x1bP0;1"[..],
+            b";0q\"1;1;2;6#0;2;0;0;100",
+            b"#0!2~\x1b",
+            b"\\",
+        ] {
+            engine.apply(&Event::Output(part.to_vec()))?;
+        }
+        let placements = engine.kitty_placements(&[], &|_, _| false)?;
+        assert_eq!(placements.len(), 1, "{placements:?}");
+        assert_eq!(placements[0].image_size, (2, 6));
+        assert!(!engine.view()?.text.contains('~'));
         Ok(())
     }
 
