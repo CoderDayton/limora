@@ -469,6 +469,7 @@ fn configure(terminal: &mut Terminal) -> Result<Size> {
     png_decoder()?;
     terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
     terminal.set_apc_max_bytes_kitty(Some(IMAGE_MAX_BYTES))?;
+    terminal.set_kitty_image_from_file_allowed(true)?;
     refresh_geometry(terminal, (0, 0))
 }
 

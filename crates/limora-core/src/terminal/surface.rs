@@ -582,6 +582,42 @@ mod tests {
     }
 
     #[test]
+    fn a_kitty_image_sent_as_a_file_path_is_placed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("pixels.rgb");
+        std::fs::write(&file, [255, 0, 0, 0, 255, 0])?;
+        let path = file.to_str().expect("utf-8 path").as_bytes();
+        let encoded: String = path
+            .chunks(3)
+            .flat_map(|group| {
+                let n = group
+                    .iter()
+                    .enumerate()
+                    .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+                (0..4).map(move |i| match i <= group.len() {
+                    true => {
+                        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                            [(n >> (18 - 6 * i) & 63) as usize] as char
+                    }
+                    false => '=',
+                })
+            })
+            .collect();
+        let mut engine = Engine::new(Size::new(20, 4)?)?;
+        engine.set_cell_pixels(10, 20)?;
+        engine.apply(&Event::Output(
+            format!("\x1b_Ga=T,t=f,f=24,s=2,v=1,q=2;{encoded}\x1b\\").into_bytes(),
+        ))?;
+        let placements = engine.kitty_placements(&[], &|_, _| false)?;
+        assert_eq!(placements.len(), 1, "{placements:?}");
+        assert_eq!(
+            placements[0].pixels.as_deref(),
+            Some(&[255, 0, 0, 255, 0, 255, 0, 255][..])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn unicode_placeholders_draw_their_virtual_image() -> Result<()> {
         let mut engine = Engine::new(Size::new(20, 4)?)?;
         engine.set_cell_pixels(10, 20)?;
