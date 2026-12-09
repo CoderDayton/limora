@@ -36,7 +36,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 ## The window
 
-- **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. [Desktop](desktop.md#spaces)
+- **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. Add one by browsing to a folder, or create a new project: a named folder with an empty git repository. [Desktop](desktop.md#spaces)
 - **Sidebar layouts.** Cards, an outline tree, or a rail of space tiles with one space shown; all three draw the same worktree groups and tabs. [Desktop](desktop.md#spaces)
 - **Worktrees.** Ones made by an agent or in a terminal show under their space within a second. New worktree… makes one on a new or existing branch and opens a shell or an agent in it; Remove worktree… refuses uncommitted changes unless you choose to discard them, and keeps the branch unless asked. [Desktop](desktop.md#spaces)
 - **Tabs and panes.** Splits to the right and below, drag to rearrange, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
