@@ -1,7 +1,6 @@
 use super::{confirm, muted, notice, path_row};
 use crate::desktop::{
     agents::{launch::Launcher, picker::agent_chip},
-    settings::catalog,
     shell::{Dialog, Shell},
     spaces,
     ui::{
@@ -179,18 +178,7 @@ impl Shell {
             .flat_map(|space| &space.worktrees)
             .filter_map(|w| Some((w.branch.clone()?, w.path.clone())))
             .collect();
-        let root = paths::expand(self.settings.text(FOLDER_KEY).trim());
-        let root = if root.is_absolute() {
-            root
-        } else {
-            let default = catalog::item(FOLDER_KEY).map(|item| item.default.value());
-            paths::expand(
-                default
-                    .as_ref()
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default(),
-            )
-        };
+        let root = self.settings.folder(FOLDER_KEY);
         let branch = draft.branch.read(cx).text();
         let key = (root, draft.project.clone(), branch.trim().to_owned());
         let folder = {

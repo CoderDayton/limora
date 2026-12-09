@@ -296,6 +296,21 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    pub fn folder(&self, key: &str) -> std::path::PathBuf {
+        use crate::desktop::ui::paths::expand;
+        let set = expand(self.text(key).trim());
+        if set.is_absolute() {
+            return set;
+        }
+        let default = catalog::item(key).map(|item| item.default.value());
+        expand(
+            default
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .unwrap_or_default(),
+        )
+    }
+
     /// A switch preference by key.
     pub fn flag(&self, key: &str) -> bool {
         catalog::item(key)

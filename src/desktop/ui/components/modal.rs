@@ -1,11 +1,11 @@
-use super::{line, meta, zpx};
+use super::{glyph, line, meta, zpx};
 use crate::desktop::ui::theme::{
     radius, size, space,
     token::{self, Tone},
 };
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div,
+    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 /// A dimmed layer over the whole window that blocks what is under it, with
@@ -89,4 +89,42 @@ pub(crate) fn modal_button(
             .border_color(token::border())
             .hover(|button| button.bg(token::hover_raised())),
     }
+}
+
+pub(crate) fn modal_confirm(
+    id: &'static str,
+    text: &'static str,
+    tone: Tone,
+    ready: bool,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    modal_button(id, text, Some(tone)).map(|button| {
+        if ready {
+            button.on_click(press)
+        } else {
+            button.opacity(0.45).cursor_default()
+        }
+    })
+}
+
+pub(crate) fn modal_notice(glyph_icon: &'static str, text: impl Into<SharedString>) -> Div {
+    div()
+        .px(zpx(space::S12))
+        .py(zpx(space::S8))
+        .flex()
+        .items_center()
+        .gap(zpx(space::S10))
+        .rounded(zpx(radius::MD))
+        .bg(Tone::Danger.tint())
+        .text_size(zpx(size::SMALL))
+        .text_color(Tone::Danger.solid())
+        .child(glyph(glyph_icon, size::ICON_SMALL, Tone::Danger.solid()))
+        .child(div().flex_1().min_w_0().child(text.into()))
+}
+
+pub(crate) fn modal_note(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(zpx(size::SMALL))
+        .text_color(token::text_muted())
+        .child(text.into())
 }

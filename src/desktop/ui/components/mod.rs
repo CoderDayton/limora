@@ -60,7 +60,10 @@ pub(crate) use menu::{
 };
 pub(crate) use meta::{meta, meta_style, meta_wrapped};
 pub(crate) use meter::meter;
-pub(crate) use modal::{key_hint, modal_backdrop, modal_button, modal_panel, modal_title};
+pub(crate) use modal::{
+    key_hint, modal_backdrop, modal_button, modal_confirm, modal_note, modal_notice, modal_panel,
+    modal_title,
+};
 pub(crate) use motion::{
     Glow, Glows, Pulses, SNAPPY, Spinner, Spinners, WORKING, chevron, lit, mix,
 };
