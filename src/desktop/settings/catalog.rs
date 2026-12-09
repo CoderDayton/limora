@@ -1045,6 +1045,13 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         true,
                     ),
                     text(
+                        "projects.folder",
+                        "New projects folder",
+                        "Create new project makes its folder here and starts a git repository in it.",
+                        "~/projects",
+                        "~/projects",
+                    ),
+                    text(
                         "worktrees.folder",
                         "New worktrees folder",
                         "A new worktree goes in this folder, under the project's name and then the branch's.",

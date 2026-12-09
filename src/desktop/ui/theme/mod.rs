@@ -308,6 +308,7 @@ pub mod icon {
     pub const HISTORY: &str = "hugeicons/clock-04.svg";
     pub const SHOW: &str = "hugeicons/view.svg";
     pub const HIDE: &str = "hugeicons/view-off-slash.svg";
+    pub const CHEVRON_LEFT: &str = "ui/chevron-left.svg";
     pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
     pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
     pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
@@ -369,6 +370,7 @@ mod tests {
     #[test]
     fn every_named_icon_is_bundled() {
         let named = [
+            icon::CHEVRON_LEFT,
             icon::CHEVRON_RIGHT,
             icon::CHEVRON_DOWN,
             icon::FLARE_LEFT_FILL,

@@ -16,6 +16,10 @@ pub fn toplevel(cwd: &Path) -> Option<PathBuf> {
     workdir(&repository(cwd)?)
 }
 
+pub fn init(dir: &Path) -> Result<(), crate::Error> {
+    crate::cli::run(dir, &["init", "--quiet"]).map(drop)
+}
+
 pub(crate) fn upstream(repo: &Repository, branch: &FullNameRef) -> Option<ObjectId> {
     let local = repo
         .branch_remote_name(branch.shorten(), Direction::Fetch)
@@ -54,4 +58,20 @@ pub(crate) fn branch(repo: &Repository) -> Option<gix::refs::FullName> {
     let name = head.referent_name()?;
     (name.category() == Some(gix::refs::Category::LocalBranch) && !head.is_unborn())
         .then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_makes_the_folder_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(toplevel(dir.path()), None);
+        init(dir.path()).unwrap();
+        assert_eq!(
+            toplevel(dir.path()),
+            Some(dir.path().canonicalize().unwrap())
+        );
+    }
 }

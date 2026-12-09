@@ -93,6 +93,7 @@ macro_rules! drawn {
 }
 
 drawn!(
+    "chevron-left",
     "chevron-right",
     "chevron-down",
     "chevron-up",

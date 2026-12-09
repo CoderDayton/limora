@@ -10,6 +10,7 @@ mod add;
 pub(crate) mod drag;
 pub(crate) mod edit;
 mod menu;
+pub(crate) mod project;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

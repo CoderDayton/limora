@@ -46,6 +46,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Dialog {
     AddSpace,
+    NewProject,
     /// Confirm removing the space at this folder.
     RemoveSpace(PathBuf),
     Settings,
@@ -181,6 +182,7 @@ pub(super) struct Shell {
     pub(crate) dialog: Option<Dialog>,
     pub(crate) space_edit: Option<spaces::edit::SpaceEdit>,
     pub(crate) worktree_draft: Option<git::worktrees::Draft>,
+    pub(crate) project_draft: Option<crate::desktop::spaces::project::Draft>,
     pub(crate) worktree_removal: Option<git::worktrees::Removal>,
     pub(crate) new_tab_menu: bool,
     pub(crate) agents_probing: bool,
@@ -488,6 +490,7 @@ impl Shell {
             row_hover: None,
             space_edit: None,
             worktree_draft: None,
+            project_draft: None,
             worktree_removal: None,
             new_tab_menu: false,
             agents_probing: false,

@@ -119,6 +119,7 @@ impl Shell {
     pub(crate) fn dialog(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let panel = match self.dialog.as_ref()? {
             Dialog::AddSpace => self.add_space_dialog(cx).into_any_element(),
+            Dialog::NewProject => self.new_project_dialog(cx).into_any_element(),
             Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
             Dialog::Settings => self.settings_window(cx).into_any_element(),
             Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
@@ -172,13 +173,18 @@ impl Shell {
                         "Coming soon",
                         false,
                     ))
-                    .child(option(
-                        "add-new",
-                        icon::PLUS,
-                        "Create new project",
-                        "Coming soon",
-                        false,
-                    )),
+                    .child(
+                        option(
+                            "add-new",
+                            icon::PLUS,
+                            "Create new project",
+                            "Start from an empty folder",
+                            true,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.show_new_project(window, cx)),
+                        ),
+                    ),
             )
     }
 
