@@ -49,7 +49,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Image viewer.** PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG open in a tab with wheel zoom (2% to 3200%), drag panning, pixel readout and EXIF orientation. [Desktop](desktop.md#images)
 - **Display-aware size.** Default zoom follows the monitor's density: 100% at about 110 logical pixels per inch, clamped to 80%-160%. [Desktop](desktop.md#zoom-and-default-size)
 - **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)
-- **Limits.** Run only under X11 (XWayland); the Kitty keyboard protocol and alternate-scroll mode are not supported. [Desktop](desktop.md#platform-notes)
+- **Limits.** Tested on Linux only, on native Wayland (KDE Plasma) and X11 (XWayland); alternate-scroll mode is not supported. [Desktop](desktop.md#platform-notes)
 
 ## The CLI and the core
 

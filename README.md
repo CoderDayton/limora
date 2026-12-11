@@ -10,7 +10,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
-The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, a Files panel, an image viewer and agent status, and has only been run under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
+The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, a Files panel, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
 
 ```
 shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
@@ -79,13 +79,13 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You need a server or a build to keep running across a reboot or a worker crash | A process supervisor such as systemd | A reboot brings back history, a shell and a known agent's conversation; other programs (`npm run dev`, `vim`) are not re-run |
 | You need power-loss guarantees | A system with a journaled workflow of its own | Tests cover process crashes, not power loss |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
-| You need native Wayland or the Kitty keyboard protocol | Another terminal for now | Native Wayland startup is untested; the Kitty keyboard protocol and alternate-scroll mode are not supported |
+| You scroll pagers such as `less` or `man` with the wheel | Another terminal for now | Alternate-scroll mode is not supported, so the wheel does nothing in a full-screen program that does not ask for mouse reports |
 | You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
-| You record very long sessions | Plan around memory | Memory grows with scrollback; disk-backed paging is pending |
+| You record very long sessions | Plan around memory | A session's scrollback is unbounded and held in memory. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 519 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
 ## Contributing
 
-Results from platforms other than Linux and native Wayland runs of the window are the most useful help.
+Results from platforms other than Linux, and from Wayland compositors other than KDE Plasma, are the most useful help.
 
 ```sh
 cargo fmt --all -- --check

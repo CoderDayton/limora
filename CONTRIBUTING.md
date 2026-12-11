@@ -1,6 +1,6 @@
 # Contributing
 
-Results and bug reports from platforms other than Linux, and native Wayland runs of the desktop window, are the most useful help right now.
+Results and bug reports from platforms other than Linux, and runs of the desktop window on Wayland compositors other than KDE Plasma, are the most useful help right now.
 
 ## Checks
 

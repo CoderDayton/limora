@@ -256,7 +256,7 @@ The right end of the status bar shows the plan usage of the accounts Claude Code
 
 ## Platform notes
 
-- The window has been tested under X11 (XWayland) by unsetting `WAYLAND_DISPLAY`; native Wayland startup is untested.
+- The window runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland), which it uses when `WAYLAND_DISPLAY` is unset.
 - A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Run `lc restart` to pick up a new build.
 - Native mouse reporting, drag-to-copy and real IME composition have unit or headless coverage but no automated native-window test.
-- Not supported: the Kitty keyboard protocol and alternate-scroll mode. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.
+- Keys follow the Kitty keyboard protocol when a program turns it on. Not supported: alternate-scroll mode, so the wheel does nothing in a full-screen program that does not ask for mouse reports. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.
