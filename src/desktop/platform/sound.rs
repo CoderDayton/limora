@@ -1,4 +1,4 @@
-use notify_rust::{ActionResponse, Notification};
+use notify_rust::{Notification, NotificationResponse};
 use std::{f64::consts::PI, path::PathBuf, process::Command, sync::OnceLock};
 
 const RATE: u32 = 48_000;
@@ -199,15 +199,19 @@ const OPEN: &str = "default";
 pub(crate) struct Notice {
     pub clicked: async_channel::Receiver<()>,
     pub opened: async_channel::Sender<()>,
+    /// Dropping it closes the popup and ends the wait behind it, which a
+    /// desktop that never reports an expired popup closed would leave running.
+    pub keep: async_channel::Sender<()>,
 }
 
-fn is_click(response: &ActionResponse<'_>) -> bool {
-    matches!(response, ActionResponse::Custom(action) if *action == OPEN)
+fn is_click(response: &NotificationResponse) -> bool {
+    matches!(response, NotificationResponse::Default)
 }
 
 pub(crate) fn notify(title: &str, body: &str) -> Notice {
     let (click, clicked) = async_channel::bounded(1);
     let (opened, done) = async_channel::bounded(1);
+    let (keep, dropped) = async_channel::bounded::<()>(1);
     let (title, body) = (title.to_owned(), body.to_owned());
     std::thread::spawn(move || {
         let Ok(handle) = Notification::new()
@@ -221,12 +225,23 @@ pub(crate) fn notify(title: &str, body: &str) -> Notice {
             return;
         };
         let mut chosen = false;
-        let _ = notify_rust::handle_action(handle.id(), |response| chosen = is_click(response));
+        futures_lite::future::block_on(futures_lite::future::or(
+            handle.wait_for_action_async(|response| chosen = is_click(response)),
+            async {
+                // Nothing is ever sent: this returns when `keep` is dropped.
+                let _ = dropped.recv().await;
+                handle.close_async().await;
+            },
+        ));
         if chosen && click.try_send(()).is_ok() && done.recv_blocking().is_ok() {
             handle.close();
         }
     });
-    Notice { clicked, opened }
+    Notice {
+        clicked,
+        opened,
+        keep,
+    }
 }
 
 #[cfg(test)]
@@ -235,11 +250,24 @@ mod tests {
 
     #[test]
     fn only_the_notification_body_counts_as_a_click() {
-        assert!(is_click(&ActionResponse::Custom("default")));
-        assert!(!is_click(&ActionResponse::Custom("other")));
-        assert!(!is_click(&ActionResponse::Closed(
+        assert!(is_click(&NotificationResponse::Default));
+        assert!(!is_click(&NotificationResponse::Action("other".into())));
+        assert!(!is_click(&NotificationResponse::Closed(
             notify_rust::CloseReason::Expired
         )));
+    }
+
+    #[test]
+    #[ignore = "shows a popup on the desktop"]
+    fn dropping_a_notice_ends_its_wait() {
+        let notice = notify("Limora test", "This closes by itself");
+        let pause = std::time::Duration::from_secs(1);
+        std::thread::sleep(pause);
+        assert!(!notice.clicked.is_closed(), "no popup to wait on");
+        drop(notice.keep);
+        std::thread::sleep(pause);
+        // The waiting thread holds the other end until it returns.
+        assert!(notice.clicked.is_closed(), "the wait is still running");
     }
 
     fn samples(sound: Sound) -> Vec<i16> {

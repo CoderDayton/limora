@@ -382,6 +382,8 @@ impl Shell {
     ) {
         let notice = sound::notify(title, body);
         let selector = selector.to_owned();
+        // One popup a pane: this drops, and so closes, the one before it.
+        self.popups.insert(selector.clone(), notice.keep);
         cx.spawn_in(window, async move |this, cx| {
             if notice.clicked.recv().await.is_err() {
                 return;

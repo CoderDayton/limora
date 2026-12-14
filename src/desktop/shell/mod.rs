@@ -254,6 +254,8 @@ pub(super) struct Shell {
     pub(crate) rang: std::collections::HashSet<String>,
     pub(crate) chimed: HashMap<String, std::time::Instant>,
     pub(crate) notices: agents::Notices,
+    /// The popup still up for each pane. Replacing one closes it.
+    pub(crate) popups: HashMap<String, async_channel::Sender<()>>,
     /// Results count as seen only while the window is in front.
     pub(crate) _activation: Subscription,
     /// Plan usage per signed-in provider, as last read.
@@ -472,6 +474,7 @@ impl Shell {
             rang: Default::default(),
             chimed: Default::default(),
             notices: Default::default(),
+            popups: Default::default(),
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
             usage: Vec::new(),
