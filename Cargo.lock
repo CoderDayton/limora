@@ -4529,8 +4529,11 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "uuid",
+ "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "x11rb",
+ "zbus 6.2.1",
 ]
 
 [[package]]

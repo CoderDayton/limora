@@ -3,10 +3,14 @@
 pub(crate) mod hooks;
 pub(crate) mod launch;
 pub(crate) mod picker;
+mod summary;
 
 use crate::{
     desktop::{
-        platform::sound::{self, Sound},
+        platform::{
+            activation,
+            sound::{self, Sound},
+        },
         shell::Shell,
         terminal::TerminalView,
         ui::{
@@ -107,6 +111,22 @@ impl Agent {
             // An unread idle is a turn that just finished.
             State::Idle if self.unread => "done".into(),
             State::Idle => "idle".into(),
+        }
+    }
+
+    /// A desktop notification's body: the state, then what the message opens with.
+    fn notice(&self) -> String {
+        let label = self.label();
+        let mut chars = label.chars();
+        let label: String = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect();
+        match self.msg.as_deref().map(summary::summary) {
+            Some(msg) if !msg.is_empty() => format!("{label}\n{msg}"),
+            _ => label,
         }
     }
 
@@ -367,7 +387,7 @@ impl Shell {
             .snapshot
             .session(selector)
             .and_then(|(_, session)| self.agent(session, cx))
-            .map(|agent| agent.line())
+            .map(|agent| agent.notice())
             .unwrap_or_default();
         self.send_notice(selector, &name, &line, window, cx);
     }
@@ -385,20 +405,26 @@ impl Shell {
         // One popup a pane: this drops, and so closes, the one before it.
         self.popups.insert(selector.clone(), notice.keep);
         cx.spawn_in(window, async move |this, cx| {
-            if notice.clicked.recv().await.is_err() {
+            let Ok(token) = notice.clicked.recv().await else {
                 return;
-            }
+            };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_from_notice(selector, window, cx)
+                this.open_from_notice(selector, token, window, cx)
             });
             let _ = notice.opened.try_send(());
         })
         .detach();
     }
 
-    fn open_from_notice(&mut self, selector: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_from_notice(
+        &mut self,
+        selector: String,
+        token: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.activate(true);
-        window.activate_window();
+        activation::activate(window, token);
         let known =
             self.snapshot.session(&selector).is_some() || self.panes.contains_key(&selector);
         if known {
@@ -448,7 +474,8 @@ impl Shell {
         if !self.hushed(selector, window)
             && self.notices.admit(selector, From::Program, Instant::now())
         {
-            self.send_notice(selector, &notice.title, &notice.body, window, cx);
+            let body = summary::summary(&notice.body);
+            self.send_notice(selector, &notice.title, &body, window, cx);
         }
     }
 

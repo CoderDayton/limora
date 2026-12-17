@@ -59,6 +59,11 @@ x11rb = { version = "0.13", features = ["randr"] }
 raw-window-handle = "0.6"
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["wayland"] }
 notify-rust = "4.19"
+# A notification click's activation token, which notify-rust drops and GPUI
+# cannot take. All already locked via notify-rust or GPUI.
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [dev-dependencies]
 tempfile = "3"
