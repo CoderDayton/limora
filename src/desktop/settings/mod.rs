@@ -340,6 +340,11 @@ impl Settings {
             accent,
             font,
             weight: self.number("appearance.font_weight", 500.),
+            corners: match self.text("appearance.radius").as_str() {
+                "sharp" => 0.,
+                "round" => 1.,
+                _ => 0.5,
+            },
         }
     }
 

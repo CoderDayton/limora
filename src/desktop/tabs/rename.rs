@@ -145,7 +145,7 @@ impl Shell {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .px(zpx(space::S6))
-                .rounded(zpx(5.))
+                .rounded(zpx(theme::radius::Radius(5.)))
                 .bg(token::app())
                 .border(line())
                 .border_color(token::focus())

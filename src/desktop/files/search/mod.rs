@@ -464,7 +464,7 @@ fn marked(line: &str, text: Option<&Matcher>, tint: Hsla) -> Div {
             .child(
                 div()
                     .flex_none()
-                    .rounded(zpx(3.))
+                    .rounded(zpx(radius::Radius(3.)))
                     .bg(Tone::Accent.edge())
                     .text_color(token::text())
                     .child(line[start..end].to_owned()),

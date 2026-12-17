@@ -249,7 +249,7 @@ impl Shell {
                 meta(plan)
                     .flex_none()
                     .px(zpx(space::S6))
-                    .rounded(zpx(5.))
+                    .rounded(zpx(radius::Radius(5.)))
                     .border(line())
                     .border_color(token::border())
             }))

@@ -1,8 +1,11 @@
 use super::{line, zpx};
-use crate::desktop::ui::theme::{radius, token};
+use crate::desktop::ui::theme::{
+    radius::{self, Radius},
+    token,
+};
 use gpui::{Div, ElementId, Hsla, InteractiveElement, Stateful, Styled, div};
 
-pub(crate) fn outlined(corner: f32, fill: Hsla) -> Div {
+pub(crate) fn outlined(corner: Radius, fill: Hsla) -> Div {
     div()
         .rounded(zpx(corner))
         .bg(fill)

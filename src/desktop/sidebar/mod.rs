@@ -148,7 +148,7 @@ pub(super) fn space_badge(name: &str, letters: &str, icon: Option<&str>, tile: f
     div()
         .size(zpx(tile))
         .flex_none()
-        .rounded(zpx(tile / 3.5))
+        .rounded(zpx(radius::Radius(tile / 3.5)))
         .bg(tint.opacity(0.16))
         .flex()
         .items_center()

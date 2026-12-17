@@ -25,7 +25,7 @@ use std::time::Duration;
 const TAB_HEIGHT: f32 = 32.;
 const TAB_TOP: f32 = 8.;
 /// Space between tabs.
-const TAB_GAP: f32 = radius::LG;
+const TAB_GAP: f32 = 10.;
 /// How long a newly active tab and its pane take to fade in.
 const SWITCH: Duration = Duration::from_millis(160);
 
@@ -126,7 +126,7 @@ impl Shell {
                     .min_w_0()
                     .flex_shrink_1()
                     .flex()
-                    .px(zpx(radius::LG))
+                    .px(zpx(TAB_GAP))
                     .gap(zpx(TAB_GAP))
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_scroll)
@@ -422,7 +422,7 @@ fn layout_glyph(tab: &Tab, active: bool, tint: Option<gpui::Hsla>) -> Div {
         .w(zpx(width))
         .h(zpx(height))
         .flex_none()
-        .rounded(zpx(3.))
+        .rounded(zpx(radius::Radius(3.)))
         .border(zpx(1.5))
         .border_color(frame_tint)
         .p(zpx(0.5))
@@ -449,7 +449,7 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -
         .w(relative(rect.w))
         .h(relative(rect.h))
         .p(zpx(0.5))
-        .child(div().size_full().rounded(zpx(1.)).bg(fill))
+        .child(div().size_full().rounded(zpx(radius::Radius(1.))).bg(fill))
 }
 
 fn bar_line() -> Div {

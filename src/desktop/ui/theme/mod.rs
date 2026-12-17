@@ -48,13 +48,25 @@ pub const SELECTION: u32 = 0x3b3760;
 
 pub mod token;
 
+/// Corner radii at the Round setting, in design pixels. Their own type, so
+/// `zpx` can scale them by Appearance's corner radius.
 pub mod radius {
-    pub const XS: f32 = 4.;
-    pub const SM: f32 = 6.;
-    pub const MD: f32 = 8.;
-    pub const LG: f32 = 10.;
-    pub const XL: f32 = 12.;
-    pub const XXL: f32 = 16.;
+    #[derive(Clone, Copy, PartialEq)]
+    pub struct Radius(pub f32);
+
+    impl std::ops::Sub<f32> for Radius {
+        type Output = Radius;
+        fn sub(self, inset: f32) -> Radius {
+            Radius(self.0 - inset)
+        }
+    }
+
+    pub const XS: Radius = Radius(4.);
+    pub const SM: Radius = Radius(6.);
+    pub const MD: Radius = Radius(8.);
+    pub const LG: Radius = Radius(10.);
+    pub const XL: Radius = Radius(12.);
+    pub const XXL: Radius = Radius(16.);
 }
 
 pub mod space {
@@ -120,7 +132,7 @@ pub mod size {
     pub const SIDEBAR: f32 = 272.;
     pub const FILES: f32 = 312.;
     /// Controls inset 4px inside a card: 12 − 4.
-    pub const CONTROL_RADIUS: f32 = super::radius::MD;
+    pub const CONTROL_RADIUS: super::radius::Radius = super::radius::MD;
     /// Window padding and the gap between cards.
     pub const GAP: f32 = 8.;
     /// Hairline width in logical pixels; not zoomed.
@@ -150,6 +162,8 @@ pub mod look {
     static LIGHT: AtomicBool = AtomicBool::new(false);
     static ACCENT_RGB: AtomicU32 = AtomicU32::new(ACCENT);
     static WEIGHT: AtomicU32 = AtomicU32::new(500);
+    /// Percent of the Round radii.
+    static CORNERS: AtomicU32 = AtomicU32::new(50);
     static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 
     /// Dark tokens and what light mode shows for each.
@@ -177,6 +191,8 @@ pub mod look {
         pub accent: u32,
         pub font: String,
         pub weight: f32,
+        /// 0 is square, 1 the full radius scale.
+        pub corners: f32,
     }
 
     /// Whether the light theme is showing.
@@ -194,6 +210,7 @@ pub mod look {
         };
         ACCENT_RGB.store(accent, Relaxed);
         WEIGHT.store(look.weight.round() as u32, Relaxed);
+        CORNERS.store((look.corners * 100.).round() as u32, Relaxed);
         if let Ok(mut font) = FONT.write() {
             *font = Some(look.font.into());
         }
@@ -217,6 +234,11 @@ pub mod look {
             .ok()
             .and_then(|font| font.clone())
             .unwrap_or_else(|| SANS.into())
+    }
+
+    /// What a corner radius is multiplied by.
+    pub fn corners() -> f32 {
+        CORNERS.load(Relaxed) as f32 / 100.
     }
 
     /// The interface text weight.

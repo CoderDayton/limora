@@ -180,7 +180,7 @@ impl CodeEditor {
                 .gap(look.space(12.))
                 .px(look.space(8.))
                 .py(look.space(3.))
-                .rounded(look.space(6.))
+                .rounded(look.space(6. * crate::desktop::ui::theme::look::corners()))
                 .cursor_pointer()
                 .when(selected, |row| row.bg(theme.popup_selected))
                 .hover(move |row| row.bg(hover))

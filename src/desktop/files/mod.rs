@@ -496,7 +496,7 @@ impl Shell {
                     .absolute()
                     .bottom(zpx(-1.))
                     .h(zpx(2.))
-                    .rounded(zpx(1.))
+                    .rounded(zpx(theme::radius::Radius(1.)))
                     .bg(token::text())
                     .with_spring(
                         crate::desktop::ui::components::keyed(id, "underline"),

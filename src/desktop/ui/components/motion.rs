@@ -201,11 +201,11 @@ pub(crate) type Pulses = Leaves<Pulse>;
 pub(crate) struct Glow {
     on: bool,
     tint: Hsla,
-    radius: f32,
+    radius: radius::Radius,
 }
 
 impl Leaf for Glow {
-    type Props = (Hsla, f32);
+    type Props = (Hsla, radius::Radius);
 
     fn new((tint, radius): Self::Props, _: &mut Context<Self>) -> Self {
         Self {

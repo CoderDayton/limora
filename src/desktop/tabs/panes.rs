@@ -767,7 +767,7 @@ impl Shell {
             .id(keyed("pane-button", (name, selector)))
             .size(zpx(HEAD_BUTTON))
             .flex_none()
-            .rounded(zpx(7.))
+            .rounded(zpx(radius::Radius(7.)))
             .flex()
             .items_center()
             .justify_center()

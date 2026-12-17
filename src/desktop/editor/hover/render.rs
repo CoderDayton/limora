@@ -45,7 +45,7 @@ impl<'a> Look<'a> {
             .bg(theme.popup)
             .border_1()
             .border_color(theme.popup_border)
-            .rounded(self.space(10.))
+            .rounded(self.space(10. * crate::desktop::ui::theme::look::corners()))
             .shadow_lg()
             .text_size(self.text_size())
             .font_family(theme.popup_font.clone())

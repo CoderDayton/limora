@@ -200,7 +200,7 @@ fn drop_bar(after: bool, end: bool) -> gpui::Div {
         .top(zpx(4.))
         .bottom(zpx(4.))
         .w(zpx(2.))
-        .rounded(zpx(1.))
+        .rounded(zpx(radius::Radius(1.)))
         .bg(Tone::Accent.solid());
     let offset = zpx(if end { 0. } else { -3. });
     if after {

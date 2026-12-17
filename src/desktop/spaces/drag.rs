@@ -121,7 +121,7 @@ impl Shell {
                     .left(zpx(8.))
                     .right(zpx(2.))
                     .h(zpx(3.))
-                    .rounded(zpx(1.5))
+                    .rounded(zpx(radius::Radius(1.5)))
                     .bg(Tone::Accent.solid())
                     .child(
                         div()
