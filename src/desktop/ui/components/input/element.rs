@@ -111,17 +111,19 @@ impl Element for TextElement {
         // Scroll just enough to keep the caret inside, and no further than
         // the text's end.
         let width = bounds.size.width - px(2.);
-        let mut scroll = state.scroll;
-        if caret_x - scroll > width {
+        let focused = state.focused(window);
+        // A blurred input shows its text from the start and no selection.
+        let mut scroll = if focused { state.scroll } else { px(0.) };
+        if focused && caret_x - scroll > width {
             scroll = caret_x - width;
         }
-        if caret_x < scroll {
+        if focused && caret_x < scroll {
             scroll = caret_x;
         }
         let scroll = scroll.min((line.width - width).max(px(0.))).max(px(0.));
         let range = selection.range();
         let left = bounds.left() - scroll;
-        let selection = (!range.is_empty()).then(|| {
+        let selection = (focused && !range.is_empty()).then(|| {
             fill(
                 Bounds::from_corners(
                     point(left + x(range.start), bounds.top()),
@@ -130,7 +132,7 @@ impl Element for TextElement {
                 theme::token::Tone::Accent.edge(),
             )
         });
-        let caret = (state.caret_on && state.focused(window)).then(|| {
+        let caret = (state.caret_on && focused && window.is_window_active()).then(|| {
             fill(
                 Bounds::new(
                     point(left + caret_x, bounds.top()),
@@ -183,15 +185,6 @@ impl Element for TextElement {
             state.bounds = Some(bounds);
         });
         let state = self.0.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble
-                && event.button == MouseButton::Left
-                && bounds.contains(&event.position)
-            {
-                state.update(cx, |state, cx| state.press(event, window, cx));
-            }
-        });
-        let state = self.0.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble {
                 state.update(cx, |state, cx| state.drag(event, window, cx));
@@ -199,7 +192,7 @@ impl Element for TextElement {
         });
         let state = self.0.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-            state.update(cx, |state, _| state.release());
+            state.update(cx, |state, cx| state.release(cx));
         });
     }
 }

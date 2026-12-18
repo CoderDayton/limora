@@ -1,4 +1,4 @@
-use super::{InputState, KeyHandler, element::TextElement, state};
+use super::{InputState, KeyHandler, state, text_area};
 use crate::desktop::ui::{
     components::{glyph, icon_button, line, zpx},
     theme::{self, icon, size, space},
@@ -149,13 +149,7 @@ impl RenderOnce for SearchBox {
                     theme::token::text_faint()
                 },
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(TextElement(self.state.clone())),
-            )
+            .child(text_area(&self.state, window))
             .children(clear)
             .children(self.trailing);
         let field = InputState::actions(&self.state, field, window);

@@ -100,6 +100,8 @@ pub(crate) struct InputState {
     pub(super) bounds: Option<Bounds<Pixels>>,
     pub(super) caret_on: bool,
     selecting: bool,
+    /// Typed into since the last blink, so the caret stays lit.
+    typed: bool,
     blinker: Task<()>,
     _focus: [Subscription; 2],
 }
@@ -130,6 +132,7 @@ impl InputState {
             bounds: None,
             caret_on: true,
             selecting: false,
+            typed: false,
             blinker: Task::ready(()),
             _focus: [focused, blurred],
         }
@@ -159,6 +162,18 @@ impl InputState {
 
     pub(crate) fn focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// Type `text` after what is there, for keys that arrive before the
+    /// input has focus.
+    pub(crate) fn append(&mut self, text: &str, cx: &mut Context<Self>) {
+        let end = self.rope().len();
+        self.select(end..end, false);
+        self.replace(text, cx);
     }
 
     pub(crate) fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
@@ -192,7 +207,7 @@ impl InputState {
             loop {
                 cx.background_executor().timer(BLINK).await;
                 let on = this.update(cx, |this, cx| {
-                    this.caret_on = !this.caret_on;
+                    this.caret_on = std::mem::take(&mut this.typed) || !this.caret_on;
                     cx.notify();
                 });
                 if on.is_err() {
@@ -235,6 +250,7 @@ impl InputState {
         }
         if self.buffer.insert(&text).is_ok() {
             self.caret_on = true;
+            self.typed = true;
             cx.emit(Changed);
             cx.notify();
         }
@@ -435,10 +451,12 @@ impl InputState {
             2 => {
                 self.select(motion::word_at(self.rope(), at), false);
                 self.moved(window, cx);
+                self.offer_selection(cx);
             }
             _ => {
                 self.select(0..self.rope().len(), false);
                 self.moved(window, cx);
+                self.offer_selection(cx);
             }
         }
     }
@@ -459,8 +477,39 @@ impl InputState {
         }
     }
 
-    pub(super) fn release(&mut self) {
-        self.selecting = false;
+    pub(super) fn release(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.selecting) {
+            self.offer_selection(cx);
+        }
+    }
+
+    /// Selected text is the primary selection, for middle-click paste.
+    fn offer_selection(&self, _cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            let range = self.selection().range();
+            if !range.is_empty() {
+                let text = self.rope().slice(range).to_string();
+                _cx.write_to_primary(ClipboardItem::new_string(text));
+            }
+        }
+    }
+
+    /// A middle press pastes the primary selection where it lands.
+    pub(super) fn middle_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus.clone(), cx);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
+            self.move_to(self.index_at(event.position.x), false, window, cx);
+            self.replace(&text, cx);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = event;
     }
 
     fn utf16(&self, range: Range<usize>) -> Range<usize> {
@@ -637,6 +686,45 @@ mod tests {
         assert_eq!(cut.as_deref(), Some("héllo wörld"));
         cx.simulate_keystrokes("ctrl-v left left backspace");
         assert_eq!(text(&input, cx), "héllo wöld");
+    }
+
+    struct Narrow(Entity<InputState>);
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use gpui::{Styled, div, px};
+            gpui::ParentElement::child(div(), Input::new(&self.0).w(px(120.)).h(px(60.)))
+        }
+    }
+
+    #[gpui::test]
+    fn blur_unscrolls_and_a_click_in_the_padding_places_the_caret(cx: &mut TestAppContext) {
+        let (host, cx) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| InputState::new("", window, cx))));
+        let input = cx.update(|_, cx| host.read(cx).0.clone());
+        cx.update(|window, cx| {
+            window.activate_window();
+            InputState::focus(&input, window, cx);
+        });
+        cx.refresh().unwrap();
+        let text = "a line much longer than the input is wide, so it scrolls";
+        cx.simulate_input(text);
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| input.read(cx).scroll > gpui::px(0.)));
+
+        cx.update(|window, cx| window.blur(cx));
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| input.read(cx).scroll == gpui::px(0.)));
+
+        // Well above the line of text, still inside the frame.
+        cx.simulate_click(gpui::point(gpui::px(30.), gpui::px(4.)), Default::default());
+        cx.update(|window, cx| {
+            let state = input.read(cx);
+            assert!(state.focused(window));
+            assert!(state.selection().head < text.len() / 2);
+        });
     }
 
     #[test]

@@ -17,6 +17,27 @@ use gpui::{prelude::*, *};
 
 type KeyHandler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
+/// The text and its pointer handling, as tall as the frame so a click
+/// above or below the text still places the caret.
+fn text_area(state: &Entity<InputState>, window: &Window) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .on_mouse_down(
+            MouseButton::Left,
+            window.listener_for(state, InputState::press),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            window.listener_for(state, InputState::middle_press),
+        )
+        .child(TextElement(state.clone()))
+}
+
 /// The frame around an [`InputState`]: border, focus ring, addons.
 #[derive(IntoElement)]
 pub(crate) struct Input {
@@ -125,13 +146,7 @@ impl RenderOnce for Input {
             .text_color(theme::token::text())
             .when(self.mono, |frame| frame.font_family(theme::MONO))
             .children(self.prefix)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(TextElement(self.state.clone())),
-            )
+            .child(text_area(&self.state, window))
             .children(clear)
             .children(self.suffix);
         let mut frame = InputState::actions(&self.state, frame, window);
