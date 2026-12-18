@@ -38,6 +38,8 @@ pub(crate) struct SettingsUi {
     pub(crate) scroll: ScrollHandle,
     pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
     pub(crate) tools_task: Option<gpui::Task<()>>,
+    /// What an action button last reported: its key, text and a link to open.
+    pub(crate) note: Option<(&'static str, String, Option<String>)>,
 }
 
 pub(crate) struct Editing {
@@ -64,6 +66,7 @@ impl SettingsUi {
             scroll: ScrollHandle::new(),
             tools: Vec::new(),
             tools_task: None,
+            note: None,
         }
     }
 }
@@ -82,20 +85,33 @@ impl Shell {
         if self.settings == before {
             return;
         }
-        if item.key == catalog::ZOOM_KEY || item.key.starts_with("terminal.") {
+        if item.key == catalog::ZOOM_KEY
+            || item.key == "appearance.zoom_per_display"
+            || item.key.starts_with("terminal.")
+        {
             self.apply_sizes(window, cx);
         }
         if item.key == "agents.resume" {
             crate::desktop::agents::hooks::apply(self.settings.flag(item.key));
         }
-        if item.key == "keys.close_pane" {
-            input::set_close_key(self.settings.text(item.key), cx);
+        if item.key == "panes.close_on_exit" {
+            self.close_ended_shell(window, cx);
+        }
+        if item.key == "advanced.log_level" {
+            crate::desktop::logger::set_level(&self.settings.text(item.key));
+        }
+        if item.key.starts_with("keys.") {
+            input::set_keys(&self.settings, cx);
         }
         if item.key == "files.minimap" || item.key.starts_with("editor.") {
             self.restyle_files(window, cx);
         }
+        if item.key.starts_with("appearance.") || item.key.starts_with("colors.") {
+            self.apply_look(window, cx);
+            // Light and dark mode each have their own terminal scheme.
+            self.apply_scheme(window, cx);
+        }
         if item.key.starts_with("appearance.") {
-            self.apply_look(window);
             self.restyle_files(window, cx);
         }
         self.save_settings();
@@ -114,8 +130,9 @@ impl Shell {
     }
 
     /// Theme, accent and interface font from the settings, repainted.
-    pub(crate) fn apply_look(&self, window: &mut Window) {
+    pub(crate) fn apply_look(&self, window: &mut Window, cx: &mut gpui::App) {
         theme::look::set(self.settings.look(system_light(window)));
+        theme::look::apply(window, cx);
         // Every view paints with the new look, terminals included.
         window.refresh();
     }

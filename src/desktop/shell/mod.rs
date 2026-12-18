@@ -259,6 +259,10 @@ pub(super) struct Shell {
     pub(crate) _activation: Subscription,
     /// Plan usage per signed-in provider, as last read.
     pub(crate) usage: Vec<crate::desktop::usage::Usage>,
+    /// Colour schemes imported from other terminals.
+    pub(crate) imported: Vec<settings::import::Scheme>,
+    /// A newer release found by an update check.
+    pub(crate) update: Option<crate::desktop::updates::Release>,
     pub(crate) usage_loading: bool,
     pub(crate) usage_open: bool,
     /// Where the language server menu opened, while it is open.
@@ -324,12 +328,16 @@ impl Shell {
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));
-        crate::desktop::terminal::input::set_close_key(settings.text("keys.close_pane"), cx);
+        crate::desktop::terminal::input::set_keys(&settings, cx);
         theme::look::set(settings.look(settings::view::system_light(window)));
+        theme::look::apply(window, cx);
+        let imported = settings::import::load();
+        settings::import::activate(&settings, &imported);
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let names = names::load(&root);
         Self::watch(window, cx);
+        Self::check_updates_on_launch(cx);
         Self::leave_on_close_request(window, cx);
         let display_seen = window.display(cx).map(|display| display.id());
         let mut tabs = saved.tabs;
@@ -472,6 +480,8 @@ impl Shell {
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
             usage: Vec::new(),
+            imported,
+            update: None,
             usage_loading: false,
             usage_open: false,
             server_open: false,
@@ -737,8 +747,24 @@ impl Shell {
                 PaneCommand::Activate => {
                     if let Some(selector) = this.selector_of(terminal) {
                         this.open(selector, window, cx);
+                        this.mark_read(cx);
                         // Scrolling the strip mid-press would move the cells
                         // under the pointer and break a selection started there.
+                        this.pane_reveal.set(false);
+                    }
+                }
+                // Only moves focus between panes, never out of a text field,
+                // and doesn't count as reading the pane's results.
+                PaneCommand::Hovered => {
+                    let free = window.focused(cx).is_none()
+                        || this.chrome_focus.is_focused(window)
+                        || this
+                            .panes
+                            .values()
+                            .any(|pane| pane.view.read(cx).focused(window));
+                    if free && let Some(selector) = this.selector_of(terminal) {
+                        terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+                        this.open(selector, window, cx);
                         this.pane_reveal.set(false);
                     }
                 }

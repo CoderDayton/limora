@@ -121,7 +121,7 @@ impl Shell {
     }
 
     /// Search for the query in the background and show the matches.
-    fn run_find(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn run_find(&mut self, cx: &mut Context<Self>) {
         self.find.error = index::matcher(&self.find.query).err();
         self.find.seq += 1;
         // The old stamp is another query's; no recheck until this one lands.
@@ -329,7 +329,7 @@ impl Shell {
         let link = hit_link(hit);
         list_row(("name-hit", index))
             .px(zpx(space::S10))
-            .h(zpx(size::ROW))
+            .h(zpx(theme::look::row()))
             .gap(zpx(space::S6))
             .text_size(zpx(size::SMALL))
             .child(crate::desktop::ui::components::file_glyph(
@@ -358,7 +358,7 @@ impl Shell {
         let path = first.path.clone();
         let header = list_row(("file-hit", index))
             .px(zpx(space::S8))
-            .h(zpx(size::ROW))
+            .h(zpx(theme::look::row()))
             .gap(zpx(space::S6))
             .text_size(zpx(size::SMALL))
             .child(chevron(("fold", index), !folded, token::text_faint()))

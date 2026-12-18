@@ -6,7 +6,7 @@ use crate::desktop::{
     git::diff::Source,
     settings::Settings,
     shell::{Dialog, Shell},
-    tabs::{Axis, Mode},
+    tabs::Mode,
     terminal::{OpenFile, PaneCommand},
     ui::{
         components::{glyph, line, meta, modal_button, modal_panel, zpx},
@@ -363,13 +363,14 @@ impl Shell {
         let split = self.settings.text("files.open_as") == "split"
             && !self.tabs.iter().any(|tab| tab.contains(&key));
         if split && let Some(index) = self.active_tab() {
+            let axis = self.new_pane_axis(cx);
             let tab = &self.tabs[index];
             let fits = tab.mode != Mode::Tiled
                 || tab
-                    .split_rect(Axis::Row)
+                    .split_rect(axis)
                     .is_none_or(|rect| self.pane_fits(tab, rect, window, cx));
             if fits {
-                self.tabs[index].split(key.clone(), Axis::Row);
+                self.tabs[index].split(key.clone(), axis);
             }
         }
         self.open(key, window, cx);
@@ -422,7 +423,7 @@ impl Shell {
     pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<String> = self.editors.keys().cloned().collect();
         if !self.ask_unsaved(&files, Closing::Window, window, cx) {
-            self.leave(cx);
+            self.quit(cx);
         }
     }
 
@@ -463,7 +464,7 @@ impl Shell {
                 self.terminate(&[pane], cx);
             }
             Closing::Tabs(ids) => self.drop_tabs(&ids, window, cx),
-            Closing::Window => self.leave(cx),
+            Closing::Window => self.quit(cx),
         }
         cx.notify();
     }

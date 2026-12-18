@@ -10,8 +10,16 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
-        // The window zooms on these; a terminal program never sees them.
-        let mut command = close_pane(key, cx).or_else(|| zoom_command(key));
+        // The app's shortcuts; a terminal program never sees them.
+        let command = match shortcut(key, cx) {
+            Some(Shortcut::Find) => {
+                self.open_find(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            Some(Shortcut::Pane(command)) => Some(command),
+            None => None,
+        };
         if command.is_none() && key.modifiers.control && key.modifiers.shift {
             match key.key.as_str() {
                 "c" | "C" => {
@@ -24,16 +32,11 @@ impl TerminalView {
                     cx.stop_propagation();
                     return;
                 }
-                "f" | "F" => {
-                    self.open_find(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                key => command = pane_command(key),
+                _ => {}
             }
         }
         // Legacy terminal encodings cannot carry Ctrl+Tab, so the app can own it.
-        let command = command.or_else(|| cycle_pane(key)).or_else(|| {
+        let command = command.or_else(|| {
             (key.modifiers.control && !key.modifiers.shift && key.key == "tab")
                 .then_some(PaneCommand::CycleTab(1))
         });
@@ -105,37 +108,16 @@ impl TerminalView {
             KeyEventKind::Press
         };
         let event = KeyEvent::new_with_kind(code, modifiers, kind);
+        let alt_escape = cx.try_global::<Keys>().is_none_or(|keys| keys.alt_escape);
         self.send_with(
             move |mirror| match mirror.engine() {
-                Some(engine) => presentation::encode_key(engine, event),
+                Some(engine) => presentation::encode_key_with(engine, event, alt_escape),
                 None => Ok(Vec::new()),
             },
             cx,
         );
         cx.stop_propagation();
     }
-}
-
-/// Ctrl+=, Ctrl+- and Ctrl+0 zoom the window in, out and back. With Shift
-/// they zoom only the terminal text; shifted keys can arrive as `+`, `_`
-/// and `)`.
-pub(crate) fn zoom_command(key: &gpui::Keystroke) -> Option<PaneCommand> {
-    if !key.modifiers.control || key.modifiers.alt {
-        return None;
-    }
-    let shift = key.modifiers.shift;
-    Some(match key.key.as_str() {
-        "+" => PaneCommand::ZoomTerminal(Some(1)),
-        "_" => PaneCommand::ZoomTerminal(Some(-1)),
-        ")" => PaneCommand::ZoomTerminal(None),
-        "=" if shift => PaneCommand::ZoomTerminal(Some(1)),
-        "-" if shift => PaneCommand::ZoomTerminal(Some(-1)),
-        "0" if shift => PaneCommand::ZoomTerminal(None),
-        "=" => PaneCommand::ZoomIn,
-        "-" => PaneCommand::ZoomOut,
-        "0" => PaneCommand::ZoomReset,
-        _ => return None,
-    })
 }
 
 /// A recorded shortcut as it is shown and saved, such as `Ctrl+Shift+T`.
@@ -160,57 +142,153 @@ pub(crate) fn shortcut_text(keystroke: &gpui::Keystroke) -> String {
     text
 }
 
-/// The shortcut that closes the focused pane, as the settings hold it.
-struct CloseKey(String);
-
-impl gpui::Global for CloseKey {}
-
-pub(crate) fn set_close_key(shortcut: String, cx: &mut App) {
-    cx.set_global(CloseKey(shortcut));
+/// What a `keys.*` shortcut does.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Shortcut {
+    Pane(PaneCommand),
+    /// Find in the terminal; other panes have their own find.
+    Find,
 }
 
-/// Close-pane when `key` is its shortcut. Every pane kind asks this before
-/// its own keys, so it works in terminals, files and diffs alike.
-pub(crate) fn close_pane(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
-    let shortcut = cx.try_global::<CloseKey>()?;
-    (shortcut_text(key) == shortcut.0).then_some(PaneCommand::ClosePane)
+/// Every rebindable shortcut, by its settings key.
+const SHORTCUTS: [(&str, Shortcut); 18] = [
+    ("keys.new_tab", Shortcut::Pane(PaneCommand::NewTab)),
+    (
+        "keys.split_right",
+        Shortcut::Pane(PaneCommand::Split { stacked: false }),
+    ),
+    (
+        "keys.split_down",
+        Shortcut::Pane(PaneCommand::Split { stacked: true }),
+    ),
+    ("keys.close_pane", Shortcut::Pane(PaneCommand::ClosePane)),
+    (
+        "keys.focus_previous",
+        Shortcut::Pane(PaneCommand::CyclePane(-1)),
+    ),
+    ("keys.focus_next", Shortcut::Pane(PaneCommand::CyclePane(1))),
+    (
+        "keys.previous_tab",
+        Shortcut::Pane(PaneCommand::CycleTab(-1)),
+    ),
+    ("keys.layout", Shortcut::Pane(PaneCommand::ToggleLayout)),
+    ("keys.sidebar", Shortcut::Pane(PaneCommand::ToggleSidebar)),
+    ("keys.files", Shortcut::Pane(PaneCommand::ToggleFiles)),
+    ("keys.find", Shortcut::Find),
+    ("keys.zoom_in", Shortcut::Pane(PaneCommand::ZoomIn)),
+    ("keys.zoom_out", Shortcut::Pane(PaneCommand::ZoomOut)),
+    ("keys.zoom_reset", Shortcut::Pane(PaneCommand::ZoomReset)),
+    (
+        "keys.terminal_zoom_in",
+        Shortcut::Pane(PaneCommand::ZoomTerminal(Some(1))),
+    ),
+    (
+        "keys.terminal_zoom_out",
+        Shortcut::Pane(PaneCommand::ZoomTerminal(Some(-1))),
+    ),
+    (
+        "keys.terminal_zoom_reset",
+        Shortcut::Pane(PaneCommand::ZoomTerminal(None)),
+    ),
+    ("keys.settings", Shortcut::Pane(PaneCommand::OpenSettings)),
+];
+
+/// A shortcut as modifiers and a lowercase key. GPUI drops Shift from
+/// shifted symbols (Ctrl+Shift+[ arrives as Ctrl+{), so those are stored as
+/// Shift and the unshifted key, as on a US layout.
+#[derive(Debug, PartialEq, Eq)]
+struct Chord {
+    control: bool,
+    alt: bool,
+    shift: bool,
+    platform: bool,
+    key: String,
 }
 
-/// The workspace shortcut on Ctrl+Shift+`key`.
-/// Ctrl+Shift+`[` and `]`. GPUI folds Shift into bracket keys, so they arrive
-/// as Ctrl+{ and Ctrl+}.
-pub(crate) fn cycle_pane(key: &gpui::Keystroke) -> Option<PaneCommand> {
-    let step = match key.key.as_str() {
-        "{" => -1,
-        "}" => 1,
-        _ => return None,
-    };
-    (key.modifiers.control && !key.modifiers.alt).then_some(PaneCommand::CyclePane(step))
-}
+impl Chord {
+    fn new(modifiers: gpui::Modifiers, key: &str) -> Self {
+        let shifted = "~!@#$%^&*()_+{}|:\"<>?";
+        let plain = "`1234567890-=[]\\;',./";
+        let mut chars = key.chars();
+        let unshifted = match (chars.next(), chars.next()) {
+            (Some(ch), None) => shifted.find(ch).and_then(|at| plain[at..].chars().next()),
+            _ => None,
+        };
+        Self {
+            control: modifiers.control,
+            alt: modifiers.alt,
+            shift: modifiers.shift || unshifted.is_some(),
+            platform: modifiers.platform,
+            key: unshifted.map_or_else(|| key.to_lowercase(), String::from),
+        }
+    }
 
-pub(crate) fn pane_shortcut(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
-    if let Some(close) = close_pane(key, cx) {
-        Some(close)
-    } else if key.modifiers.control && key.modifiers.shift {
-        pane_command(&key.key)
-    } else if key.modifiers.control && !key.modifiers.alt && key.key == "tab" {
-        Some(PaneCommand::CycleTab(1))
-    } else {
-        cycle_pane(key).or_else(|| zoom_command(key))
+    /// A saved shortcut such as `Ctrl+Shift+[` or `Ctrl++`.
+    fn parse(text: &str) -> Option<Self> {
+        let mut modifiers = gpui::Modifiers::default();
+        let mut rest = text.trim();
+        loop {
+            let held = if let Some(after) = rest.strip_prefix("Ctrl+") {
+                modifiers.control = true;
+                after
+            } else if let Some(after) = rest.strip_prefix("Alt+") {
+                modifiers.alt = true;
+                after
+            } else if let Some(after) = rest.strip_prefix("Shift+") {
+                modifiers.shift = true;
+                after
+            } else if let Some(after) = rest.strip_prefix("Super+") {
+                modifiers.platform = true;
+                after
+            } else {
+                break;
+            };
+            rest = held;
+        }
+        (!rest.is_empty()).then(|| Self::new(modifiers, rest))
     }
 }
 
-pub(crate) fn pane_command(key: &str) -> Option<PaneCommand> {
-    Some(match key.to_lowercase().as_str() {
-        "t" => PaneCommand::NewTab,
-        "b" => PaneCommand::ToggleSidebar,
-        "e" => PaneCommand::ToggleFiles,
-        "tab" => PaneCommand::CycleTab(-1),
-        "d" => PaneCommand::Split { stacked: false },
-        "s" => PaneCommand::Split { stacked: true },
-        "l" => PaneCommand::ToggleLayout,
-        _ => return None,
-    })
+/// The `keys.*` settings, applied at launch and on every change.
+struct Keys {
+    bindings: Vec<(Chord, Shortcut)>,
+    alt_escape: bool,
+}
+
+impl gpui::Global for Keys {}
+
+pub(crate) fn set_keys(settings: &settings::Settings, cx: &mut App) {
+    let bindings = SHORTCUTS
+        .iter()
+        .filter_map(|&(name, action)| Some((Chord::parse(&settings.text(name))?, action)))
+        .collect();
+    cx.set_global(Keys {
+        bindings,
+        alt_escape: settings.flag("keys.alt_escape"),
+    });
+}
+
+/// The shortcut bound to `key`. Every pane kind asks this before its own
+/// keys, so the shortcuts work in terminals, files and diffs alike.
+pub(crate) fn shortcut(key: &gpui::Keystroke, cx: &App) -> Option<Shortcut> {
+    let chord = Chord::new(key.modifiers, &key.key);
+    let keys = cx.try_global::<Keys>()?;
+    keys.bindings
+        .iter()
+        .find(|(bound, _)| *bound == chord)
+        .map(|&(_, action)| action)
+}
+
+pub(crate) fn pane_shortcut(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
+    match shortcut(key, cx) {
+        Some(Shortcut::Pane(command)) => Some(command),
+        Some(Shortcut::Find) => None,
+        None => (key.modifiers.control
+            && !key.modifiers.shift
+            && !key.modifiers.alt
+            && key.key == "tab")
+            .then_some(PaneCommand::CycleTab(1)),
+    }
 }
 
 impl EntityInputHandler for TerminalView {
@@ -345,5 +423,89 @@ mod tests {
         assert_eq!(replace_preedit("a🙂b", Some(2..2), "界"), "a界b");
         assert_eq!(replace_preedit("partial", None, "確定"), "確定");
         assert_eq!(replace_preedit("a🙂", Some(99..100), "b"), "a🙂b");
+    }
+
+    fn pressed(modifiers: &str, key: &str) -> Chord {
+        let modifiers = gpui::Modifiers {
+            control: modifiers.contains('c'),
+            alt: modifiers.contains('a'),
+            shift: modifiers.contains('s'),
+            platform: false,
+            function: false,
+        };
+        Chord::new(modifiers, key)
+    }
+
+    #[test]
+    fn saved_shortcuts_match_the_keys_gpui_reports() {
+        let parse = |text| Chord::parse(text).unwrap();
+        // GPUI drops Shift from shifted symbols and keeps it on letters.
+        assert_eq!(parse("Ctrl+Shift+["), pressed("c", "{"));
+        assert_eq!(parse("Ctrl+Shift+="), pressed("c", "+"));
+        assert_eq!(parse("Ctrl+Shift+="), pressed("cs", "="));
+        assert_eq!(parse("Ctrl+Shift+0"), pressed("c", ")"));
+        assert_eq!(parse("Ctrl+Shift+T"), pressed("cs", "t"));
+        assert_eq!(parse("Ctrl+Shift+Tab"), pressed("cs", "tab"));
+        assert_eq!(parse("Ctrl++"), pressed("c", "+"));
+        assert_eq!(parse("Ctrl+,"), pressed("c", ","));
+        assert_eq!(parse("Alt+F5"), pressed("a", "f5"));
+        assert_ne!(parse("Ctrl+="), pressed("c", "+"));
+        assert_ne!(parse("Ctrl+Shift+T"), pressed("cas", "t"));
+        assert_eq!(Chord::parse("Ctrl+"), None);
+        assert_eq!(Chord::parse(""), None);
+    }
+
+    #[test]
+    fn what_the_recorder_saves_matches_the_same_keys() {
+        for (modifiers, key) in [("c", "{"), ("cs", "w"), ("c", "+"), ("cs", "tab")] {
+            let chord = pressed(modifiers, key);
+            let keystroke = gpui::Keystroke {
+                modifiers: gpui::Modifiers {
+                    control: chord.control,
+                    alt: chord.alt,
+                    shift: modifiers.contains('s'),
+                    platform: false,
+                    function: false,
+                },
+                key: key.into(),
+                key_char: None,
+            };
+            assert_eq!(Chord::parse(&shortcut_text(&keystroke)), Some(chord));
+        }
+    }
+
+    #[test]
+    fn default_shortcuts_are_the_old_bindings() {
+        use crate::desktop::settings::catalog;
+        let bound = |name: &str| {
+            let item = catalog::item(name).unwrap();
+            let text = item.default.value();
+            Chord::parse(text.as_str().unwrap()).unwrap()
+        };
+        let expect = [
+            ("keys.new_tab", pressed("cs", "t")),
+            ("keys.split_right", pressed("cs", "d")),
+            ("keys.split_down", pressed("cs", "s")),
+            ("keys.close_pane", pressed("cs", "w")),
+            ("keys.focus_previous", pressed("c", "{")),
+            ("keys.focus_next", pressed("c", "}")),
+            ("keys.previous_tab", pressed("cs", "tab")),
+            ("keys.layout", pressed("cs", "l")),
+            ("keys.sidebar", pressed("cs", "b")),
+            ("keys.files", pressed("cs", "e")),
+            ("keys.find", pressed("cs", "f")),
+            ("keys.zoom_in", pressed("c", "=")),
+            ("keys.zoom_out", pressed("c", "-")),
+            ("keys.zoom_reset", pressed("c", "0")),
+            ("keys.terminal_zoom_in", pressed("c", "+")),
+            ("keys.terminal_zoom_out", pressed("c", "_")),
+            ("keys.terminal_zoom_reset", pressed("c", ")")),
+            ("keys.settings", pressed("c", ",")),
+        ];
+        assert_eq!(expect.len(), SHORTCUTS.len());
+        for ((name, chord), (listed, _)) in expect.into_iter().zip(SHORTCUTS) {
+            assert_eq!(name, listed);
+            assert_eq!(bound(name), chord, "{name}");
+        }
     }
 }

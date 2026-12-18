@@ -300,6 +300,14 @@ pub(crate) const SCHEME: Item = Item {
     control: Control::Shortcut,
     default: Initial::Text("Limora Dark"),
 };
+/// The scheme for light mode, picked while Editing is on Light mode.
+pub(crate) const SCHEME_LIGHT: Item = Item {
+    key: "colors.scheme_light",
+    label: "Light color scheme",
+    hint: "",
+    control: Control::Shortcut,
+    default: Initial::Text("Limora Light"),
+};
 
 /// Keys the typed settings own; the window reads and writes them through those.
 pub(crate) const ZOOM_KEY: &str = "appearance.zoom";
@@ -472,7 +480,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         "appearance.numerals",
                         "Numerals",
                         "Tabular keeps columns of digits aligned.",
-                        "tabular",
+                        "proportional",
                         &[("tabular", "Tabular"), ("proportional", "Proportional")],
                     ),
                 ],
@@ -982,7 +990,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         "panes.close_on_exit",
                         "Close the pane when its shell exits",
                         "",
-                        false,
+                        true,
                     ),
                 ],
             ),
@@ -1561,20 +1569,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
             group(
                 "Data",
                 "",
-                &[
-                    toggle(
-                        "advanced.telemetry",
-                        "Send anonymous usage data",
-                        "Never includes terminal content.",
-                        false,
-                    ),
-                    action(
-                        "advanced.clear_cache",
-                        "Cached data",
-                        "Icons, git status and the file index.",
-                        "Clear",
-                    ),
-                ],
+                &[action(
+                    "advanced.clear_cache",
+                    "Cached data",
+                    "Icons, git status and the file index.",
+                    "Clear",
+                )],
             ),
         ],
     },

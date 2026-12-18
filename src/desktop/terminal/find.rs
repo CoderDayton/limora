@@ -83,6 +83,10 @@ impl TerminalView {
         cx.notify();
     }
 
+    pub(crate) fn find_focused(&self, window: &Window, cx: &App) -> bool {
+        self.find.open && self.find.query.read(cx).focused(window)
+    }
+
     pub(crate) fn found(&self) -> Option<&Found> {
         let found = self.client.view().find.as_deref()?;
         (self.find.open && found.generation == self.find.generation).then_some(found)

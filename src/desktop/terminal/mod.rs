@@ -6,6 +6,7 @@ pub(crate) mod input;
 mod link_input;
 pub(crate) mod links;
 mod paint;
+mod words;
 
 use crate::desktop::{bench, files, settings, ui::theme};
 use crate::{
@@ -45,6 +46,10 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 const REVEAL_QUIET: Duration = Duration::from_millis(40);
 const REVEAL_MAX: Duration = Duration::from_millis(400);
 const REVEAL_POLL: Duration = Duration::from_millis(10);
+/// How long the scrollbar set to show on scroll stays after the view moves.
+const SCROLLBAR_SHOWN: Duration = Duration::from_millis(1000);
+const SCROLLBAR_WIDTH: f32 = 6.;
+const SCROLLBAR_MIN: f32 = 24.;
 
 pub(crate) struct TerminalView {
     client: Client,
@@ -79,6 +84,10 @@ pub(crate) struct TerminalView {
     pressed: Option<mouse::Button>,
     pending_motion: Option<Report>,
     wheel_remainder: f32,
+    /// When the view last scrolled through history, and the repaint that
+    /// hides the scrollbar after.
+    scrolled: Option<Instant>,
+    scrollbar_fade: Option<gpui::Task<()>>,
     /// Whether a blinking cursor is in its shown half.
     blink_shown: bool,
     /// The blink timer; runs only while this pane is focused with blink on.
@@ -126,7 +135,7 @@ impl TerminalView {
     /// Colors, scrollback length, bright bold and images, which live in the
     /// engine and the surface rather than in painting. The mirror applies
     /// them now and to every new attachment.
-    fn apply_screen_settings(&self) {
+    pub(crate) fn apply_screen_settings(&self) {
         let colors = theme::terminal_colors();
         let (bold_bright, scrollback, images) = (
             self.text.bold_bright,
@@ -274,6 +283,8 @@ impl TerminalView {
             pressed: None,
             pending_motion: None,
             wheel_remainder: 0.,
+            scrolled: None,
+            scrollbar_fade: None,
             blink_shown: true,
             blinker: None,
             hover: None,
@@ -716,10 +727,24 @@ impl TerminalView {
         } else if event.button == MouseButton::Left
             && let Some(anchor) = self.anchor(event.position)
         {
-            // A click clears any selection; dragging starts a new one.
-            self.anchors = None;
+            // A double-click selects a word, a triple-click its line.
+            let span = self
+                .frame
+                .as_ref()
+                .filter(|_| event.click_count >= 2)
+                .and_then(|frame| {
+                    let at = self.position(event.position);
+                    let (start, end) = if event.click_count == 2 {
+                        words::word(frame, at, &self.text.word_separators)
+                    } else {
+                        words::line(frame, at)
+                    };
+                    Some((frame.anchor(start)?, frame.anchor(end)?))
+                });
+            // Otherwise a click clears any selection; dragging starts a new one.
+            self.anchors = span;
+            self.press = span.is_none().then_some(anchor);
             self.relocate();
-            self.press = Some(anchor);
             self.selecting = true;
             cx.notify();
         }
@@ -838,8 +863,54 @@ impl TerminalView {
         }
     }
 
+    fn hovered(&mut self, hovered: &bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !*hovered && self.hover.take().is_some() {
+            cx.notify();
+        }
+        // Not from this pane's own find bar; the shell decides the rest.
+        if *hovered
+            && self.text.focus_follows_mouse
+            && !self.focused(window)
+            && !self.find_focused(window, cx)
+        {
+            cx.emit(PaneCommand::Hovered);
+        }
+    }
+
+    /// The scrollback thumb, in the pane's right padding.
+    fn scrollbar(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        match self.text.scrollbar.as_str() {
+            "never" => return None,
+            "always" => {}
+            _ => {
+                let left = self
+                    .scrolled
+                    .and_then(|at| SCROLLBAR_SHOWN.checked_sub(at.elapsed()))
+                    .filter(|left| !left.is_zero())?;
+                self.scrollbar_fade = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(left).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+            }
+        }
+        let bar = self.client.view().scrollbar?;
+        let track = f32::from(self.bounds.size.height);
+        let (top, height) = thumb(bar.offset, bar.len, bar.total, track)?;
+        Some(
+            div()
+                .absolute()
+                .top(px(self.text.padding + 4. + top))
+                .right(px((self.text.padding + 10. - SCROLLBAR_WIDTH) / 2.))
+                .w(px(SCROLLBAR_WIDTH))
+                .h(px(height))
+                .rounded(px(SCROLLBAR_WIDTH / 2.))
+                .bg(theme::token::text_muted().opacity(0.5)),
+        )
+    }
+
     /// Scroll the view through history; the mirror publishes the new frame.
-    fn scroll_view(&self, rows: isize) {
+    fn scroll_view(&mut self, rows: isize) {
+        self.scrolled = Some(Instant::now());
         self.client.run(move |mirror| {
             if let Some(engine) = mirror.engine_mut() {
                 engine.scroll_view(rows);
@@ -909,8 +980,11 @@ pub(crate) enum PaneCommand {
     ZoomTerminal(Option<i8>),
     /// End the focused pane's session and close the pane.
     ClosePane,
+    OpenSettings,
     /// The pane was clicked.
     Activate,
+    /// The pointer entered the pane with focus follows mouse on.
+    Hovered,
     /// The program rang the bell.
     Bell,
     ShowSource(bool),
@@ -974,7 +1048,7 @@ impl TerminalView {
         self.client.view().title.clone()
     }
 
-    fn focused(&self, window: &Window) -> bool {
+    pub(crate) fn focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
 
@@ -1003,6 +1077,17 @@ fn trim_gutter(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A scrollbar thumb's top and height in a `track` pixels tall, or `None`
+/// with nothing to scroll.
+fn thumb(offset: u64, len: u64, total: u64, track: f32) -> Option<(f32, f32)> {
+    if total <= len || track <= 0. {
+        return None;
+    }
+    let height = (track * len as f32 / total as f32).clamp(SCROLLBAR_MIN.min(track), track);
+    let top = (track - height) * offset.min(total - len) as f32 / (total - len) as f32;
+    Some((top, height))
 }
 
 fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
@@ -1043,11 +1128,8 @@ impl TerminalView {
             } else {
                 CursorStyle::Arrow
             })
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && this.hover.take().is_some() {
-                    cx.notify();
-                }
-            }))
+            .on_hover(cx.listener(Self::hovered))
+            .children(self.scrollbar(cx))
             .children(self.link_overlays(cx))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
@@ -1114,5 +1196,16 @@ mod tests {
         assert_eq!(super::trim_gutter("  a\n    b\n\n  c"), "a\n  b\n\nc");
         assert_eq!(super::trim_gutter("a\n  b"), "a\n  b");
         assert_eq!(super::trim_gutter("   x"), "x");
+    }
+
+    #[test]
+    fn the_thumb_tracks_the_view() {
+        use super::thumb;
+        assert_eq!(thumb(0, 24, 24, 480.), None);
+        assert_eq!(thumb(0, 24, 48, 480.), Some((0., 240.)));
+        assert_eq!(thumb(24, 24, 48, 480.), Some((240., 240.)));
+        assert_eq!(thumb(12, 24, 48, 480.), Some((120., 240.)));
+        // A long scrollback keeps the thumb big enough to see.
+        assert_eq!(thumb(10_000, 24, 10_024, 480.), Some((456., 24.)));
     }
 }

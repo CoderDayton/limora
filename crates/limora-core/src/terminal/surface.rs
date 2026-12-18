@@ -469,6 +469,10 @@ impl Engine {
             bar.offset + bar.len < bar.total
         }
     }
+    /// Where the view is in the scrollback, in rows.
+    pub fn scrollbar(&self) -> Option<ghostty_vt::terminal::Scrollbar> {
+        self.terminal.scrollbar().ok()
+    }
     pub fn follow_output(&mut self) {
         self.terminal
             .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Bottom);

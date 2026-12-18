@@ -1,13 +1,14 @@
 //! Opening, creating, and cycling sessions, and refreshing the workspace.
 pub(crate) mod menu;
 pub(crate) mod revive;
+pub(crate) mod startup;
 
 use super::tabs::{Axis, Mode, Tab};
 use crate::{
     client::Phase,
     desktop::{
         files::tabs as file_tabs,
-        shell::{Pane, Shell},
+        shell::{Dialog, Pane, Shell},
         terminal::PaneCommand,
         workspace::{self, State},
     },
@@ -61,8 +62,12 @@ impl Shell {
                 self.zoom(command, window, cx)
             }
             PaneCommand::ZoomTerminal(step) => self.zoom_terminal(step, window, cx),
+            PaneCommand::OpenSettings => self.show_dialog(Dialog::Settings, window, cx),
             // The shell handles clicks where it knows which pane was hit.
-            PaneCommand::Activate | PaneCommand::Bell | PaneCommand::ShowSource(_) => {}
+            PaneCommand::Activate
+            | PaneCommand::Hovered
+            | PaneCommand::Bell
+            | PaneCommand::ShowSource(_) => {}
         }
         cx.notify();
     }
@@ -290,6 +295,9 @@ impl Shell {
     }
 
     fn drop_ended_shells(&mut self) {
+        if !self.settings.flag("panes.close_on_exit") {
+            return;
+        }
         let ended: Vec<String> = self
             .tabs
             .iter()
@@ -437,6 +445,9 @@ impl Shell {
     }
 
     fn focus_is_ended_shell(&self) -> bool {
+        if !self.settings.flag("panes.close_on_exit") {
+            return false;
+        }
         // Offline is a recovered screen the user chose to view, not an exit.
         let ended = self.status.phase == Phase::Ended;
         self.snapshot
@@ -506,7 +517,17 @@ impl Shell {
     /// Start a session in the focused space: in a new tab, or beside the
     /// focused pane along `split`.
     fn new_session(&mut self, split: Option<Axis>, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.space_cwd();
+        let current = self
+            .snapshot
+            .session(&self.focus)
+            .map(|(_, session)| session.cwd.clone());
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let cwd = start_dir(
+            &self.settings.text("panes.start_in"),
+            self.space_cwd(),
+            current,
+            home,
+        );
         let place = split.map_or(Place::Tab(None), Place::Split);
         self.start_typed(cwd, None, place, None, window, cx);
     }
@@ -546,6 +567,7 @@ impl Shell {
         }
         let root = self.root.clone();
         let size = self.pane_size;
+        let command = new_pane_command(&self.settings);
         // The tab to split, fixed now: focus may move while the session starts.
         let split = split.and_then(|axis| Some((self.tabs[self.active_tab()?].id, axis)));
         cx.spawn_in(window, async move |this, cx| {
@@ -559,9 +581,9 @@ impl Shell {
                     };
                     match typed {
                         Some(typed) => {
-                            limora_core::cli::start_typing(&root, cwd, size, Vec::new(), typed)
+                            limora_core::cli::start_typing(&root, cwd, size, command, typed)
                         }
-                        None => crate::app::start_session(&root, cwd, size, None, Vec::new()),
+                        None => crate::app::start_session(&root, cwd, size, None, command),
                     }
                 })
                 .await;
@@ -779,6 +801,15 @@ impl Shell {
         self.editors.remove(selector);
     }
 
+    /// Quit the app. With Keep sessions alive off, every live session ends
+    /// first instead of staying with the background service.
+    pub(crate) fn quit(&mut self, cx: &gpui::App) -> ! {
+        if !self.settings.flag("advanced.keep_sessions") {
+            end_live_sessions(&self.root);
+        }
+        self.leave(cx)
+    }
+
     /// Expand or collapse a folder in Files.
     pub(super) fn toggle(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !self.expanded.remove(&path) {
@@ -792,4 +823,109 @@ impl Shell {
 pub(super) enum Place {
     Tab(Option<(u64, bool)>),
     Split(Axis),
+}
+
+/// Ask every live session under `root` to end, side by side.
+fn end_live_sessions(root: &Path) {
+    use limora_core::coordinator::{self, wire};
+    let Ok(list) =
+        coordinator::request(root, wire::Request::List).and_then(limora_core::api::entries)
+    else {
+        return;
+    };
+    std::thread::scope(|scope| {
+        for entry in &list {
+            if entry.state() != limora_core::api::RecordingState::Live {
+                continue;
+            }
+            let Some(name) = entry.name.as_deref() else {
+                continue;
+            };
+            scope.spawn(move || {
+                if let Err(error) = protocol::request(&root.join(name), Request::Terminate) {
+                    eprintln!("limora: {name} not ended: {error:#}");
+                }
+            });
+        }
+    });
+}
+
+/// What a new pane runs, per `settings`.
+pub(crate) fn new_pane_command(settings: &crate::desktop::settings::Settings) -> Vec<String> {
+    shell_command(
+        &settings.text("panes.shell"),
+        &settings.text("panes.shell_args"),
+        std::env::var("SHELL").ok(),
+    )
+}
+
+/// What a new pane runs, from New terminals' shell and arguments. Empty
+/// leaves it to the core (its `$SHELL`); `login` is this process's `$SHELL`,
+/// for arguments to the system shell.
+fn shell_command(shell: &str, args: &str, login: Option<String>) -> Vec<String> {
+    let args = args.split_whitespace().map(str::to_owned);
+    let program = match shell.trim() {
+        "" | "System shell" if args.clone().next().is_none() => return Vec::new(),
+        "" | "System shell" => login.unwrap_or_else(|| "/bin/sh".into()),
+        named => named.to_owned(),
+    };
+    std::iter::once(program).chain(args).collect()
+}
+
+/// Where a new pane starts, per New terminals' Start in: the space's folder,
+/// the focused pane's folder, or home. Each falls back to the space's.
+fn start_dir(
+    choice: &str,
+    space: Option<PathBuf>,
+    current: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let picked = match choice {
+        "current" => current,
+        "home" => home,
+        _ => None,
+    };
+    picked.or(space)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_shell_without_arguments_is_left_to_the_core() {
+        assert!(shell_command("System shell", "  ", Some("/bin/zsh".into())).is_empty());
+        assert_eq!(
+            shell_command("System shell", "--login -i", Some("/bin/zsh".into())),
+            ["/bin/zsh", "--login", "-i"]
+        );
+        assert_eq!(shell_command("System shell", "-l", None), ["/bin/sh", "-l"]);
+    }
+
+    #[test]
+    fn a_named_shell_runs_with_its_arguments() {
+        assert_eq!(shell_command("fish", "", None), ["fish"]);
+        assert_eq!(
+            shell_command("bash", " --login  --norc ", Some("/bin/zsh".into())),
+            ["bash", "--login", "--norc"]
+        );
+    }
+
+    #[test]
+    fn a_new_pane_starts_where_start_in_says() {
+        let (space, current, home) = (
+            Some(PathBuf::from("/space")),
+            Some(PathBuf::from("/space/src")),
+            Some(PathBuf::from("/home/u")),
+        );
+        let dir = |choice, current: &Option<PathBuf>, home: &Option<PathBuf>| {
+            start_dir(choice, space.clone(), current.clone(), home.clone())
+        };
+        assert_eq!(dir("space", &current, &home), space);
+        assert_eq!(dir("current", &current, &home), current);
+        assert_eq!(dir("home", &current, &home), home);
+        // No focused session or no home: the space's folder.
+        assert_eq!(dir("current", &None, &home), space);
+        assert_eq!(dir("home", &current, &None), space);
+    }
 }

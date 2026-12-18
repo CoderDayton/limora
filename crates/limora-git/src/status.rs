@@ -28,6 +28,14 @@ pub(crate) type View = (
 static LINE_TOTALS: LazyLock<Mutex<HashMap<PathBuf, (u64, LineTotals)>>> =
     LazyLock::new(Default::default);
 
+/// Forget the cached line totals, so the next status counts them again.
+pub fn clear_cache() {
+    LINE_TOTALS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Badge {
     Modified,

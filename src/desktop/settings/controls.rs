@@ -1,5 +1,8 @@
 //! The settings window's rows and the control each kind of setting uses.
-use super::catalog::{self, Control, Item, Range, SCHEMES};
+use super::{
+    catalog::{self, Control, Item, Range, SCHEMES},
+    import::{Format, Scheme},
+};
 use crate::desktop::{
     shell::Shell,
     ui::{
@@ -338,13 +341,37 @@ impl Shell {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        outlined_button(id(item.key, "action"))
+        let note = (self.settings_ui.note.as_ref())
+            .filter(|(key, ..)| *key == item.key)
+            .map(|(_, text, url)| {
+                let note = div()
+                    .id(id(item.key, "note"))
+                    .max_w(zpx(320.))
+                    .text_size(zpx(size::META))
+                    .text_color(token::text_muted())
+                    .child(text.clone());
+                match url.clone() {
+                    Some(url) => note
+                        .cursor_pointer()
+                        .text_color(Tone::Accent.solid())
+                        .hover(|note| note.underline())
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                    None => note,
+                }
+            });
+        let button = outlined_button(id(item.key, "action"))
             .h(zpx(32.))
             .px(zpx(space::S14))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.run_settings_action(item.key, window, cx)
-            }))
+            }));
+        div()
+            .flex()
+            .items_center()
+            .gap(zpx(space::S10))
+            .children(note)
+            .child(button)
             .into_any_element()
     }
 
@@ -352,6 +379,13 @@ impl Shell {
     fn run_settings_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             "advanced.open_file" => self.open_settings_file(cx),
+            "colors.import_ghostty" => {
+                self.import_scheme("colors.import_ghostty", Format::Ghostty, window, cx)
+            }
+            "colors.import_yaml" => {
+                self.import_scheme("colors.import_yaml", Format::Yaml, window, cx)
+            }
+            "about.version" => self.check_updates_now("about.version", cx),
             "advanced.reveal" => {
                 if let Some(folder) =
                     crate::desktop::settings::path().and_then(|path| path.parent().map(Into::into))
@@ -363,9 +397,19 @@ impl Shell {
             "advanced.reset_all" => {
                 self.settings.reset_prefs();
                 self.apply_sizes(window, cx);
-                self.apply_look(window);
+                self.apply_look(window, cx);
+                self.apply_scheme(window, cx);
+                crate::desktop::terminal::input::set_keys(&self.settings, cx);
                 self.restyle_files(window, cx);
+                crate::desktop::logger::set_level(&self.settings.text("advanced.log_level"));
                 self.save_settings();
+            }
+            "advanced.clear_cache" => {
+                crate::desktop::ui::components::clear_glyph_cache();
+                crate::desktop::workspace::clear_cache();
+                limora_git::status::clear_cache();
+                self.run_find(cx);
+                self.refresh(cx);
             }
             _ => {}
         }
@@ -419,9 +463,13 @@ impl Shell {
             .child(text_line(vec![span("❯", Tone::Accent.solid()), cursor]))
     }
 
-    /// Cards for each terminal colour scheme.
+    /// Cards for each terminal colour scheme, for the mode Editing names.
     pub(crate) fn scheme_picker(&self, _group: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = self.settings.pref(&catalog::SCHEME);
+        let slot = match self.settings.text("colors.editing").as_str() {
+            "light" => &catalog::SCHEME_LIGHT,
+            _ => &catalog::SCHEME,
+        };
+        let current = self.settings.pref(slot);
         band()
             .py(zpx(theme::space::S16))
             .flex()
@@ -430,10 +478,13 @@ impl Shell {
             .children(
                 SCHEMES
                     .iter()
-                    .map(|&(name, background, foreground, accent)| {
+                    .copied()
+                    .chain(self.imported.iter().map(Scheme::card))
+                    .map(|(name, background, foreground, accent)| {
                         let chosen = current.as_str() == Some(name);
+                        let name = SharedString::from(name.to_owned());
                         div()
-                            .id(id("scheme", name))
+                            .id(id("scheme", &name))
                             .w(zpx(160.))
                             .overflow_hidden()
                             .rounded(zpx(radius::MD))
@@ -469,10 +520,11 @@ impl Shell {
                                     .py(zpx(space::S6))
                                     .bg(token::raised())
                                     .text_size(zpx(size::META))
-                                    .child(name),
+                                    .child(name.clone()),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.change_pref(&catalog::SCHEME, Some(name.into()), window, cx);
+                                let name = name.to_string().into();
+                                this.change_pref(slot, Some(name), window, cx);
                             }))
                     }),
             )

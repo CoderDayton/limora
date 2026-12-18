@@ -220,7 +220,7 @@ impl Shell {
             .when_some(note, |menu, note| {
                 menu.child(
                     div()
-                        .h(zpx(size::ROW))
+                        .h(zpx(theme::look::row()))
                         .px(zpx(space::S10))
                         .flex()
                         .items_center()
@@ -316,7 +316,7 @@ impl Shell {
         let selected = index == open.selected;
         div()
             .id(("branch-row", index))
-            .h(zpx(size::ROW))
+            .h(zpx(theme::look::row()))
             .px(zpx(space::S10))
             .flex()
             .items_center()

@@ -182,10 +182,13 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(token::app())
+            .bg(token::app().opacity(theme::look::opacity()))
             .font_family(theme::look::font())
             .font_weight(theme::look::weight())
-            .text_size(zpx(size::BODY))
+            .text_size(zpx(theme::look::body()))
+            .when_some(theme::look::features(), |shell, features| {
+                shell.font_features(features)
+            })
             .line_height(zpx(size::BODY_LINE))
             .text_color(token::text())
             .child(

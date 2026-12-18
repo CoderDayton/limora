@@ -5,51 +5,39 @@ use crate::desktop::{
     settings,
     terminal::{
         PaneCommand,
-        input::{close_pane, cycle_pane, pane_command, zoom_command},
+        input::{Shortcut, shortcut},
     },
     ui::theme::zoom,
 };
 use gpui::{Context, KeyDownEvent, Window, px};
 
 impl Shell {
-    /// Ctrl+= / Ctrl+- / Ctrl+0 outside the terminal, which handles them
-    /// itself while focused.
+    /// The shortcuts outside the terminal, which handles them itself while
+    /// focused.
     pub(crate) fn zoom_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keystroke = &event.keystroke;
         // The terminal can let keys bubble (e.g. during IME composition).
-        if !keystroke.modifiers.control
-            || keystroke.modifiers.alt
-            || self.terminal_focused(window, cx)
-        {
+        if self.terminal_focused(window, cx) {
             return;
         }
-        let shifted = || {
-            keystroke
-                .modifiers
-                .shift
-                .then(|| pane_command(&keystroke.key))
-                .flatten()
+        let Some(Shortcut::Pane(command)) = shortcut(&event.keystroke, cx) else {
+            return;
         };
-        let command = close_pane(keystroke, cx)
-            .or_else(|| cycle_pane(keystroke))
-            .or_else(shifted);
-        // Ctrl+Shift+= (Ctrl++) still zooms below.
-        // Not under a dialog, which would stay open behind a new tab.
-        if self.dialog.is_none()
-            && let Some(command) = command
-        {
-            self.command(command, window, cx);
-            cx.stop_propagation();
+        let zoom = matches!(
+            command,
+            PaneCommand::ZoomIn
+                | PaneCommand::ZoomOut
+                | PaneCommand::ZoomReset
+                | PaneCommand::ZoomTerminal(_)
+        );
+        // Only zoom under a dialog, which would stay open behind a new tab.
+        if self.dialog.is_some() && !zoom {
             return;
         }
-        let Some(command) = zoom_command(keystroke) else {
-            return;
-        };
         self.command(command, window, cx);
         cx.stop_propagation();
     }

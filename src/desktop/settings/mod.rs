@@ -3,10 +3,11 @@
 //! Unset sizes follow the screen, so the default suits each display.
 pub(crate) mod catalog;
 pub(crate) mod controls;
+pub(crate) mod import;
 mod tools;
 pub(crate) mod view;
 
-use crate::desktop::ui::theme::zoom;
+use crate::desktop::ui::theme::{size, zoom};
 use anyhow::{Context, Result};
 use catalog::Item;
 use serde::{Deserialize, Serialize};
@@ -127,6 +128,11 @@ pub(super) struct TerminalFont {
     pub scrollback: usize,
     /// Lift text too close to its background: 0 is off.
     pub contrast: f32,
+    /// Characters that end a double-clicked word.
+    pub word_separators: String,
+    /// `auto`, `always` or `never`.
+    pub scrollbar: String,
+    pub focus_follows_mouse: bool,
 }
 
 /// How the built-in editor draws text, from the Editor settings. Each
@@ -351,6 +357,25 @@ impl Settings {
             weight: self.number("appearance.font_weight", 500.),
             corners: corner_scale(&self.text("appearance.radius")),
             pane_corners: corner_scale(&self.text("appearance.pane_radius")),
+            body: self.number("appearance.font_size", size::BODY),
+            row: match self.text("appearance.density").as_str() {
+                "compact" => size::ROW - 4.,
+                "spacious" => size::ROW + 4.,
+                _ => size::ROW,
+            },
+            motion: match self.text("appearance.motion").as_str() {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => None,
+            },
+            opacity: self.number("colors.opacity", 100.) / 100.,
+            match_interface: self.text("colors.background") == "Match interface",
+            dim: if self.flag("colors.dim_inactive") {
+                self.number("colors.dim_amount", 20.) / 100.
+            } else {
+                0.
+            },
+            tabular: self.text("appearance.numerals") == "tabular",
         }
     }
 
@@ -388,6 +413,9 @@ impl Settings {
                 "strong" => 4.5,
                 _ => 3.,
             },
+            word_separators: self.text("terminal.word_separators"),
+            scrollbar: self.text("terminal.scrollbar"),
+            focus_follows_mouse: self.flag("terminal.focus_follows_mouse"),
         }
     }
 
@@ -441,9 +469,15 @@ impl Settings {
         self.terminal_font_size = None;
     }
 
-    pub fn ui_zoom(&self) -> f32 {
+    /// The display whose own zoom applies, unless zoom is shared by all.
+    fn zoom_display(&self) -> Option<&String> {
         self.display
             .as_ref()
+            .filter(|_| self.flag("appearance.zoom_per_display"))
+    }
+
+    pub fn ui_zoom(&self) -> f32 {
+        self.zoom_display()
             .and_then(|display| self.display_zoom.get(display))
             .copied()
             .or(self.ui_zoom)
@@ -454,8 +488,7 @@ impl Settings {
     pub fn zoom_chosen(&self) -> bool {
         self.ui_zoom.is_some()
             || self
-                .display
-                .as_ref()
+                .zoom_display()
                 .is_some_and(|display| self.display_zoom.contains_key(display))
     }
 
@@ -467,13 +500,13 @@ impl Settings {
         if value == Some(self.ui_zoom()) {
             return;
         }
-        match (&self.display, value) {
+        match (self.zoom_display().cloned(), value) {
             (Some(display), Some(value)) => {
-                self.display_zoom.insert(display.clone(), value);
+                self.display_zoom.insert(display, value);
             }
             // A global zoom would still win over the screen default here.
             (Some(display), None) => {
-                self.display_zoom.remove(display);
+                self.display_zoom.remove(&display);
                 self.ui_zoom = None;
             }
             (None, value) => self.ui_zoom = value,
@@ -481,10 +514,14 @@ impl Settings {
     }
 
     /// Terminal text size. It follows the UI zoom, so zooming resizes the
-    /// terminals with the chrome; a size the user set counts at the screen's
-    /// default zoom.
+    /// terminals with the chrome, unless pinned; a size the user set counts
+    /// at the screen's default zoom.
     pub fn terminal_font_size(&self) -> f32 {
-        let zoom = self.ui_zoom();
+        let zoom = if self.flag("terminal.pin_size") {
+            zoom::clamp(self.screen)
+        } else {
+            self.ui_zoom()
+        };
         let size = match self.terminal_font_size {
             Some(size) => size * zoom / zoom::clamp(self.screen),
             None => TERMINAL_FONT * zoom,
@@ -587,6 +624,20 @@ mod tests {
         let before = settings.clone();
         settings.step_terminal_font(Some(1.));
         assert!(settings == before);
+    }
+
+    #[test]
+    fn a_pinned_terminal_size_ignores_the_zoom() {
+        let mut settings = Settings::default();
+        settings.set_pref(
+            catalog::item("terminal.pin_size").unwrap(),
+            Some(true.into()),
+        );
+        let start = settings.terminal_font_size();
+        settings.set_ui_zoom(Some(1.5));
+        assert_eq!(settings.terminal_font_size(), start);
+        settings.step_terminal_font(Some(1.));
+        assert_eq!(settings.terminal_font_size(), start + 1.);
     }
 
     #[test]
@@ -762,6 +813,34 @@ mod tests {
         assert_eq!(settings.ui_zoom(), 1.3);
         settings.set_ui_zoom(None);
         assert_eq!(settings.ui_zoom(), 0.85);
+    }
+
+    #[test]
+    fn zoom_can_be_shared_by_every_display() {
+        let mut wide = Settings::default().on_screen(1., Some("wide".into()));
+        wide.set_ui_zoom(Some(1.2));
+        let shared = catalog::item("appearance.zoom_per_display").unwrap();
+        wide.set_pref(shared, Some(false.into()));
+        // A shared zoom ignores each display's saved level.
+        assert_eq!(wide.ui_zoom(), 1.);
+        wide.set_ui_zoom(Some(1.4));
+        let small = wide.clone().on_screen(0.85, Some("small".into()));
+        assert_eq!(small.ui_zoom(), 1.4);
+        let mut wide = wide;
+        wide.set_pref(shared, Some(true.into()));
+        assert_eq!(wide.ui_zoom(), 1.2);
+    }
+
+    #[test]
+    fn appearance_defaults_match_the_fixed_sizes() {
+        let look = Settings::default().look(false);
+        assert_eq!(look.body, size::BODY);
+        assert_eq!(look.row, size::ROW);
+        assert_eq!(look.opacity, 1.);
+        assert_eq!(look.dim, 0.);
+        assert_eq!(look.motion, None);
+        assert!(!look.match_interface);
+        assert!(!look.tabular);
     }
 
     #[test]

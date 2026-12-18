@@ -78,6 +78,9 @@ fn tick(cx: &mut App) {
             if animated.is_empty() {
                 break;
             }
+            if !theme::look::motion() {
+                continue;
+            }
             if PAINTED.swap(false, Ordering::Relaxed) {
                 unseen = 0;
             } else {
@@ -186,7 +189,11 @@ impl Drop for Pulse {
 impl Render for Pulse {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         painted();
-        let alpha = breath(EPOCH.elapsed().as_millis(), self.period);
+        let alpha = if theme::look::motion() {
+            breath(EPOCH.elapsed().as_millis(), self.period)
+        } else {
+            1.
+        };
         div()
             .absolute()
             .inset_0()
@@ -261,7 +268,11 @@ impl Render for Spinner {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Spinner);
         painted();
-        let step = STEP.load(Ordering::Relaxed);
+        let step = if theme::look::motion() {
+            STEP.load(Ordering::Relaxed)
+        } else {
+            0
+        };
         let turn = step as f32 / SPIN_STEPS as f32;
         svg()
             .path(icon::SPINNER)

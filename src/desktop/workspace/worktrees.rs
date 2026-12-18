@@ -76,6 +76,11 @@ fn with<T>(work: impl FnOnce(&mut Cache) -> T) -> T {
     work(cache.get_or_insert_with(Cache::default))
 }
 
+/// Forget every cached worktree listing.
+pub(crate) fn clear_cache() {
+    *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 fn common_of(cache: &mut Cache, path: &Path) -> Option<PathBuf> {
     if let Some((at, common)) = cache.commons.get(path)
         && at.elapsed() < BACKSTOP

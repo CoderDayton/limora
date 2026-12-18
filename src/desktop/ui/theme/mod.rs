@@ -153,9 +153,9 @@ pub fn color(value: u32) -> Hsla {
 /// The interface's look from the Appearance settings, read while painting.
 pub mod look {
     use super::*;
-    use gpui::{FontWeight, SharedString};
+    use gpui::{App, FontWeight, SharedString, Window, WindowBackgroundAppearance};
     use std::sync::{
-        RwLock,
+        OnceLock, RwLock,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     };
 
@@ -167,6 +167,14 @@ pub mod look {
     /// The same, for session panes.
     static PANE_CORNERS: AtomicU32 = AtomicU32::new(50);
     static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
+    /// Sizes and fractions as `f32` bits.
+    static BODY: AtomicU32 = AtomicU32::new(size::BODY.to_bits());
+    static ROW: AtomicU32 = AtomicU32::new(size::ROW.to_bits());
+    static OPACITY: AtomicU32 = AtomicU32::new(1f32.to_bits());
+    static DIM: AtomicU32 = AtomicU32::new(0f32.to_bits());
+    static MOTION: AtomicBool = AtomicBool::new(true);
+    static MATCH_INTERFACE: AtomicBool = AtomicBool::new(false);
+    static TABULAR: AtomicBool = AtomicBool::new(false);
 
     /// Dark tokens and what light mode shows for each.
     const LIGHT_TOKENS: &[(u32, u32)] = &[
@@ -197,6 +205,20 @@ pub mod look {
         pub corners: f32,
         /// The same, for session panes.
         pub pane_corners: f32,
+        /// Interface body text, in design pixels.
+        pub body: f32,
+        /// List and menu row height, in design pixels.
+        pub row: f32,
+        /// `None` follows the desktop's animation setting.
+        pub motion: Option<bool>,
+        /// Pane fill opacity, 0..=1; below 1 the window is transparent.
+        pub opacity: f32,
+        /// Panes take the interface's surface rather than the scheme's.
+        pub match_interface: bool,
+        /// How far unfocused panes fade toward their background; 0 is off.
+        pub dim: f32,
+        /// Fixed-width digits (OpenType `tnum`).
+        pub tabular: bool,
     }
 
     /// Whether the light theme is showing.
@@ -218,6 +240,105 @@ pub mod look {
         PANE_CORNERS.store((look.pane_corners * 100.).round() as u32, Relaxed);
         if let Ok(mut font) = FONT.write() {
             *font = Some(look.font.into());
+        }
+        BODY.store(look.body.to_bits(), Relaxed);
+        ROW.store(look.row.to_bits(), Relaxed);
+        OPACITY.store(look.opacity.clamp(0., 1.).to_bits(), Relaxed);
+        DIM.store(look.dim.clamp(0., 1.).to_bits(), Relaxed);
+        MOTION.store(look.motion.unwrap_or_else(desktop_animates), Relaxed);
+        MATCH_INTERFACE.store(look.match_interface, Relaxed);
+        TABULAR.store(look.tabular, Relaxed);
+    }
+
+    /// What the look needs from the window and app: a transparent window
+    /// under translucent panes, and GPUI's own reduced motion, which settles
+    /// every spring and animation at once.
+    pub fn apply(window: &Window, cx: &mut App) {
+        window.set_background_appearance(if opacity() < 1. {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        cx.set_reduce_motion(!motion());
+    }
+
+    pub fn body() -> f32 {
+        f32::from_bits(BODY.load(Relaxed))
+    }
+
+    pub fn row() -> f32 {
+        f32::from_bits(ROW.load(Relaxed))
+    }
+
+    pub fn opacity() -> f32 {
+        f32::from_bits(OPACITY.load(Relaxed))
+    }
+
+    pub fn dim() -> f32 {
+        f32::from_bits(DIM.load(Relaxed))
+    }
+
+    pub fn motion() -> bool {
+        MOTION.load(Relaxed)
+    }
+
+    pub fn match_interface() -> bool {
+        MATCH_INTERFACE.load(Relaxed)
+    }
+
+    /// The interface's OpenType features; Geist's default digits are
+    /// proportional.
+    pub fn features() -> Option<gpui::FontFeatures> {
+        TABULAR
+            .load(Relaxed)
+            .then(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+    }
+
+    /// Whether the desktop allows animations: KDE's animation speed, else
+    /// GNOME's switch. Read once; on when neither says.
+    fn desktop_animates() -> bool {
+        static ANIMATES: OnceLock<bool> = OnceLock::new();
+        *ANIMATES.get_or_init(|| kde_animates().or_else(gnome_animates).unwrap_or(true))
+    }
+
+    fn kde_animates() -> Option<bool> {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+            })?;
+        let text = std::fs::read_to_string(config.join("kdeglobals")).ok()?;
+        kde_factor(&text).map(|factor| factor > 0.)
+    }
+
+    /// `AnimationDurationFactor` in kdeglobals' `[KDE]` group; 0 turns
+    /// animations off.
+    pub(super) fn kde_factor(text: &str) -> Option<f32> {
+        let mut in_kde = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                in_kde = line == "[KDE]";
+            } else if in_kde
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim() == "AnimationDurationFactor"
+            {
+                return value.trim().parse().ok();
+            }
+        }
+        None
+    }
+
+    fn gnome_animates() -> Option<bool> {
+        let output = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        match String::from_utf8_lossy(&output.stdout).trim() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
         }
     }
 
@@ -303,8 +424,36 @@ const fn rgb8(value: u32) -> RgbColor {
     }
 }
 
-/// Soft pastel defaults. Programs that set their own colours still win.
+/// An imported scheme's colours and selection while it is chosen.
+static SCHEME: std::sync::RwLock<Option<(Colors, Option<u32>)>> = std::sync::RwLock::new(None);
+
+/// Use these terminal colours, or the defaults again for `None`.
+pub fn set_terminal_scheme(scheme: Option<(Colors, Option<u32>)>) {
+    if let Ok(mut current) = SCHEME.write() {
+        *current = scheme;
+    }
+}
+
+/// The chosen scheme's selection colour, if it has one.
+pub fn terminal_selection() -> Option<Hsla> {
+    let scheme = *SCHEME.read().ok()?;
+    scheme
+        .and_then(|(_, selection)| selection)
+        .map(|value| rgb(value).into())
+}
+
+/// The chosen imported scheme, else the defaults. Programs that set their
+/// own colours still win.
 pub fn terminal_colors() -> Colors {
+    SCHEME
+        .read()
+        .ok()
+        .and_then(|scheme| *scheme)
+        .map_or_else(default_terminal_colors, |(colors, _)| colors)
+}
+
+/// Soft pastel defaults.
+pub fn default_terminal_colors() -> Colors {
     Colors {
         foreground: rgb8(DEFAULT_FOREGROUND),
         background: rgb8(DEFAULT_BACKGROUND),
@@ -398,6 +547,20 @@ pub mod icon {
 mod tests {
     use super::icon;
     use gpui::AssetSource;
+
+    #[test]
+    fn kde_animation_speed_is_read_from_its_group() {
+        use super::look::kde_factor;
+        assert_eq!(kde_factor("[KDE]\nAnimationDurationFactor=0\n"), Some(0.));
+        assert_eq!(
+            kde_factor(
+                "[General]\nAnimationDurationFactor=2\n[KDE]\nAnimationDurationFactor = 0.5"
+            ),
+            Some(0.5)
+        );
+        assert_eq!(kde_factor("[General]\nAnimationDurationFactor=0\n"), None);
+        assert_eq!(kde_factor(""), None);
+    }
 
     #[test]
     fn every_named_icon_is_bundled() {

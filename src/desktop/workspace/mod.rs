@@ -18,6 +18,7 @@ pub use sessions::{
 use spaces::spaces;
 pub use spaces::{Space, folder_name};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
+pub(crate) use worktrees::clear_cache;
 pub use worktrees::{Signals, Worktree};
 
 #[derive(Clone, Debug, Default)]

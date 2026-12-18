@@ -527,7 +527,7 @@ impl Shell {
             .min_h_0()
             .overflow_hidden()
             .rounded(pane_zpx(radius::MD))
-            .bg(self.center_fill())
+            .when_some(self.screen_fill(), |screen, fill| screen.bg(fill))
     }
 
     fn pulse(&self, selector: &str, cx: &mut Context<Self>) -> Option<(Hsla, u32)> {
@@ -589,13 +589,27 @@ impl Shell {
         let pulse = self.pulse(selector, cx);
         let ring = focused && pulse.is_none();
         let pulse = pulse.map(|props| self.pulses.get(key("pane-pulse", selector), props, cx));
+        let dim = Some(theme::look::dim()).filter(|dim| !focused && *dim > 0.);
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(pulse.is_some())
                 .id(keyed("pane", selector))
                 .when(self.settings.text("panes.header") != "hidden", |cell| {
                     cell.child(self.pane_header(selector, focused, cx))
                 })
-                .child(self.screen().children(view))
+                .child(
+                    self.screen()
+                        .relative()
+                        .children(view)
+                        .when_some(dim, |screen, dim| {
+                            screen.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(pane_zpx(radius::MD))
+                                    .bg(self.center_fill().opacity(dim)),
+                            )
+                        }),
+                )
                 .when(swap, |cell| cell.child(drop_mark()))
                 .when(ring, |cell| cell.child(focus_ring()))
                 .children(pulse)
@@ -976,6 +990,20 @@ impl Shell {
         rect.w * width >= min_width * scale && rect.h * height >= min_height * scale
     }
 
+    /// The axis a pane split off the focused one takes, per Panes & layout's
+    /// New pane opens.
+    pub(crate) fn new_pane_axis(&self, cx: &gpui::App) -> Axis {
+        let size = match self.panes.get(&self.focus) {
+            Some(terminal) => Some(terminal.view.read(cx).bounds.size),
+            None => self
+                .editors
+                .get(&self.focus)
+                .and_then(|tab| tab.view.file()?.read(cx).editor()?.read(cx).size()),
+        };
+        let size = size.map(|size| (f32::from(size.width), f32::from(size.height)));
+        new_pane_axis(&self.settings.text("panes.new_pane"), size)
+    }
+
     fn drop_pane(
         &mut self,
         dragged: &DraggedPane,
@@ -1007,6 +1035,16 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+}
+
+/// Right, below, or along the longer side of a focused pane `size` wide and
+/// high; right when its size is not known yet.
+fn new_pane_axis(choice: &str, size: Option<(f32, f32)>) -> Axis {
+    match (choice, size) {
+        ("below", _) => Axis::Column,
+        ("auto", Some((width, height))) if height > width => Axis::Column,
+        _ => Axis::Row,
     }
 }
 
@@ -1112,7 +1150,9 @@ fn pane_frame(breathing: bool) -> Div {
         .flex_col()
         .overflow_hidden()
         .p(zpx(BEZEL))
-        .bg(token::chrome())
+        .when(theme::look::opacity() >= 1., |frame| {
+            frame.bg(token::chrome())
+        })
         .rounded(pane_zpx(radius::XL))
         .border(line())
         .border_color(if breathing {
@@ -1158,8 +1198,18 @@ fn split_preview(rect: tabs::Rect) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::places;
+    use super::{Axis, new_pane_axis, places};
     use std::path::Path;
+
+    #[test]
+    fn a_new_pane_opens_where_the_setting_says() {
+        let (wide, tall) = (Some((800., 400.)), Some((400., 800.)));
+        assert_eq!(new_pane_axis("right", tall), Axis::Row);
+        assert_eq!(new_pane_axis("below", wide), Axis::Column);
+        assert_eq!(new_pane_axis("auto", wide), Axis::Row);
+        assert_eq!(new_pane_axis("auto", tall), Axis::Column);
+        assert_eq!(new_pane_axis("auto", None), Axis::Row);
+    }
 
     #[test]
     fn places_shorten_from_the_full_path_to_the_folder() {

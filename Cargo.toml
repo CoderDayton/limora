@@ -49,6 +49,9 @@ unicode-segmentation = "1.12"
 unicode-width = "0.2"
 # Regex search in the find bar and the Files panel; already locked.
 regex = "1.13"
+# Log records from GPUI and other libraries, at the Log level setting;
+# already locked via GPUI.
+log = "0.4"
 
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.

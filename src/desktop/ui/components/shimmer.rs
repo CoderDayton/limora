@@ -1,6 +1,6 @@
 use super::motion::{EPOCH, Leaf, Leaves, animate, painted, stop_animating};
 use super::zpx;
-use crate::desktop::ui::theme::size;
+use crate::desktop::ui::theme::{look, size};
 use gpui::{
     App, Bounds, ContentMask, Context, Element, ElementId, EntityId, FontWeight, GlobalElementId,
     Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Render, SharedString,
@@ -73,7 +73,7 @@ impl Render for Shimmer {
             .child(Sheen {
                 text: StyledText::new(self.text.clone()),
                 light: self.light,
-                phase: sweep(EPOCH.elapsed().as_millis()),
+                phase: sweep(EPOCH.elapsed().as_millis()).filter(|_| look::motion()),
             })
     }
 }

@@ -24,6 +24,11 @@ thread_local! {
     static KIND: RefCell<HashMap<(String, bool), (char, u32)>> = RefCell::default();
 }
 
+/// Forget every looked-up glyph.
+pub(crate) fn clear_cache() {
+    KIND.with_borrow_mut(HashMap::clear);
+}
+
 /// A file's `devicons` glyph and colour, for the current look.
 pub(crate) fn file_kind(path: &Path) -> (char, u32) {
     let name = path

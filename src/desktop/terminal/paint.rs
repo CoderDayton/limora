@@ -407,7 +407,8 @@ fn prepare_row(
             .selection
             .is_some_and(|selection| selection.contains(row, col));
         let background = if selected {
-            crate::desktop::ui::theme::token::selected()
+            crate::desktop::ui::theme::terminal_selection()
+                .unwrap_or_else(crate::desktop::ui::theme::token::selected)
         } else {
             color(cell.background)
         };

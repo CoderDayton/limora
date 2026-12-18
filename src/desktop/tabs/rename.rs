@@ -29,10 +29,14 @@ impl Shell {
             _ => title,
         };
         let title = names::without_folder(names::without_spinner(title), &session.cwd);
+        // With agent titles off, an agent's tab is named after the agent.
+        let front = crate::desktop::shell::format::front_program(session);
+        let agent = !self.settings.flag("agents.title_tabs")
+            && crate::desktop::agents::Detection::of(&self.settings).agent(front);
         names::label(
             self.names.get(&session.selector).map(String::as_str),
-            Some(title),
-            &session.program,
+            (!agent).then_some(title),
+            if agent { front } else { &session.program },
         )
         .to_owned()
     }
@@ -148,6 +152,8 @@ impl Shell {
                 .min_w_0()
                 // Clicks in the field are not clicks on the tab under it.
                 .on_click(|_, _, cx| cx.stop_propagation())
+                // Nor the start of a tab drag when selecting text.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 .child(
                     Input::new(input)

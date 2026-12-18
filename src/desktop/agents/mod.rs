@@ -11,6 +11,7 @@ use crate::{
             activation,
             sound::{self, Sound},
         },
+        settings::Settings,
         shell::Shell,
         terminal::TerminalView,
         ui::{
@@ -26,6 +27,81 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 use std::time::Instant;
+
+/// Agents with their own Detection switch, by the names their programs and
+/// status reports go by.
+const SWITCHED: &[(&str, &[&str])] = &[
+    ("agents.claude", &["claude", "claude-code"]),
+    ("agents.codex", &["codex"]),
+    ("agents.gemini", &["gemini", "gemini-cli"]),
+];
+
+/// Settings → Agents → Detection.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Detection {
+    on: bool,
+    /// Names of the agents switched off.
+    off: Vec<&'static str>,
+    extra: Vec<String>,
+}
+
+impl Detection {
+    pub(crate) fn of(settings: &Settings) -> Self {
+        Self {
+            on: settings.flag("agents.detect"),
+            off: SWITCHED
+                .iter()
+                .filter(|(key, _)| !settings.flag(key))
+                .flat_map(|(_, names)| names.iter().copied())
+                .collect(),
+            extra: settings
+                .text("agents.extra")
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    /// Whether `program` is a coding agent: a known one not switched off, or
+    /// one of the other program names.
+    pub(crate) fn agent(&self, program: &str) -> bool {
+        let known =
+            launch::find(program).is_some() || limora_core::agents::by_program(program).is_some();
+        self.on
+            && !self.off.contains(&program)
+            && (known || self.extra.iter().any(|name| name == program))
+    }
+
+    /// Whether status shows from a terminal whose programs and reports go
+    /// by `names`: none of them is an agent switched off.
+    fn shows<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        self.on && !names.any(|name| self.off.contains(&name))
+    }
+}
+
+/// The names a session's status could come from: the program in front, the
+/// session's program and each report's app.
+fn reporters<'a>(
+    session: Option<&'a Session>,
+    records: &'a Records,
+) -> impl Iterator<Item = &'a str> {
+    session
+        .into_iter()
+        .flat_map(|session| {
+            [
+                session.foreground.as_deref(),
+                Some(session.program.as_str()),
+            ]
+        })
+        .flatten()
+        .chain(
+            records
+                .iter()
+                .filter_map(|(_, record)| record.app.as_deref()),
+        )
+}
 
 /// A session's agent as the chrome shows it: its most urgent record.
 #[derive(Clone, Debug, PartialEq)]
@@ -314,6 +390,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let records = terminal.read(cx).agent_status();
+        let session = self.snapshot.session(key).map(|(_, session)| session);
+        let shows = Detection::of(&self.settings).shows(reporters(session, records));
         let Some(pane) = self
             .panes
             .get_mut(key)
@@ -324,6 +402,10 @@ impl Shell {
         let alert = alert(&pane.status, records, pane.opened);
         let ask = permission_ask(&pane.status, records, pane.opened);
         pane.status = records.clone();
+        if !shows {
+            cx.notify();
+            return;
+        }
         match (ask.filter(|_| self.approves(key)), alert) {
             (Some(ask), _) => self.approve_soon(key, ask, window, cx),
             (None, Some(alert)) => self.announce(alert, key, window, cx),
@@ -488,8 +570,12 @@ impl Shell {
     }
 
     pub(super) fn agent(&self, session: &Session, _: &App) -> Option<Agent> {
+        let records = self.records(session);
+        if !Detection::of(&self.settings).shows(reporters(Some(session), records)) {
+            return None;
+        }
         let seen = self.seen.get(&session.selector).copied().unwrap_or(0);
-        Agent::of(self.records(session), seen)
+        Agent::of(records, seen)
     }
 
     /// Every session with an agent, most urgent first.
@@ -521,7 +607,7 @@ impl Shell {
     }
 
     /// The focused session's results count as seen while the window is in
-    /// front.
+    /// front, unless the setting leaves that to a click in the pane.
     pub(super) fn see_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !window.is_window_active() {
             return;
@@ -529,6 +615,13 @@ impl Shell {
         if self.rang.remove(&self.focus) {
             cx.notify();
         }
+        if self.settings.flag("agents.read_on_focus") {
+            self.mark_read(cx);
+        }
+    }
+
+    /// The focused session's results count as seen.
+    pub(crate) fn mark_read(&mut self, cx: &mut Context<Self>) {
         let finished = self.panes.get(&self.focus).and_then(|pane| {
             let view = pane.view.read(cx);
             view.agent_status().finished_at()
@@ -703,6 +796,47 @@ mod tests {
         let agent = Agent::of(&records, 1).unwrap();
         assert_eq!(agent.state, State::Working);
         assert_eq!(agent.tint(), Some(Tone::Ok.solid()));
+    }
+
+    fn detection(prefs: &[(&str, serde_json::Value)]) -> Detection {
+        let mut settings = Settings::default();
+        for (key, value) in prefs {
+            let item = crate::desktop::settings::catalog::item(key).unwrap();
+            settings.set_pref(item, Some(value.clone()));
+        }
+        Detection::of(&settings)
+    }
+
+    #[test]
+    fn known_agents_and_other_names_are_recognized() {
+        let default = detection(&[]);
+        assert!(default.agent("claude") && default.agent("opencode"));
+        assert!(!default.agent("vim") && !default.agent("myagent"));
+        let extra = detection(&[("agents.extra", " myagent , ,other".into())]);
+        assert!(extra.agent("myagent") && extra.agent("other"));
+        assert!(!extra.agent("my") && !extra.agent(""));
+    }
+
+    #[test]
+    fn a_switched_off_agent_is_not_recognized_and_shows_no_status() {
+        let off = detection(&[("agents.claude", false.into())]);
+        assert!(!off.agent("claude") && off.agent("codex"));
+        assert!(!off.shows(["zsh", "claude"].into_iter()));
+        assert!(!off.shows(["claude-code"].into_iter()));
+        assert!(off.shows(["zsh", "codex"].into_iter()));
+        // A program that reports for itself keeps its status.
+        assert!(off.shows(["fake-agent"].into_iter()));
+    }
+
+    #[test]
+    fn detection_off_recognizes_nothing() {
+        let off = detection(&[
+            ("agents.detect", false.into()),
+            ("agents.extra", "myagent".into()),
+        ]);
+        assert!(!off.agent("claude") && !off.agent("myagent"));
+        assert!(!off.shows(["fake-agent"].into_iter()));
+        assert!(!off.shows(std::iter::empty()));
     }
 
     #[test]

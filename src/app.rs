@@ -68,8 +68,9 @@ fn open_folder(folder: &Path) -> Result<()> {
     if crate::desktop::show_folder(&root, &folder) {
         return Ok(());
     }
-    // No window is open: panes whose shells died with the machine come back
-    // before one opens on them.
+    // No window is open: the layout reopens as General says, and panes
+    // whose shells died with the machine come back before one opens on them.
+    crate::desktop::apply_startup(&root, &folder);
     crate::desktop::revive_saved(&root);
     // A live shell already there is reused; else one starts.
     let selector = match crate::desktop::folder_session(&root, &folder) {
@@ -79,7 +80,7 @@ fn open_folder(folder: &Path) -> Result<()> {
             Some(folder.clone()),
             Size::new(80, 24)?,
             None,
-            Vec::new(),
+            crate::desktop::new_pane_command(),
         )?)?,
     };
     // The window runs in a detached copy, so the terminal gets its prompt back.

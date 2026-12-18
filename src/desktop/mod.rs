@@ -4,6 +4,7 @@ mod bench;
 pub mod editor;
 mod files;
 mod git;
+mod logger;
 mod platform;
 mod sessions;
 mod settings;
@@ -14,6 +15,7 @@ mod status_bar;
 mod tabs;
 mod terminal;
 mod ui;
+mod updates;
 mod usage;
 mod views;
 mod workspace;
@@ -48,6 +50,17 @@ pub fn revive_saved(root: &Path) {
     sessions::revive::saved_sessions(root)
 }
 
+/// Apply On launch and Reconnect running sessions to the saved layout for a
+/// launch opening `folder`. Only while no window is open.
+pub fn apply_startup(root: &Path, folder: &Path) {
+    sessions::startup::apply(root, folder)
+}
+
+/// The command a new pane runs, as New terminals says; empty for `$SHELL`.
+pub fn new_pane_command() -> Vec<String> {
+    sessions::new_pane_command(&settings::load())
+}
+
 /// Keep the agents' session hooks as the setting says, off the caller's
 /// thread.
 pub fn sync_agent_hooks() {
@@ -68,6 +81,7 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
     if shell::hand_off(&root, &shell::Message::Session(selector.to_owned())) {
         return Ok(());
     }
+    logger::init(&settings::load().text("advanced.log_level"));
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();

@@ -97,6 +97,7 @@ pub struct View {
     pub mouse_tracking: bool,
     /// Whether the view can scroll up, and down.
     pub scroll: (bool, bool),
+    pub scrollbar: Option<ghostty_vt::terminal::Scrollbar>,
     /// Kitty images on screen, each with its pixels; empty unless asked for.
     pub placements: Arc<Vec<Placement>>,
     /// The last error of work run on the mirror.
@@ -120,6 +121,7 @@ impl Default for View {
             directory: None,
             mouse_tracking: false,
             scroll: (false, false),
+            scrollbar: None,
             placements: Arc::default(),
             fault: None,
             find: None,
@@ -437,6 +439,7 @@ impl Mirror {
             scroll: engine.map_or((false, false), |engine| {
                 (engine.can_scroll(-1), engine.can_scroll(1))
             }),
+            scrollbar: engine.and_then(Engine::scrollbar),
             placements,
             fault: self.fault.clone(),
             find: self

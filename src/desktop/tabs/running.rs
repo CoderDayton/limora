@@ -65,15 +65,35 @@ impl Shell {
         }
     }
 
-    /// Ask first when closing would stop a running program; true when it
-    /// asked.
+    /// The live sessions quitting leaves, each named by what it runs.
+    fn live_sessions(&self, cx: &App) -> Vec<String> {
+        self.snapshot
+            .spaces
+            .iter()
+            .flat_map(|space| &space.sessions)
+            .filter(|session| session.state == State::Live)
+            .map(|session| {
+                self.busy(session, cx)
+                    .unwrap_or_else(|| session.program.clone())
+            })
+            .collect()
+    }
+
+    /// Ask first when closing would stop a running program, or quitting
+    /// leaves live sessions, as Safety says; true when it asked.
     pub(crate) fn ask_running(
         &mut self,
         closing: Closing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let running = self.running_programs(&self.closing_panes(&closing), cx);
+        let running = match &closing {
+            Closing::Window if self.settings.flag("general.confirm_quit") => self.live_sessions(cx),
+            Closing::Pane(_) | Closing::Tabs(_) if self.settings.flag("general.confirm_close") => {
+                self.running_programs(&self.closing_panes(&closing), cx)
+            }
+            _ => Vec::new(),
+        };
         if running.is_empty() {
             return false;
         }
@@ -94,9 +114,22 @@ impl Shell {
         programs: &[String],
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let quitting = matches!(self.dialog, Some(Dialog::Running(_, Closing::Window)));
         let title = match programs {
             [one] => format!("“{one}” is still running"),
+            many if quitting => format!("{} sessions are still running", many.len()),
             many => format!("{} programs are still running", many.len()),
+        };
+        let (note, end) = match quitting {
+            false => (
+                "Closing ends the session and stops the program.",
+                "Close and stop",
+            ),
+            true if self.settings.flag("advanced.keep_sessions") => (
+                "They keep running in the background after Limora quits.",
+                "Quit",
+            ),
+            true => ("Quitting ends them and stops their programs.", "Quit"),
         };
         modal_panel("running", DIALOG_WIDTH)
             .track_focus(&self.dialog_focus)
@@ -120,7 +153,7 @@ impl Shell {
                 div()
                     .text_size(zpx(size::SMALL))
                     .text_color(token::text_muted())
-                    .child("Closing ends the session and stops the program."),
+                    .child(note),
             )
             .child(
                 div()
@@ -134,12 +167,10 @@ impl Shell {
                         ),
                     )
                     .child(
-                        modal_button(
-                            "running-end",
-                            "Close and stop",
-                            Some(theme::token::Tone::Danger),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.end_running(window, cx))),
+                        modal_button("running-end", end, Some(theme::token::Tone::Danger))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.end_running(window, cx)),
+                            ),
                     ),
             )
     }

@@ -44,7 +44,7 @@ pub(crate) use divider::divider;
 pub(crate) use dot::dot;
 pub(crate) use empty::empty;
 pub(crate) use find_bar::{find_controls, find_field, match_count};
-pub(crate) use glyph::{file_glyph, glyph};
+pub(crate) use glyph::{clear_cache as clear_glyph_cache, file_glyph, glyph};
 pub(crate) use hover_button::hover_button;
 pub(crate) use icon_button::{IconButton, icon_button};
 pub(crate) use input::{

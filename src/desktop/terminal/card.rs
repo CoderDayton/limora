@@ -10,7 +10,7 @@ use crate::desktop::{
     ui::{
         components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
         theme::{
-            color, icon, radius, size, space,
+            self, color, icon, radius, size, space,
             token::{self, Tone},
         },
     },
@@ -83,7 +83,20 @@ impl Shell {
     /// The fill behind the terminals, which draw no background of their own:
     /// a step lighter than the side panels.
     pub(crate) fn center_fill(&self) -> gpui::Hsla {
-        token::backdrop()
+        let opacity = theme::look::opacity();
+        // Translucent panes take their one fill here, so stacked fills
+        // don't add up to opaque.
+        if opacity < 1. {
+            screen_color().opacity(opacity)
+        } else {
+            token::backdrop()
+        }
+    }
+
+    /// Behind terminal text, per Colors → Background; none while translucent,
+    /// where `center_fill` shows through.
+    pub(crate) fn screen_fill(&self) -> Option<gpui::Hsla> {
+        (theme::look::opacity() >= 1.).then(screen_color)
     }
 
     fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -469,6 +482,15 @@ fn level_with_tabs(button: impl IntoElement) -> Div {
         .flex()
         .items_center()
         .child(button)
+}
+
+/// The scheme's background, which the backdrop is, or the side panels'.
+fn screen_color() -> gpui::Hsla {
+    if theme::look::match_interface() {
+        token::pane()
+    } else {
+        token::backdrop()
+    }
 }
 
 /// A header button, centred in the bar.

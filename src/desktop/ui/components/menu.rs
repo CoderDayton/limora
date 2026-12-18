@@ -1,6 +1,6 @@
 use super::{glyph, icon_button, line, zpx};
 use crate::desktop::ui::theme::{
-    icon, radius, size, space,
+    icon, look, radius, size, space,
     token::{self, Tone},
 };
 use gpui::{
@@ -223,7 +223,7 @@ pub(crate) fn menu_item(
     };
     div()
         .id(id)
-        .h(zpx(size::ROW))
+        .h(zpx(look::row()))
         .px(zpx(space::S10))
         .flex()
         .items_center()
@@ -257,7 +257,7 @@ pub(crate) fn menu_option(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .h(zpx(size::ROW))
+        .h(zpx(look::row()))
         .px(zpx(space::S10))
         .flex()
         .flex_none()
@@ -280,7 +280,7 @@ pub(crate) fn menu_command(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .h(zpx(size::ROW))
+        .h(zpx(look::row()))
         .px(zpx(space::S10))
         .flex()
         .flex_none()

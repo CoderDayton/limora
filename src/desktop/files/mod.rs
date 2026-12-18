@@ -589,7 +589,7 @@ impl Shell {
             })
             .mx(zpx(space::S6))
             .px(zpx(space::S10))
-            .h(zpx(size::ROW - 2.))
+            .h(zpx(theme::look::row() - 2.))
             .flex()
             .items_center()
             .gap(zpx(space::S8))
@@ -691,7 +691,7 @@ impl Shell {
         });
         let row = div()
             .id(("file", index))
-            .h(zpx(size::ROW - 2.))
+            .h(zpx(theme::look::row() - 2.))
             .w_full()
             .pl(zpx(10. + entry.depth as f32 * size::INDENT))
             .pr(zpx(space::S10))
@@ -830,7 +830,7 @@ impl Shell {
         let folder = self.new_entry_under().is_some_and(|(_, folder)| folder);
         div()
             .id("file-new-entry")
-            .h(zpx(size::ROW - 2.))
+            .h(zpx(theme::look::row() - 2.))
             .w_full()
             .pl(zpx(10. + depth as f32 * size::INDENT))
             .pr(zpx(space::S6))

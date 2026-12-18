@@ -184,9 +184,17 @@ fn char_key(character: char) -> key::Key {
 }
 
 pub fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
+    encode_key_with(engine, event, true)
+}
+
+/// `alt_escape: false` keeps Alt from prefixing Escape, whatever the program set.
+pub fn encode_key_with(engine: &Engine, event: KeyEvent, alt_escape: bool) -> Result<Vec<u8>> {
     use key::Key;
     let mut encoder = key::Encoder::new()?;
     encoder.set_options_from_terminal(&engine.terminal);
+    if !alt_escape {
+        encoder.set_alt_esc_prefix(false);
+    }
     let mut key_event = key::Event::new()?;
     let mut mods = key::Mods::empty();
     for (modifier, flag) in [
@@ -262,7 +270,7 @@ pub fn encode_key(engine: &Engine, event: KeyEvent) -> Result<Vec<u8>> {
             .is_ok_and(|flags| flags.is_empty())
     {
         bytes.clear();
-        if mods.contains(key::Mods::ALT) {
+        if alt_escape && mods.contains(key::Mods::ALT) {
             bytes.push(0x1b);
         }
         if mods.contains(key::Mods::CTRL) && character.is_ascii_alphabetic() {
@@ -358,6 +366,26 @@ mod tests {
         // A program that asks for the kitty protocol still gets CSI u.
         engine.apply(&Event::Output(b"\x1b[>1u".to_vec()))?;
         assert_eq!(encode_key(&engine, ctrl('='))?, b"\x1b[61;5u");
+        Ok(())
+    }
+
+    #[test]
+    fn alt_escape_off_sends_alt_keys_without_the_prefix() -> Result<()> {
+        let engine = Engine::new(Size::new(20, 4)?)?;
+        let alt = |code| KeyEvent::new(code, KeyModifiers::ALT);
+        let ctrl_alt = KeyEvent::new(
+            KeyCode::Char('='),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        );
+        assert_eq!(
+            encode_key_with(&engine, alt(KeyCode::Char('b')), true)?,
+            b"\x1bb"
+        );
+        assert_eq!(
+            encode_key_with(&engine, alt(KeyCode::Char('b')), false)?,
+            b"b"
+        );
+        assert_eq!(encode_key_with(&engine, ctrl_alt, false)?, b"=");
         Ok(())
     }
 }

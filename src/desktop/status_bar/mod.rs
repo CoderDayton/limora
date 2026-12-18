@@ -8,7 +8,7 @@ pub(crate) use changes::{ChangeAction, ChangesMenu};
 
 use super::agents::AgentSummary;
 use crate::desktop::{
-    shell::Shell,
+    shell::{Shell, format::age_text},
     ui::{
         components::{Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
         paths::{shorten, tilde},
@@ -20,11 +20,16 @@ use crate::desktop::{
     workspace::SpaceGit,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    AnyElement, App, Bounds, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// The directory shows at most this many characters.
 const PATH_CHARS: usize = 32;
@@ -80,6 +85,37 @@ fn mark(symbol: &'static str, n: usize, tint: Hsla) -> Option<Div> {
             .child(symbol)
             .child(n.to_string())
     })
+}
+
+static CLOCK_TICKING: AtomicBool = AtomicBool::new(false);
+static CLOCK_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Repaints at each minute so the clock turns over; stops once a minute
+/// passes with no clock drawn.
+fn tick_clock(cx: &mut App) {
+    CLOCK_SHOWN.store(true, Ordering::Relaxed);
+    if CLOCK_TICKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while CLOCK_SHOWN.swap(false, Ordering::Relaxed) {
+            cx.background_executor()
+                .timer(to_next_minute(SystemTime::now()))
+                .await;
+            cx.update(|cx| cx.refresh_windows());
+        }
+        CLOCK_TICKING.store(false, Ordering::Relaxed);
+    })
+    .detach();
+}
+
+fn to_next_minute(now: SystemTime) -> Duration {
+    let into = now
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        % 60_000;
+    Duration::from_millis((60_000 - into) as u64)
 }
 
 fn next_agent<'a>(targets: &[&'a str], focus: &str) -> Option<&'a str> {
@@ -268,9 +304,19 @@ impl Shell {
                     .text_color(token::text_secondary())
                     .children(notice),
             )
+            .children(self.update_item(cx))
             .children(self.server_item(cx))
             .when(show("status.usage"), |bar| {
                 bar.children(self.usage_meter(cx))
+            })
+            .when(show("status.clock"), |bar| {
+                tick_clock(cx);
+                bar.child(
+                    status_item(token::text_secondary())
+                        .flex_none()
+                        .px(zpx(space::S6))
+                        .child(age_text(Duration::ZERO, "clock")),
+                )
             })
     }
 }
@@ -286,5 +332,12 @@ mod tests {
         assert_eq!(next_agent(&targets, "a"), Some("b"));
         assert_eq!(next_agent(&targets, "c"), Some("a"));
         assert_eq!(next_agent(&[], "a"), None);
+    }
+
+    #[test]
+    fn the_clock_wakes_on_the_minute() {
+        let at = |ms| UNIX_EPOCH + Duration::from_millis(ms);
+        assert_eq!(to_next_minute(at(120_000)), Duration::from_secs(60));
+        assert_eq!(to_next_minute(at(179_250)), Duration::from_millis(750));
     }
 }
