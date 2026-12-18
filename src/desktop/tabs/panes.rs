@@ -11,7 +11,7 @@ use crate::desktop::{
     tabs,
     terminal::PaneCommand,
     ui::{
-        components::{SNAPPY, dot, glyph, key, keyed, line, status_badge, zpx},
+        components::{SNAPPY, dot, glyph, key, keyed, line, pane_zpx, status_badge, zpx},
         paths,
         theme::{
             self, icon, radius, size, space,
@@ -526,7 +526,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .rounded(zpx(radius::MD))
+            .rounded(pane_zpx(radius::MD))
             .bg(self.center_fill())
     }
 
@@ -1113,7 +1113,7 @@ fn pane_frame(breathing: bool) -> Div {
         .overflow_hidden()
         .p(zpx(BEZEL))
         .bg(token::chrome())
-        .rounded(zpx(radius::XL))
+        .rounded(pane_zpx(radius::XL))
         .border(line())
         .border_color(if breathing {
             gpui::transparent_black()
@@ -1128,7 +1128,7 @@ fn focus_ring() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(radius::XL))
+        .rounded(pane_zpx(radius::XL))
         .border(zpx(1.5))
         .border_color(token::focus_ring())
 }
@@ -1138,7 +1138,7 @@ fn drop_mark() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(zpx(radius::XL))
+        .rounded(pane_zpx(radius::XL))
         .bg(Tone::Accent.tint_strong())
         .border(zpx(2.))
         .border_color(token::focus_ring())

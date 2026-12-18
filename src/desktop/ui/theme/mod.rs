@@ -164,6 +164,8 @@ pub mod look {
     static WEIGHT: AtomicU32 = AtomicU32::new(500);
     /// Percent of the Round radii.
     static CORNERS: AtomicU32 = AtomicU32::new(50);
+    /// The same, for session panes.
+    static PANE_CORNERS: AtomicU32 = AtomicU32::new(50);
     static FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 
     /// Dark tokens and what light mode shows for each.
@@ -193,6 +195,8 @@ pub mod look {
         pub weight: f32,
         /// 0 is square, 1 the full radius scale.
         pub corners: f32,
+        /// The same, for session panes.
+        pub pane_corners: f32,
     }
 
     /// Whether the light theme is showing.
@@ -211,6 +215,7 @@ pub mod look {
         ACCENT_RGB.store(accent, Relaxed);
         WEIGHT.store(look.weight.round() as u32, Relaxed);
         CORNERS.store((look.corners * 100.).round() as u32, Relaxed);
+        PANE_CORNERS.store((look.pane_corners * 100.).round() as u32, Relaxed);
         if let Ok(mut font) = FONT.write() {
             *font = Some(look.font.into());
         }
@@ -239,6 +244,11 @@ pub mod look {
     /// What a corner radius is multiplied by.
     pub fn corners() -> f32 {
         CORNERS.load(Relaxed) as f32 / 100.
+    }
+
+    /// What a session pane's corner radius is multiplied by.
+    pub fn pane_corners() -> f32 {
+        PANE_CORNERS.load(Relaxed) as f32 / 100.
     }
 
     /// The interface text weight.

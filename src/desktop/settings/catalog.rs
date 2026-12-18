@@ -517,7 +517,18 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     choice(
                         "appearance.radius",
                         "Corner radius",
-                        "",
+                        "Buttons, menus, cards and fields.",
+                        "default",
+                        &[
+                            ("sharp", "Sharp"),
+                            ("default", "Default"),
+                            ("round", "Round"),
+                        ],
+                    ),
+                    choice(
+                        "appearance.pane_radius",
+                        "Pane corner radius",
+                        "Session panes: terminals, files and editors.",
                         "default",
                         &[
                             ("sharp", "Sharp"),

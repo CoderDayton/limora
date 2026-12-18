@@ -145,6 +145,15 @@ pub(super) struct EditorFont {
     pub word_wrap: bool,
 }
 
+/// How much of the Round radii a corner setting keeps.
+fn corner_scale(choice: &str) -> f32 {
+    match choice {
+        "sharp" => 0.,
+        "round" => 1.,
+        _ => 0.5,
+    }
+}
+
 impl TerminalFont {
     /// The regular face, ready to shape with.
     pub fn font(&self) -> gpui::Font {
@@ -340,11 +349,8 @@ impl Settings {
             accent,
             font,
             weight: self.number("appearance.font_weight", 500.),
-            corners: match self.text("appearance.radius").as_str() {
-                "sharp" => 0.,
-                "round" => 1.,
-                _ => 0.5,
-            },
+            corners: corner_scale(&self.text("appearance.radius")),
+            pane_corners: corner_scale(&self.text("appearance.pane_radius")),
         }
     }
 

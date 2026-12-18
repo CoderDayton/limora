@@ -76,4 +76,4 @@ pub(crate) use status_item::status_item;
 pub(crate) use switch::switch;
 pub(crate) use toolbar::toolbar;
 pub(crate) use tooltip::{Tooltip, tip};
-pub(crate) use units::{line, zpx};
+pub(crate) use units::{line, pane_zpx, zpx};

@@ -24,6 +24,11 @@ pub(crate) fn zpx(size: impl Design) -> Rems {
     rems(size.design() / theme::zoom::BASE)
 }
 
+/// A corner radius for a session pane, which has its own setting.
+pub(crate) fn pane_zpx(radius: Radius) -> Rems {
+    rems(radius.0 * theme::look::pane_corners() / theme::zoom::BASE)
+}
+
 /// Hairline borders stay one logical pixel at any zoom; scaled ones blur.
 pub(crate) fn line() -> Pixels {
     px(size::BORDER)
