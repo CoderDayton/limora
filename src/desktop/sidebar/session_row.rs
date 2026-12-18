@@ -288,7 +288,8 @@ impl Shell {
                 if look.under.is_empty() {
                     name.flex_1().min_w_0()
                 } else {
-                    name.flex_none().max_w(gpui::relative(0.7))
+                    // Shrinks too, so the light and time always fit.
+                    name.flex_shrink_1().min_w_0().max_w(gpui::relative(0.7))
                 }
             }))
             .when(!look.under.is_empty(), |row| {

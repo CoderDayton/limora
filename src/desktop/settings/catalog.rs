@@ -384,7 +384,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "general.confirm_quit",
                         "Confirm before quitting",
-                        "When sessions are still running.",
+                        "When quitting would end running sessions.",
                         true,
                     ),
                     toggle(

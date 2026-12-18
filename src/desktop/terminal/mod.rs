@@ -718,8 +718,8 @@ impl TerminalView {
         if self.press_link(event, cx) {
             return;
         }
-        // Shift+right-click reaches the menu over a program that takes the mouse.
-        if event.button == MouseButton::Right && (!self.tracking() || event.modifiers.shift) {
+        // Right-click is Limora's, even over a program that takes the mouse.
+        if event.button == MouseButton::Right {
             self.right_click(event, cx);
         } else if self.tracking() && !event.modifiers.shift {
             let button = mouse_button(event.button);

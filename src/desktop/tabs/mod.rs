@@ -525,6 +525,33 @@ impl Tab {
         true
     }
 
+    /// The layout with `new`, a pane from elsewhere, put beside `target`.
+    fn adopted(&self, new: &str, target: &str, axis: Axis, before: bool) -> Option<Layout> {
+        if self.contains(new) || !self.contains(target) {
+            return None;
+        }
+        let mut layout = self.layout.clone();
+        layout
+            .split(target, new.to_owned(), axis, before)
+            .then_some(layout)
+    }
+
+    /// Where `new` would sit if put beside `target` this way, as shares of
+    /// the tab's area.
+    pub fn adopt_rect(&self, new: &str, target: &str, axis: Axis, before: bool) -> Option<Rect> {
+        self.adopted(new, target, axis, before)?.rect_of(new)
+    }
+
+    /// Put `new`, a pane from elsewhere, beside `target` and focus it.
+    pub fn adopt(&mut self, new: &str, target: &str, axis: Axis, before: bool) -> bool {
+        let Some(layout) = self.adopted(new, target, axis, before) else {
+            return false;
+        };
+        self.layout = layout;
+        self.focus = new.to_owned();
+        true
+    }
+
     /// Move the pane `moved` into the place of the pane `target`, shifting
     /// the panes between them along in reading order. The layout keeps its
     /// shape; the moved pane keeps focus.

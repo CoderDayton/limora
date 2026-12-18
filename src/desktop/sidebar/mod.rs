@@ -300,8 +300,8 @@ impl Shell {
             .gap(zpx(space::S12))
             .child(
                 img(program_icons::logo())
-                    .w(zpx(46.))
-                    .h(zpx(34.))
+                    .w(zpx(41.4))
+                    .h(zpx(30.6))
                     .flex_none(),
             )
             .child(drag_region(

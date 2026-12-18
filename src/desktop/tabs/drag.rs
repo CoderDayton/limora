@@ -22,7 +22,7 @@ use gpui::{
 /// The tab being dragged, by id; drops and drag-moves carry it.
 #[derive(Clone)]
 pub(crate) struct DraggedTab {
-    id: u64,
+    pub(crate) id: u64,
 }
 
 /// The tab under the pointer during a drag, drawn exactly as it sits in the
@@ -163,6 +163,10 @@ impl Shell {
                         return;
                     }
                     let after = position.x > event.bounds.center().x;
+                    // Back on the strip: no pane drop is pending.
+                    if this.pane_drop.take().is_some() {
+                        cx.notify();
+                    }
                     if let Some(drop) = &mut this.tab_drop
                         && (drop.target, drop.after) != (key, after)
                     {

@@ -80,7 +80,7 @@ impl Shell {
     }
 
     /// Ask first when closing would stop a running program, or quitting
-    /// leaves live sessions, as Safety says; true when it asked.
+    /// would end live sessions, as Safety says; true when it asked.
     pub(crate) fn ask_running(
         &mut self,
         closing: Closing,
@@ -88,7 +88,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let running = match &closing {
-            Closing::Window if self.settings.flag("general.confirm_quit") => self.live_sessions(cx),
+            // Kept sessions outlive the window; quitting loses nothing.
+            Closing::Window
+                if self.settings.flag("general.confirm_quit")
+                    && !self.settings.flag("advanced.keep_sessions") =>
+            {
+                self.live_sessions(cx)
+            }
             Closing::Pane(_) | Closing::Tabs(_) if self.settings.flag("general.confirm_close") => {
                 self.running_programs(&self.closing_panes(&closing), cx)
             }
@@ -124,10 +130,6 @@ impl Shell {
             false => (
                 "Closing ends the session and stops the program.",
                 "Close and stop",
-            ),
-            true if self.settings.flag("advanced.keep_sessions") => (
-                "They keep running in the background after Limora quits.",
-                "Quit",
             ),
             true => ("Quitting ends them and stops their programs.", "Quit"),
         };

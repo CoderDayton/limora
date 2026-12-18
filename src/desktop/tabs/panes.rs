@@ -1,6 +1,6 @@
 //! A tab's panes on screen, tiled or on a scrolling strip, each with a header
 //! that names its program and drags it to another place in the tab.
-use super::{Axis, Layout, Mode, Tab};
+use super::{Axis, Layout, Mode, Tab, drag::DraggedTab};
 use crate::desktop::{
     files::tabs as file_tabs,
     git::diff::Source,
@@ -128,6 +128,8 @@ pub(crate) struct PaneDrop {
     pub(crate) target: String,
     pub(crate) zone: DropZone,
     pub(crate) rect: Option<tabs::Rect>,
+    /// For a dragged tab, the split its pane joins with.
+    pub(crate) adopt: Option<(Axis, bool)>,
 }
 
 /// What a dragged pane looked like when picked up: its terminal's text, so
@@ -618,6 +620,18 @@ impl Shell {
                 }))
                 .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                     this.drop_pane(dragged, &dropped_on, window, cx)
+                }))
+                .on_drag_move(cx.listener({
+                    let target = selector.to_owned();
+                    move |this, event, window, cx| {
+                        this.drag_tab_over_pane(&target, event, window, cx)
+                    }
+                }))
+                .on_drop(cx.listener({
+                    let target = selector.to_owned();
+                    move |this, dragged: &DraggedTab, window, cx| {
+                        this.drop_tab_on_pane(dragged.id, &target, window, cx)
+                    }
                 })),
         )
     }
@@ -843,12 +857,14 @@ impl Shell {
                         target: target.to_owned(),
                         zone,
                         rect: Some(rect),
+                        adopt: None,
                     })
             }
             (Some(_), None) => (moved != target).then(|| PaneDrop {
                 target: target.to_owned(),
                 zone,
                 rect: None,
+                adopt: None,
             }),
             (None, _) => None,
         };
@@ -1002,6 +1018,113 @@ impl Shell {
         };
         let size = size.map(|size| (f32::from(size.width), f32::from(size.height)));
         new_pane_axis(&self.settings.text("panes.new_pane"), size)
+    }
+
+    /// The lone pane of tab `id`, when it is another tab than the one shown.
+    fn joining_pane(&self, id: u64) -> Option<String> {
+        let active = self.active_tab()?;
+        let tab = self.tabs.iter().find(|tab| tab.id == id)?;
+        match tab.panes().as_slice() {
+            [pane] if tab.id != self.tabs[active].id => Some((*pane).to_owned()),
+            _ => None,
+        }
+    }
+
+    /// Where a tab dragged over `target` would join the shown tab: an edge
+    /// splits that side; the middle splits along the pane's longer side, or
+    /// in a scrolling strip adds a column after it.
+    fn tab_spot(
+        &self,
+        id: u64,
+        target: &str,
+        bounds: Bounds<Pixels>,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<PaneDrop> {
+        let pane = self.joining_pane(id)?;
+        let tab = &self.tabs[self.active_tab()?];
+        if tab.mode == Mode::Scrolling {
+            return Some(PaneDrop {
+                target: target.to_owned(),
+                zone: DropZone::Swap,
+                rect: None,
+                adopt: Some((Axis::Row, false)),
+            });
+        }
+        let zone = match self.settings.flag("panes.edge_split") {
+            true => DropZone::at(bounds, at),
+            false => DropZone::Swap,
+        };
+        let (axis, before) = zone
+            .split()
+            .unwrap_or(match bounds.size.height > bounds.size.width {
+                true => (Axis::Column, false),
+                false => (Axis::Row, false),
+            });
+        let rect = tab
+            .adopt_rect(&pane, target, axis, before)
+            .filter(|rect| self.pane_fits(tab, *rect, window, cx))?;
+        Some(PaneDrop {
+            target: target.to_owned(),
+            zone,
+            rect: Some(rect),
+            adopt: Some((axis, before)),
+        })
+    }
+
+    fn drag_tab_over_pane(
+        &mut self,
+        target: &str,
+        event: &DragMoveEvent<DraggedTab>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = event.event.position;
+        if !event.bounds.contains(&at) {
+            return;
+        }
+        let id = event.drag(cx).id;
+        let spot = self.tab_spot(id, target, event.bounds, at, window, cx);
+        // Off the strip: its insertion bar goes.
+        if let Some(drop) = &mut self.tab_drop
+            && drop.target != id
+        {
+            drop.target = id;
+            cx.notify();
+        }
+        if self.pane_drop != spot {
+            self.pane_drop = spot;
+            cx.notify();
+        }
+    }
+
+    /// Move tab `id`'s lone pane into the shown tab beside `target`, and
+    /// focus it there.
+    fn drop_tab_on_pane(
+        &mut self,
+        id: u64,
+        target: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_drop = None;
+        let split = self
+            .pane_drop
+            .take()
+            .filter(|drop| drop.target == target)
+            .and_then(|drop| drop.adopt);
+        let (Some((axis, before)), Some(pane), Some(active)) =
+            (split, self.joining_pane(id), self.active_tab())
+        else {
+            cx.notify();
+            return;
+        };
+        if self.tabs[active].adopt(&pane, target, axis, before) {
+            self.tabs.retain(|tab| tab.id != id);
+            self.open(pane, window, cx);
+        }
+        cx.notify();
     }
 
     fn drop_pane(
