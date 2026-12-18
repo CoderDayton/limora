@@ -1,4 +1,5 @@
 pub(crate) mod card;
+mod context_menu;
 mod find;
 mod glyphs;
 pub(crate) mod images;
@@ -96,6 +97,10 @@ pub(crate) struct TerminalView {
     hover: Option<(links::Hovered, Point<Pixels>)>,
     /// A clicked link's actions, open at the click.
     link_menu: Option<(links::Hovered, Point<Pixels>)>,
+    /// Where the right-click menu is open.
+    context_menu: Option<Point<Pixels>>,
+    /// Counts menu openings; a fresh id replays the opening animation.
+    menu_opens: usize,
     /// The link a plain left press went down on.
     link_press: Option<links::Hovered>,
     /// The session's folder, for relative paths when the shell reports none.
@@ -289,6 +294,8 @@ impl TerminalView {
             blinker: None,
             hover: None,
             link_menu: None,
+            context_menu: None,
+            menu_opens: 0,
             link_press: None,
             cwd: None,
             pid: None,
@@ -707,10 +714,14 @@ impl TerminalView {
         cx.emit(PaneCommand::Activate);
         // Map the press against what is on screen now, not the last paint.
         self.tick(cx);
+        self.context_menu = None;
         if self.press_link(event, cx) {
             return;
         }
-        if self.tracking() && !event.modifiers.shift {
+        // Shift+right-click reaches the menu over a program that takes the mouse.
+        if event.button == MouseButton::Right && (!self.tracking() || event.modifiers.shift) {
+            self.right_click(event, cx);
+        } else if self.tracking() && !event.modifiers.shift {
             let button = mouse_button(event.button);
             self.pressed = button;
             self.report_mouse(
@@ -720,8 +731,6 @@ impl TerminalView {
                 event.modifiers,
                 cx,
             );
-        } else if event.button == MouseButton::Right && self.text.right_click_paste {
-            self.paste(cx);
         } else if event.button == MouseButton::Middle {
             self.paste_primary(cx);
         } else if event.button == MouseButton::Left
@@ -815,7 +824,10 @@ impl TerminalView {
             return;
         }
         // Both go: a menu left open would point at text that scrolled away.
-        if self.hover.take().is_some() | self.link_menu.take().is_some() {
+        if self.hover.take().is_some()
+            | self.link_menu.take().is_some()
+            | self.context_menu.take().is_some()
+        {
             cx.notify();
         }
         let dy = f32::from(event.delta.pixel_delta(px(self.line_height)).y);
@@ -1131,6 +1143,7 @@ impl TerminalView {
             .on_hover(cx.listener(Self::hovered))
             .children(self.scrollbar(cx))
             .children(self.link_overlays(cx))
+            .children(self.context_menu_overlay(cx))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))

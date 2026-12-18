@@ -59,7 +59,7 @@ impl TerminalView {
     /// The link at a window point, if links are on. The answer for the
     /// last cell, and the links of its line, are kept until the screen
     /// changes, so moving the pointer rarely rescans.
-    fn link_at(&mut self, position: Point<Pixels>) -> Option<Hovered> {
+    pub(super) fn link_at(&mut self, position: Point<Pixels>) -> Option<Hovered> {
         if !self.text.links || !self.bounds.contains(&position) {
             return None;
         }
@@ -147,6 +147,7 @@ impl TerminalView {
         let under = self.link_at(position);
         if let Some(link) = pressed.filter(|link| under.as_ref() == Some(link)) {
             self.link_menu = Some((link, position));
+            self.menu_opens += 1;
             cx.notify();
         }
     }
@@ -211,10 +212,12 @@ impl TerminalView {
                 cx.notify();
             },
         ));
-        let panel = menu("link-actions", 220.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            this.link_menu = None;
-            cx.notify();
-        }));
+        let panel = menu(("link-actions", self.menu_opens), 220.).on_mouse_down_out(cx.listener(
+            |this, _, _, cx| {
+                this.link_menu = None;
+                cx.notify();
+            },
+        ));
         match &link.target {
             Target::Url(_) => panel
                 .child(item("link-open", icon::GLOBE, "Open in browser", false))
