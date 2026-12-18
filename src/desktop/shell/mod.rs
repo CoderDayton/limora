@@ -211,14 +211,13 @@ pub(super) struct Shell {
     /// read yet.
     pub(crate) space_git: HashMap<PathBuf, Option<crate::desktop::workspace::SpaceGit>>,
     /// The tab or space being renamed and its draft.
-    pub(crate) renaming: Option<(Rename, String)>,
-    pub(crate) rename_focus: FocusHandle,
+    pub(crate) renaming: Option<(Rename, Entity<InputState>)>,
     /// Whether the Files card shows the tree or the changes.
     pub(crate) files_view: files::FilesView,
     /// The Files card's search.
     pub(crate) find: files::search::Find,
     pub(crate) find_inputs: files::search::FindInputs,
-    pub(crate) _rename_blur: Subscription,
+    pub(crate) _rename_blur: Option<Subscription>,
     pub(crate) settings: Settings,
     /// Focus outside the terminal, where zoom keys apply.
     pub(crate) chrome_focus: FocusHandle,
@@ -329,10 +328,6 @@ impl Shell {
         theme::look::set(settings.look(settings::view::system_light(window)));
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
-        let rename_focus = cx.focus_handle();
-        let rename_blur = cx.on_blur(&rename_focus, window, |this, window, cx| {
-            this.finish_rename(true, false, window, cx)
-        });
         let names = names::load(&root);
         Self::watch(window, cx);
         Self::leave_on_close_request(window, cx);
@@ -439,7 +434,6 @@ impl Shell {
             space_drag: None,
             space_git: HashMap::new(),
             renaming: None,
-            rename_focus,
             files_view: match settings.text("files.tab").as_str() {
                 "changes" => files::FilesView::Changes,
                 "history" => files::FilesView::History,
@@ -447,7 +441,7 @@ impl Shell {
             },
             find: files::search::Find::default(),
             find_inputs: files::search::find_inputs(window, cx),
-            _rename_blur: rename_blur,
+            _rename_blur: None,
             settings,
             chrome_focus: cx.focus_handle(),
             _screen: cx.observe_window_bounds(window, |this, window, cx| {
@@ -498,7 +492,7 @@ impl Shell {
             new_tab_menu: false,
             agents_probing: false,
             last_agent: saved.agent,
-            settings_ui: settings::view::SettingsUi::default(),
+            settings_ui: settings::view::SettingsUi::new(window, cx),
             usage_detail: None,
             usage_focus: cx.focus_handle(),
             reads: Default::default(),

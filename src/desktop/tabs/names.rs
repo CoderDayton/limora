@@ -44,26 +44,6 @@ fn path_like(title: &str) -> bool {
     (tail.starts_with('/') || tail.starts_with('~')) && !tail.contains(' ')
 }
 
-/// Edit a draft name with one key; `None` means the key is not for the draft.
-pub(crate) fn edit(draft: &mut String, key: &str, typed: Option<&str>) -> bool {
-    match key {
-        "backspace" => {
-            draft.pop();
-            true
-        }
-        _ => match typed {
-            Some(text)
-                if !text.chars().any(char::is_control)
-                    && draft.chars().count() + text.chars().count() <= 64 =>
-            {
-                draft.push_str(text);
-                true
-            }
-            _ => false,
-        },
-    }
-}
-
 /// A title without the ` | folder` Codex appends for the session's folder.
 pub(crate) fn without_folder<'a>(title: &'a str, cwd: &Path) -> &'a str {
     cwd.file_name()
@@ -125,16 +105,6 @@ mod tests {
             label(None, Some("Fix: /tmp issue"), "zsh"),
             "Fix: /tmp issue"
         );
-    }
-
-    #[test]
-    fn drafts_take_text_and_backspace_only() {
-        let mut draft = String::from("ap");
-        assert!(edit(&mut draft, "i", Some("i")));
-        assert!(edit(&mut draft, "backspace", None));
-        assert!(!edit(&mut draft, "enter", Some("\r")));
-        assert!(!edit(&mut draft, "left", None));
-        assert_eq!(draft, "ap");
     }
 
     #[test]

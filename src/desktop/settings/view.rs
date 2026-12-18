@@ -4,10 +4,9 @@ use super::catalog::{self, CATEGORIES, Category, Control, Extra, Group, Item};
 use crate::desktop::{
     settings,
     shell::Shell,
-    tabs::names,
     terminal::input::{self, shortcut_text},
     ui::{
-        components::{dismiss_layer, glyph, icon_button, line, zpx},
+        components::{Changed, Input, InputState, dismiss_layer, glyph, icon_button, line, zpx},
         theme::{
             self, icon, radius, size, space,
             token::{self, Tone},
@@ -15,9 +14,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-    prelude::FluentBuilder, px, relative,
+    AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, point, prelude::FluentBuilder, px, relative,
 };
 use serde_json::Value;
 
@@ -26,12 +25,12 @@ const HEIGHT: f32 = 800.;
 const RAIL: f32 = 248.;
 
 /// Where the settings window is: its category, search and what is being edited.
-#[derive(Default)]
 pub(crate) struct SettingsUi {
     pub(crate) category: usize,
-    pub(crate) query: String,
-    /// A text setting being typed into, with its draft.
-    pub(crate) editing: Option<(&'static str, String)>,
+    pub(crate) query: Entity<InputState>,
+    _query_changes: Subscription,
+    /// A text setting or a dropdown's filter being typed into.
+    pub(crate) editing: Option<Editing>,
     /// A shortcut waiting for its new keys.
     pub(crate) recording: Option<&'static str>,
     /// The dropdown that is open.
@@ -39,6 +38,34 @@ pub(crate) struct SettingsUi {
     pub(crate) scroll: ScrollHandle,
     pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
     pub(crate) tools_task: Option<gpui::Task<()>>,
+}
+
+pub(crate) struct Editing {
+    pub(crate) key: &'static str,
+    pub(crate) input: Entity<InputState>,
+    _events: [Subscription; 2],
+}
+
+impl SettingsUi {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let query = cx.new(|cx| InputState::new("Type to search", window, cx));
+        let changes = cx.subscribe_in(&query, window, |this: &mut Shell, _, _: &Changed, _, cx| {
+            let scroll = &this.settings_ui.scroll;
+            scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
+        Self {
+            category: 0,
+            query,
+            _query_changes: changes,
+            editing: None,
+            recording: None,
+            open_select: None,
+            scroll: ScrollHandle::new(),
+            tools: Vec::new(),
+            tools_task: None,
+        }
+    }
 }
 
 impl Shell {
@@ -100,19 +127,66 @@ impl Shell {
     }
 
     /// Opens on its last category with nothing half-edited.
-    pub(crate) fn reset_settings_ui(&mut self) {
+    pub(crate) fn reset_settings_ui(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.settings_ui;
-        ui.query.clear();
+        ui.query.update(cx, |query, cx| query.set_text("", cx));
         ui.editing = None;
         ui.recording = None;
         ui.open_select = None;
     }
 
+    /// Start typing into `key`'s field, holding `text`. A text setting
+    /// saves when the field loses focus, like a web input's change.
+    pub(crate) fn edit_setting(
+        &mut self,
+        key: &'static str,
+        text: &str,
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(placeholder, window, cx));
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        let focus = input.read(cx).focus_handle();
+        let events = [
+            cx.subscribe_in(&input, window, |_, _, _: &Changed, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, move |this, window, cx| {
+                if this.settings_ui.open_select != Some(key) {
+                    this.commit_setting(key, window, cx);
+                }
+            }),
+        ];
+        window.focus(&focus, cx);
+        self.settings_ui.editing = Some(Editing {
+            key,
+            input,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn commit_setting(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self
+            .settings_ui
+            .editing
+            .take_if(|editing| editing.key == key)
+        else {
+            return;
+        };
+        let text = editing.input.read(cx).text();
+        if self.settings_ui.open_select == Some(editing.key) {
+            self.pick_first_match(key, &text, window, cx);
+        } else if let Some(item) = catalog::item(key) {
+            self.change_pref(item, Some(text.into()), window, cx);
+        }
+        cx.notify();
+    }
+
     fn settings_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
-        cx.stop_propagation();
         if let Some(target) = self.settings_ui.recording {
+            cx.stop_propagation();
             if key == "escape" {
                 self.settings_ui.recording = None;
             } else if !matches!(key, "control" | "shift" | "alt" | "platform" | "function") {
@@ -125,46 +199,46 @@ impl Shell {
             cx.notify();
             return;
         }
-        if let Some((target, draft)) = self.settings_ui.editing.as_mut() {
+        // Every other key belongs to a focused input, which needs it unstopped.
+        if let Some(target) = self.settings_ui.editing.as_ref().map(|editing| editing.key) {
             match key {
                 "escape" => {
                     self.settings_ui.editing = None;
                     self.settings_ui.open_select = None;
+                    window.focus(&self.dialog_focus, cx);
                 }
                 "enter" => {
-                    let (target, draft) = (*target, draft.clone());
-                    self.settings_ui.editing = None;
-                    if self.settings_ui.open_select == Some(target) {
-                        self.pick_first_match(target, &draft, window, cx);
-                    } else if let Some(item) = catalog::item(target) {
-                        self.change_pref(item, Some(draft.into()), window, cx);
-                    }
+                    self.commit_setting(target, window, cx);
+                    window.focus(&self.dialog_focus, cx);
                 }
-                _ => {
-                    if !keystroke.modifiers.control && !keystroke.modifiers.platform {
-                        names::edit(draft, key, keystroke.key_char.as_deref());
-                    }
-                }
+                _ => return,
             }
+            cx.stop_propagation();
             cx.notify();
             return;
         }
-        let ui = &mut self.settings_ui;
+        let query = self.settings_ui.query.clone();
         match key {
-            "escape" if ui.open_select.is_some() => ui.open_select = None,
-            "escape" if !ui.query.is_empty() => ui.query.clear(),
-            "escape" => {
-                self.close_dialog(window, cx);
-                return;
+            "escape" if self.settings_ui.open_select.is_some() => {
+                self.settings_ui.open_select = None
             }
-            // Typing anywhere searches.
-            _ if !keystroke.modifiers.control && !keystroke.modifiers.platform => {
-                if names::edit(&mut ui.query, key, keystroke.key_char.as_deref()) {
-                    ui.scroll.set_offset(point(px(0.), px(0.)));
-                }
+            "escape" if !query.read(cx).is_empty() => query.update(cx, |query, cx| query.clear(cx)),
+            "escape" => self.close_dialog(window, cx),
+            _ => {
+                // Typing anywhere searches.
+                let typed = keystroke.key_char.as_deref().filter(|text| {
+                    !keystroke.modifiers.control
+                        && !keystroke.modifiers.platform
+                        && !text.trim().is_empty()
+                });
+                let Some(typed) = typed.filter(|_| !query.read(cx).focused(window)) else {
+                    return;
+                };
+                query.update(cx, |query, cx| query.append(typed, cx));
+                InputState::focus(&query, window, cx);
             }
-            _ => return,
         }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -202,7 +276,7 @@ impl Shell {
 
     fn settings_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.settings_ui;
-        let searching = !ui.query.is_empty();
+        let searching = !ui.query.read(cx).is_empty();
         let mut rows = Vec::with_capacity(CATEGORIES.len());
         for (index, category) in CATEGORIES.iter().enumerate() {
             let chosen = index == ui.category && !searching;
@@ -229,7 +303,14 @@ impl Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
-            .child(search_box(&ui.query))
+            .child(
+                Input::new(&ui.query)
+                    .cleanable()
+                    .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
+                    .h(zpx(36.))
+                    .rounded(zpx(radius::MD))
+                    .bg(token::raised()),
+            )
             .child(
                 div()
                     .id("settings-categories")
@@ -255,7 +336,7 @@ impl Shell {
     fn settings_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ui = &self.settings_ui;
         let (title, blurb, groups): (SharedString, SharedString, Vec<AnyElement>) =
-            if ui.query.is_empty() {
+            if ui.query.read(cx).is_empty() {
                 let category = &CATEGORIES[ui.category.min(CATEGORIES.len() - 1)];
                 (
                     category.name.into(),
@@ -268,12 +349,13 @@ impl Shell {
                         .collect(),
                 )
             } else {
-                let found = search(&ui.query);
+                let query = ui.query.read(cx).text();
+                let found = search(&query);
                 let count = format!(
                     "{} result{} for “{}”",
                     found.len(),
                     if found.len() == 1 { "" } else { "s" },
-                    ui.query
+                    query
                 );
                 let body = if found.is_empty() {
                     vec![
@@ -424,44 +506,6 @@ fn group_card() -> gpui::Div {
         .border_color(token::border())
 }
 
-fn search_box(query: &str) -> impl IntoElement {
-    let empty = query.is_empty();
-    div()
-        .h(zpx(36.))
-        .px(zpx(space::S10))
-        .flex()
-        .items_center()
-        .gap(zpx(space::S8))
-        .rounded(zpx(radius::MD))
-        .bg(token::raised())
-        .border(line())
-        .border_color(if empty {
-            token::border()
-        } else {
-            token::focus()
-        })
-        .child(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(if empty {
-                    token::text_faint()
-                } else {
-                    token::text()
-                })
-                .child(if empty {
-                    "Type to search".to_owned()
-                } else {
-                    query.to_owned()
-                }),
-        )
-        .when(!empty, |field| {
-            field.child(div().w(px(1.5)).h(zpx(18.)).bg(Tone::Accent.solid()))
-        })
-}
-
 fn category_row(
     index: usize,
     category: &'static Category,
@@ -502,7 +546,7 @@ fn category_row(
         .on_click(cx.listener(move |this, _, _, cx| {
             let ui = &mut this.settings_ui;
             ui.category = index;
-            ui.query.clear();
+            ui.query.update(cx, |query, cx| query.set_text("", cx));
             ui.editing = None;
             ui.open_select = None;
             ui.scroll.set_offset(point(px(0.), px(0.)));

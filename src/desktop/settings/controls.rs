@@ -4,8 +4,8 @@ use crate::desktop::{
     shell::Shell,
     ui::{
         components::{
-            Steps, dropdown, glyph, line, menu, menu_option, meta, outlined, outlined_button, pill,
-            segmented, slider as track, switch, zpx,
+            Input, Steps, dropdown, glyph, line, menu, menu_option, meta, outlined,
+            outlined_button, pill, segmented, slider as track, switch, zpx,
         },
         theme::{
             self, color, icon, radius, size, space,
@@ -147,24 +147,30 @@ impl Shell {
         };
         let open = self.settings_ui.open_select == Some(item.key);
         let combo = options.len() >= COMBO_FROM;
-        let query = self
+        let typing = self
             .settings_ui
             .editing
             .as_ref()
-            .filter(|(key, _)| open && combo && *key == item.key)
-            .map(|(_, draft)| draft.clone());
-        let typing = query.is_some();
-        let (text, tint) = match query.as_deref() {
-            Some("") => (value.to_owned(), token::text_faint()),
-            Some(typed) => (typed.to_owned(), token::text()),
-            None => (value.to_owned(), token::text()),
-        };
+            .filter(|editing| open && combo && editing.key == item.key)
+            .map(|editing| editing.input.clone());
+        let query = typing.as_ref().map(|input| input.read(cx).text());
+        let current = value.to_owned();
         let trigger = field(id(item.key, "select"), open)
             .min_w(zpx(200.))
             .cursor_pointer()
-            .child(div().flex_1().truncate().text_color(tint).child(text))
-            .when(typing, |field| {
-                field.child(div().w(px(1.5)).h(zpx(18.)).bg(Tone::Accent.solid()))
+            .child(match &typing {
+                Some(input) => div()
+                    .id(id(item.key, "filter"))
+                    .flex_1()
+                    // Clicks in the filter place the caret; they don't close the list.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(Input::new(input).h(zpx(28.)).w(zpx(150.)))
+                    .into_any_element(),
+                None => div()
+                    .flex_1()
+                    .truncate()
+                    .child(current.clone())
+                    .into_any_element(),
             })
             .child(glyph(
                 if open {
@@ -175,11 +181,15 @@ impl Shell {
                 size::ICON_SMALL,
                 token::text_muted(),
             ))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let ui = &mut this.settings_ui;
                 let opening = ui.open_select != Some(item.key);
                 ui.open_select = opening.then_some(item.key);
-                ui.editing = (opening && combo).then(|| (item.key, String::new()));
+                ui.editing = None;
+                if opening && combo {
+                    let shown = current.clone().into();
+                    this.edit_setting(item.key, "", shown, window, cx);
+                }
                 cx.notify();
             }));
         div()
@@ -253,40 +263,38 @@ impl Shell {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let draft = self
+        if let Some(editing) = self
             .settings_ui
             .editing
             .as_ref()
-            .filter(|(key, _)| *key == item.key)
-            .map(|(_, draft)| draft.clone());
-        let editing = draft.is_some();
-        let (text, tint) = match draft {
-            Some(draft) => (draft, token::text()),
-            None if value.is_empty() => (placeholder.to_owned(), token::text_faint()),
-            None => (value.to_owned(), token::text()),
+            .filter(|editing| editing.key == item.key)
+        {
+            return Input::new(&editing.input)
+                .mono()
+                .w(zpx(240.))
+                .h(zpx(34.))
+                .rounded(zpx(radius::MD))
+                .bg(token::raised())
+                .text_size(zpx(size::META))
+                .into_any_element();
+        }
+        let (text, tint) = if value.is_empty() {
+            (placeholder.to_owned(), token::text_faint())
+        } else {
+            (value.to_owned(), token::text())
         };
         let start = value.to_owned();
-        field(id(item.key, "text"), editing)
+        field(id(item.key, "text"), false)
             .w(zpx(240.))
             .cursor_text()
             .font_family(theme::MONO)
             .text_size(zpx(size::META))
             .child(div().min_w_0().truncate().text_color(tint).child(text))
-            .when(editing, |field| {
-                field.child(
-                    div()
-                        .flex_none()
-                        .w(px(1.5))
-                        .h(zpx(16.))
-                        .bg(Tone::Accent.solid()),
-                )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let ui = &mut this.settings_ui;
-                ui.editing = Some((item.key, start.clone()));
                 ui.open_select = None;
                 ui.recording = None;
-                cx.notify();
+                this.edit_setting(item.key, &start, placeholder.into(), window, cx);
             }))
             .into_any_element()
     }

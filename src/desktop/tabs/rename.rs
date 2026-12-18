@@ -3,14 +3,14 @@ use super::names;
 use crate::desktop::{
     shell::{Rename, Shell},
     ui::{
-        components::{line, zpx},
-        theme::{self, space, token},
+        components::{Input, InputState, zpx},
+        theme::{self, space},
     },
     workspace,
 };
 use gpui::{
-    BoxShadow, Context, Div, InteractiveElement, KeyDownEvent, ParentElement, Styled, Window, div,
-    point, px,
+    AppContext, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
 impl Shell {
@@ -69,9 +69,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_rename(true, false, window, cx);
         self.space_menu = None;
-        self.renaming = Some((target, draft));
-        window.focus(&self.rename_focus, cx);
+        let input = cx.new(|cx| InputState::new("", window, cx));
+        input.update(cx, |input, cx| input.set_text(&draft, cx));
+        let focus = input.read(cx).focus_handle();
+        self._rename_blur = Some(cx.on_blur(&focus, window, |this, window, cx| {
+            this.finish_rename(true, false, window, cx)
+        }));
+        self.renaming = Some((target, input));
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -83,10 +90,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((target, draft)) = self.renaming.take() else {
+        let Some((target, input)) = self.renaming.take() else {
             return;
         };
-        let draft = draft.trim();
+        self._rename_blur = None;
+        let draft: String = input.read(cx).text().trim().chars().take(64).collect();
+        let draft = draft.as_str();
         match target {
             Rename::Tab(selector) => {
                 let current = self
@@ -118,49 +127,37 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keystroke = &event.keystroke;
-        match keystroke.key.as_str() {
+        match event.keystroke.key.as_str() {
             "enter" => self.finish_rename(true, true, window, cx),
             "escape" => self.finish_rename(false, true, window, cx),
-            key => {
-                if let Some((_, draft)) = &mut self.renaming
-                    && !keystroke.modifiers.control
-                    && !keystroke.modifiers.platform
-                    && names::edit(draft, key, keystroke.key_char.as_deref())
-                {
-                    cx.notify();
-                }
-            }
+            _ => return,
         }
         cx.stop_propagation();
     }
 
     /// The draft of `target` as an edit field, while it is being renamed.
-    pub(crate) fn rename_field(&self, target: &Rename, cx: &mut Context<Self>) -> Option<Div> {
-        let (renaming, draft) = self.renaming.as_ref()?;
+    pub(crate) fn rename_field(
+        &self,
+        target: &Rename,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (renaming, input) = self.renaming.as_ref()?;
         (renaming == target).then(|| {
             div()
-                .track_focus(&self.rename_focus)
+                .id("rename-field")
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .px(zpx(space::S6))
-                .rounded(zpx(theme::radius::Radius(5.)))
-                .bg(token::app())
-                .border(line())
-                .border_color(token::focus())
-                .shadow(vec![BoxShadow {
-                    color: theme::token::Tone::Accent.tint_strong(),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(3.),
-                    inset: false,
-                }])
-                .text_color(token::text())
-                .on_key_down(
-                    cx.listener(|this, event, window, cx| this.rename_key(event, window, cx)),
+                // Clicks in the field are not clicks on the tab under it.
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Input::new(input)
+                        .h(zpx(24.))
+                        .min_w_0()
+                        .w_full()
+                        .pl(zpx(space::S6))
+                        .rounded(zpx(theme::radius::Radius(5.)))
+                        .on_key_down(cx.listener(Self::rename_key)),
                 )
-                .child(format!("{draft}▏"))
         })
     }
 }

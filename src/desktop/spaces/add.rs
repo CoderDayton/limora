@@ -30,7 +30,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if dialog == Dialog::Settings {
-            self.reset_settings_ui();
+            self.reset_settings_ui(cx);
             self.look_for_agents(cx);
             self.look_for_tools(cx);
         }
@@ -38,7 +38,13 @@ impl Shell {
         self.launcher = false;
         self.space_menu = None;
         self.help_menu = false;
-        window.focus(&self.dialog_focus, cx);
+        if self.dialog == Some(Dialog::Settings) {
+            // Typing searches straight away.
+            let query = self.settings_ui.query.read(cx).focus_handle();
+            window.focus(&query, cx);
+        } else {
+            window.focus(&self.dialog_focus, cx);
+        }
         cx.notify();
     }
 

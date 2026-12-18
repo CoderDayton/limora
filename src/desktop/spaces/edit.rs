@@ -2,16 +2,17 @@
 use crate::desktop::{
     shell::{Dialog, Shell},
     spaces,
-    tabs::names,
     ui::{
-        components::{glyph, label, line, modal_button, modal_panel, zpx},
+        components::{
+            Changed, Input, InputState, glyph, label, line, modal_button, modal_panel, zpx,
+        },
         theme::{self, SPACE_ICONS, radius, size, space, token},
     },
     workspace,
 };
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use std::path::PathBuf;
 
@@ -20,8 +21,9 @@ const WIDTH: f32 = 480.;
 /// A space being edited: its folder and the draft of its name and icon.
 pub(crate) struct SpaceEdit {
     path: PathBuf,
-    name: String,
+    name: Entity<InputState>,
     icon: Option<String>,
+    _change: Subscription,
 }
 
 impl Shell {
@@ -32,20 +34,26 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let space = self.snapshot.spaces.iter().find(|space| space.path == path);
+        let current = space.map(|space| space.name.clone()).unwrap_or_default();
+        let name = cx.new(|cx| InputState::new("Name", window, cx));
+        name.update(cx, |name, cx| name.set_text(&current, cx));
+        let change = cx.subscribe_in(&name, window, |_, _, _: &Changed, _, cx| cx.notify());
         self.space_edit = Some(SpaceEdit {
-            name: space.map(|space| space.name.clone()).unwrap_or_default(),
+            name: name.clone(),
             icon: space.and_then(|space| space.icon.clone()),
             path: path.clone(),
+            _change: change,
         });
         self.show_dialog(Dialog::EditSpace(path), window, cx);
+        InputState::focus(&name, window, cx);
     }
 
     pub(crate) fn edit_space_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (name, chosen) = self
-            .space_edit
-            .as_ref()
-            .map(|edit| (edit.name.clone(), edit.icon.clone()))
-            .unwrap_or_default();
+        let Some(edit) = self.space_edit.as_ref() else {
+            return div().into_any_element();
+        };
+        let name = edit.name.read(cx).text();
+        let chosen = edit.icon.clone();
         let header = self.dialog_header("Edit space", cx).into_any_element();
         let initial = name
             .chars()
@@ -97,18 +105,9 @@ impl Shell {
             .child(header)
             .child(label("NAME"))
             .child(
-                div()
+                Input::new(&edit.name)
                     .h(zpx(size::ROW + 6.))
-                    .px(zpx(space::S12))
-                    .flex()
-                    .items_center()
-                    .rounded(zpx(radius::MD))
-                    .bg(token::app())
-                    .border(line())
-                    .border_color(token::focus())
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text())
-                    .child(format!("{name}▏")),
+                    .on_key_down(cx.listener(Self::edit_space_key)),
             )
             .child(label("ICON").mt(zpx(space::S4)))
             .child(div().flex().flex_wrap().gap(zpx(space::S6)).children(cells))
@@ -130,6 +129,7 @@ impl Shell {
                             ),
                     ),
             )
+            .into_any_element()
     }
 
     fn pick_space_icon(&mut self, icon: Option<String>, cx: &mut Context<Self>) {
@@ -145,28 +145,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keystroke = &event.keystroke;
-        match keystroke.key.as_str() {
+        match event.keystroke.key.as_str() {
             "escape" => self.close_dialog(window, cx),
             "enter" => self.save_space_edit(window, cx),
-            key => {
-                if let Some(edit) = &mut self.space_edit
-                    && !keystroke.modifiers.control
-                    && !keystroke.modifiers.platform
-                    && names::edit(&mut edit.name, key, keystroke.key_char.as_deref())
-                {
-                    cx.notify();
-                }
-            }
+            _ => return,
         }
         cx.stop_propagation();
     }
 
     /// Save the draft, show it at once, and close the dialog.
     fn save_space_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(SpaceEdit { path, name, icon }) = self.space_edit.take() else {
+        let Some(SpaceEdit {
+            path, name, icon, ..
+        }) = self.space_edit.take()
+        else {
             return;
         };
+        let name: String = name.read(cx).text().chars().take(64).collect();
         self.close_dialog(window, cx);
         // The folder's own name is the default, not a custom one.
         let name = Some(name.trim().to_owned())
