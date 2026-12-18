@@ -578,13 +578,18 @@ impl Shell {
         Agent::of(records, seen)
     }
 
-    /// Every session with an agent, most urgent first.
+    /// Every session with an agent, most urgent first. Like the sidebar, an
+    /// ended session counts only while a tab shows it.
     pub(super) fn agents<'a>(&'a self, cx: &App) -> Vec<(&'a Session, Agent)> {
         let mut agents: Vec<(&Session, Agent)> = self
             .snapshot
             .spaces
             .iter()
             .flat_map(|space| &space.sessions)
+            .filter(|session| {
+                session.state != crate::desktop::workspace::State::Ended
+                    || self.tabs.iter().any(|tab| tab.contains(&session.selector))
+            })
             .filter_map(|session| Some((session, self.agent(session, cx)?)))
             .collect();
         agents.sort_by_key(|(_, agent)| std::cmp::Reverse((agent.rank(), agent.at)));
