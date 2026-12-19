@@ -54,7 +54,14 @@ impl Shell {
             .gap(zpx(space::S6))
             .child(measure(&self.branch_at))
             .child(glyph(icon::BRANCH, size::ICON_SMALL, token::text_muted()))
-            .child(name)
+            .child(
+                div()
+                    .max_w(zpx(220.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .child(name),
+            )
             .on_click(cx.listener(|this, _, window, cx| {
                 let open = this.branch_menu.is_none();
                 this.close_status_menus();

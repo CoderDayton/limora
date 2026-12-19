@@ -195,7 +195,10 @@ impl Shell {
                         div()
                             .flex_shrink_1()
                             .min_w_0()
-                            .truncate()
+                            .max_w(gpui::relative(0.7))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
                             .text_color(tint)
                             .child(name),
                     )
@@ -203,7 +206,9 @@ impl Shell {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
                             .text_color(token::text_faint())
                             .child(folder)
                     })),

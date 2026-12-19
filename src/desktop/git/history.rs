@@ -300,4 +300,11 @@ fn ref_pill(reference: &Ref) -> Div {
         }
         .solid(),
     )
+    .block()
+    .flex_shrink_1()
+    .min_w_0()
+    .max_w(gpui::relative(0.6))
+    .overflow_hidden()
+    .whitespace_nowrap()
+    .text_ellipsis()
 }
