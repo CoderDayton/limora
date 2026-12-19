@@ -1,4 +1,7 @@
-use super::diff::Source;
+use super::{
+    diff::Source,
+    panel::{MenuTarget, Picked},
+};
 use crate::desktop::{
     files::{drag::DraggedFile, line_totals},
     shell::{
@@ -6,18 +9,18 @@ use crate::desktop::{
         format::{day_groups, short_age},
     },
     ui::{
-        components::{Changed, InputState, group_header, meta, skeleton, tag, zpx},
+        components::{Changed, InputState, glyph, group_header, meta, skeleton, tag, zpx},
         theme::{
-            self, size, space,
+            self, icon, size, space,
             token::{self, Tone},
         },
     },
 };
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
-use limora_git::log::{Commit, Ref, RefKind};
+use limora_git::log::{Commit, PAGE, Ref, RefKind};
 use std::time::SystemTime;
 
 pub(crate) fn history_input(
@@ -97,7 +100,57 @@ impl Shell {
             }
             rows.push(self.commit_row(index, commit, now, cx));
         }
+        if self.snapshot.commits.len() >= self.git_panel.limit {
+            rows.push(self.older_row(cx));
+        }
         rows
+    }
+
+    /// Reads another page of history, below the last commit.
+    fn older_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let loading = self.git_panel.loading_more;
+        div()
+            .id("history-older")
+            .mx(zpx(space::S6))
+            .mt(zpx(space::S4))
+            .mb(zpx(space::S8))
+            .px(zpx(space::S10))
+            .py(zpx(space::S8))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(zpx(space::S8))
+            .rounded(zpx(size::CONTROL_RADIUS - 1.))
+            .text_size(zpx(size::META))
+            .text_color(token::text_muted())
+            .cursor_pointer()
+            .hover(|row| row.bg(token::raised()).text_color(token::text()))
+            .child(if loading {
+                self.spinners
+                    .get(
+                        crate::desktop::ui::components::key("history-older", 0),
+                        (size::ICON_SMALL, token::text_muted()),
+                        cx,
+                    )
+                    .into_any_element()
+            } else {
+                glyph(icon::ARROW_DOWN, size::ICON_SMALL, token::text_muted()).into_any_element()
+            })
+            .child(if loading {
+                "Loading…".to_owned()
+            } else {
+                format!("Show {PAGE} older commits")
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.git_panel.loading_more {
+                    return;
+                }
+                this.git_panel.limit += PAGE;
+                this.git_panel.loading_more = true;
+                this.read_soon(cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn commit_row(
@@ -110,6 +163,16 @@ impl Shell {
         let age = short_age(now.duration_since(commit.time).unwrap_or_default());
         let id = commit.id.clone();
         let drag = self.commit_drag(commit);
+        let picked = Picked {
+            id: commit.id.clone(),
+            summary: commit.summary.clone(),
+            merge: commit.merge,
+            unpushed: commit.unpushed,
+            head: index == 0,
+        };
+        let open = self.git_panel.menu.as_ref().is_some_and(
+            |menu| matches!(&menu.target, MenuTarget::Commit(picked) if picked.id == commit.id),
+        );
         div()
             .id(("commit", index))
             .on_drag(drag, |commit, _, _, cx| {
@@ -122,6 +185,7 @@ impl Shell {
             .gap(zpx(space::S10))
             .rounded(zpx(size::CONTROL_RADIUS - 1.))
             .cursor_pointer()
+            .when(open, |row| row.bg(token::raised()))
             .hover(|row| row.bg(token::raised()))
             .child(rail(index == 0))
             .child(
@@ -154,12 +218,25 @@ impl Shell {
                             .gap(zpx(space::S10))
                             .overflow_hidden()
                             .children(commit.refs.iter().map(ref_pill))
+                            .child(
+                                small(commit.author.clone())
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(token::text_faint()),
+                            )
                             .child(line_totals(commit.added, commit.removed)),
                     ),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_diff(Source::Commit(id.clone()), None, window, cx)
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_git_menu(MenuTarget::Commit(picked.clone()), event.position, cx)
+                }),
+            )
             .into_any_element()
     }
 

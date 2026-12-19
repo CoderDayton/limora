@@ -62,7 +62,8 @@ pub struct Query {
     pub space: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
     pub cwds: std::sync::Arc<std::sync::Mutex<Cwds>>,
-    pub commits: bool,
+    /// How many commits to read, newest first; none when 0.
+    pub commits: usize,
     pub lines: bool,
     pub listed: Signals,
     pub show_new: bool,
@@ -135,10 +136,10 @@ pub fn read(request: &Query, target: &Target) -> Snapshot {
     if let Some(cwd) = snapshot.cwd.clone().filter(|cwd| cwd.is_dir()) {
         snapshot.git = limora_git::status(&cwd, request.lines);
         snapshot.files = files(&cwd, &snapshot.git, &request.expanded);
-        if request.commits && snapshot.git.repository {
-            snapshot.commits = limora_git::log::log(&cwd);
+        if request.commits > 0 && snapshot.git.repository {
+            snapshot.commits = limora_git::log::log(&cwd, request.commits);
         }
-        snapshot.commits_read = request.commits;
+        snapshot.commits_read = request.commits > 0;
     }
     snapshot
 }

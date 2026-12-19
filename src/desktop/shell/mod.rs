@@ -59,6 +59,7 @@ pub(crate) enum Dialog {
     NewWorktree,
     RemoveWorktree,
     DeleteFile(PathBuf),
+    Git(git::panel::GitAsk),
 }
 
 /// What an inline rename edits.
@@ -198,6 +199,7 @@ pub(super) struct Shell {
     pub(crate) history_input: Entity<InputState>,
     pub(crate) _history_changes: Subscription,
     pub(crate) history_search: bool,
+    pub(crate) git_panel: git::panel::GitPanel,
     /// The tab whose right-click menu is open.
     pub(crate) tab_menu: Option<tabs::menu::TabMenu>,
     /// The session whose right-click menu is open.
@@ -434,6 +436,7 @@ impl Shell {
             history_input,
             _history_changes: history_changes,
             history_search: false,
+            git_panel: git::panel::GitPanel::new(window, cx),
             tab_menu: None,
             session_menu: None,
             worktree_menu: None,

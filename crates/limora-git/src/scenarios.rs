@@ -62,7 +62,7 @@ fn space(dir: &Path) -> String {
 
 fn history(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    for commit in log::log(dir) {
+    for commit in log::log(dir, log::PAGE) {
         assert!(
             diff::in_history(dir, &commit.id),
             "{} is in history",
@@ -403,7 +403,7 @@ fn a_history_with_refs_merges_and_renames_is_read() {
             "diff -w more 0",
         ],
     );
-    let unpushed = log::log(&repo.top)
+    let unpushed = log::log(&repo.top, log::PAGE)
         .iter()
         .filter(|commit| commit.unpushed)
         .count();
@@ -989,7 +989,7 @@ fn line_endings_ident_and_diff_attributes_match_git() {
         against_git(&repo.top, &Source::Commit(id.clone()), &[&parent, &id]),
         6
     );
-    let newest = &log::log(&repo.top)[0];
+    let newest = &log::log(&repo.top, log::PAGE)[0];
     assert_eq!((newest.added, newest.removed), (4, 0));
 }
 
@@ -1136,6 +1136,6 @@ fn a_submodule_shows_its_moved_and_dirty_commit_like_git() {
         against_git(&repo.top, &Source::Commit(id.clone()), &[&parent, &id]),
         1
     );
-    let newest = &log::log(&repo.top)[0];
+    let newest = &log::log(&repo.top, log::PAGE)[0];
     assert_eq!((newest.added, newest.removed), (1, 1));
 }

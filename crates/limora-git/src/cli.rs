@@ -65,7 +65,12 @@ pub(crate) fn run<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, Err
     if status.success() {
         Ok(out)
     } else {
-        Err(Error::new(message(&err)))
+        // Some refusals, like "nothing to commit", only go to stdout.
+        Err(Error::new(message(if err.trim().is_empty() {
+            &out
+        } else {
+            &err
+        })))
     }
 }
 

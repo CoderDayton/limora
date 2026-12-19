@@ -37,8 +37,8 @@ pub struct Ref {
     pub kind: RefKind,
 }
 
-/// Most commits listed; older ones are left out.
-pub const MAX_COMMITS: usize = 200;
+/// Commits listed at first; more are read a page at a time.
+pub const PAGE: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
@@ -54,9 +54,9 @@ pub struct Commit {
     pub removed: usize,
 }
 
-/// The commits leading to HEAD, newest first; none outside a repository or
-/// before the first commit.
-pub fn log(cwd: &Path) -> Vec<Commit> {
+/// Up to `limit` of the commits leading to HEAD, newest first; none outside a
+/// repository or before the first commit.
+pub fn log(cwd: &Path, limit: usize) -> Vec<Commit> {
     let Some(repo) = gix::discover(cwd).ok() else {
         return Vec::new();
     };
@@ -71,7 +71,7 @@ pub fn log(cwd: &Path) -> Vec<Commit> {
     let commits: Vec<_> = walk
         .flatten()
         .filter_map(|info| info.object().ok())
-        .take(MAX_COMMITS)
+        .take(limit)
         .collect();
     let mut known: HashMap<ObjectId, (usize, usize)> = {
         let lines = LINES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -266,7 +266,7 @@ mod tests {
             ("feat: one\n\nbody", "a.txt", Some("1")),
             ("fix: two", "a.txt", Some("2")),
         ]);
-        let commits = log(&repo.top);
+        let commits = log(&repo.top, PAGE);
         let summaries: Vec<_> = commits.iter().map(|c| c.summary.as_str()).collect();
         assert_eq!(summaries, ["fix: two", "feat: one"]);
         assert_eq!(commits[0].author, "Ada");
@@ -282,7 +282,7 @@ mod tests {
             ("two", "a.txt", Some("2")),
             ("three", "a.txt", Some("3")),
         ]);
-        let commits = log(&repo.top);
+        let commits = log(&repo.top, PAGE);
         let middle = commits[1].id.clone();
         repo.git(&[
             "remote",
@@ -294,7 +294,7 @@ mod tests {
         repo.git(&["tag", "v1", &middle]);
         repo.git(&["branch", "-q", "--set-upstream-to=origin/main"]);
 
-        let commits = log(&repo.top);
+        let commits = log(&repo.top, PAGE);
         let unpushed: Vec<_> = commits.iter().map(|c| c.unpushed).collect();
         assert_eq!(unpushed, [true, false, false]);
         assert_eq!(
@@ -324,7 +324,7 @@ mod tests {
         repo.git(&["checkout", "-q", "main"]);
         repo.commit("two", &[("a.txt", Some("2\n"))]);
         repo.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
-        let commits = log(&repo.top);
+        let commits = log(&repo.top, PAGE);
         let summaries: Vec<_> = commits.iter().map(|c| c.summary.as_str()).collect();
         assert_eq!(summaries, ["merge side", "two", "one"]);
         assert!(commits[0].merge);
@@ -334,8 +334,8 @@ mod tests {
     #[test]
     fn no_repository_or_commit_has_no_history() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        assert!(log(dir.path()).is_empty());
+        assert!(log(dir.path(), PAGE).is_empty());
         let repo = Repo::init("main");
-        assert!(log(&repo.top).is_empty());
+        assert!(log(&repo.top, PAGE).is_empty());
     }
 }

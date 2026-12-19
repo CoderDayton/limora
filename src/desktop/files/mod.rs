@@ -8,14 +8,12 @@ pub(crate) mod search;
 pub(crate) mod tabs;
 
 use crate::desktop::{
-    git::diff::Source,
     settings::catalog,
     shell::{Shell, chrome::drag_region, format::folder_name},
     ui::{
         components::{
-            InputState, SNAPPY, SearchBox, card_header, chevron, count_badge, file_glyph, glyph,
-            group_header, icon_button, line, menu, menu_item, menu_separator, meta, mix, more_menu,
-            panel, zpx,
+            InputState, SNAPPY, SearchBox, card_header, chevron, count_badge, glyph, icon_button,
+            line, menu, menu_item, menu_separator, meta, mix, more_menu, panel, zpx,
         },
         theme::{
             self, icon, size, space,
@@ -213,7 +211,11 @@ impl Shell {
                                 .child(meta("no folder to show")),
                         )
                     }),
-            );
+            )
+            .when(!tree && !searching, |body| body.children(self.git_note(cx)))
+            .when(view == FilesView::Changes, |body| {
+                body.children(self.commit_box(cx))
+            });
         body.w(zpx(self.files_width)).flex_none()
     }
 
@@ -266,6 +268,9 @@ impl Shell {
                             cx.notify();
                         })),
                 )
+            })
+            .when(view != FilesView::Files, |row| {
+                row.children(self.sync_buttons(cx))
             })
             .when(view != FilesView::History, |row| {
                 row.child(self.action_button(
@@ -321,7 +326,6 @@ impl Shell {
 
     fn files_title(&self) -> Div {
         let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
-        let ahead = self.snapshot.cwd_git.as_ref().map_or(0, |git| git.ahead);
         div()
             .flex_1()
             .min_w_0()
@@ -338,19 +342,6 @@ impl Shell {
                     .text_color(token::text())
                     .child(title),
             )
-            .when(
-                self.files_view == FilesView::Changes && ahead > 0,
-                |title| {
-                    title.child(
-                        div()
-                            .flex_none()
-                            .font_family(theme::MONO)
-                            .text_size(zpx(size::LABEL - 0.5))
-                            .text_color(token::text_muted())
-                            .child(format!("⇡{ahead}")),
-                    )
-                },
-            )
     }
 
     fn files_more(&self, cx: &mut Context<Self>) -> Div {
@@ -358,6 +349,11 @@ impl Shell {
         let hidden = self.settings.flag("files.hidden");
         let dim = self.settings.flag("files.dim_ignored");
         let folder = self.cwd();
+        let git_items = if self.files_view == FilesView::Files {
+            Vec::new()
+        } else {
+            self.git_more_items(cx)
+        };
         let item =
             |id: &'static str, glyph_path: &'static str, text: &'static str, action: MenuAction| {
                 menu_item(id, glyph_path, text, false).on_click(cx.listener(
@@ -370,6 +366,7 @@ impl Shell {
             };
         let copy = folder.clone();
         let popup = menu("files-menu", MENU_WIDTH)
+            .children(git_items)
             .child(item(
                 "files-menu-hidden",
                 if hidden { icon::HIDE } else { icon::SHOW },
@@ -519,113 +516,6 @@ impl Shell {
                 SpringAnimation::new(SNAPPY).to(on),
                 |tab, phase| tab.text_color(mix(token::text_muted(), token::text(), phase.0)),
             )
-            .into_any_element()
-    }
-
-    pub(super) fn change_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let git = &self.snapshot.git;
-        let groups = [
-            ("Staged", "staged", git.staged_changes(), git.staged_lines),
-            (
-                "Unstaged",
-                "unstaged",
-                git.unstaged_changes(),
-                git.unstaged_lines,
-            ),
-        ];
-        if groups.iter().all(|(_, _, changes, _)| changes.is_empty()) {
-            return vec![
-                div()
-                    .px(zpx(space::S16))
-                    .child(meta("no changes"))
-                    .into_any_element(),
-            ];
-        }
-        let mut rows = Vec::new();
-        for (label, key, changes, (added, removed)) in groups {
-            if changes.is_empty() {
-                continue;
-            }
-            let totals = line_totals(added, removed).into_any_element();
-            rows.push(
-                group_header(format!("{label} · {}", changes.len()), Some(totals))
-                    .into_any_element(),
-            );
-            rows.extend(
-                changes
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (path, badge))| self.change_row((key, index), path, badge, cx)),
-            );
-        }
-        rows
-    }
-
-    fn change_row(
-        &self,
-        id: (&'static str, usize),
-        path: PathBuf,
-        badge: Badge,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let base = self.cwd().unwrap_or_default();
-        let shown = path.strip_prefix(&base).unwrap_or(&path);
-        let name = shown
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let folder = shown
-            .parent()
-            .map(|folder| folder.to_string_lossy().into_owned())
-            .filter(|folder| !folder.is_empty());
-        let tint = badge_tint(badge);
-        let drag = self.diff_drag(&path, Source::Uncommitted);
-        let glyph = file_glyph(&path, size::ICON_SMALL - 1., false);
-        div()
-            .id(id)
-            .cursor_pointer()
-            .on_drag(drag, |file, _, _, cx| {
-                gpui::AppContext::new(cx, |_| file.clone())
-            })
-            .mx(zpx(space::S6))
-            .px(zpx(space::S10))
-            .h(zpx(theme::look::row() - 2.))
-            .flex()
-            .items_center()
-            .gap(zpx(space::S8))
-            .rounded(zpx(size::CONTROL_RADIUS - 1.))
-            .text_size(zpx(size::SMALL - 1.))
-            .hover(|row| row.bg(token::raised()))
-            .child(glyph)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S6))
-                    .child(div().flex_none().text_color(tint).child(name))
-                    .children(folder.map(|folder| {
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(token::text_faint())
-                            .child(folder)
-                    })),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(zpx(16.))
-                    .font_family(theme::MONO)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(zpx(size::LABEL - 1.))
-                    .text_color(tint)
-                    .child(badge.letter()),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_diff(Source::Uncommitted, Some(path.clone()), window, cx)
-            }))
             .into_any_element()
     }
 

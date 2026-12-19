@@ -134,6 +134,7 @@ impl Shell {
             Dialog::NewWorktree => self.new_worktree_dialog(cx).into_any_element(),
             Dialog::RemoveWorktree => self.remove_worktree_dialog(cx).into_any_element(),
             Dialog::DeleteFile(path) => self.delete_file_dialog(path, cx).into_any_element(),
+            Dialog::Git(ask) => self.git_dialog(ask, cx).into_any_element(),
         };
         Some(
             modal_backdrop("dialog-backdrop")

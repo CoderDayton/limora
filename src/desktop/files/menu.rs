@@ -226,7 +226,12 @@ impl Shell {
         }
     }
 
-    fn open_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_entry(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let link = OpenFile {
             path,
             line: None,

@@ -532,6 +532,9 @@ pub mod icon {
     /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
     pub const ZOOM_IN: &str = "ui/zoom-in.svg";
     pub const WRAP: &str = "ui/wrap.svg";
+    pub const UNDO: &str = "ui/undo.svg";
+    pub const TAG: &str = "ui/tag.svg";
+    pub const COMMIT: &str = "ui/commit.svg";
     pub const FLARE_LEFT_FILL: &str = "ui/flare-left-fill.svg";
     pub const FLARE_LEFT_LINE: &str = "ui/flare-left-line.svg";
     pub const FLARE_RIGHT_FILL: &str = "ui/flare-right-fill.svg";

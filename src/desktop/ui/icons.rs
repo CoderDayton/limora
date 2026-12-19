@@ -106,6 +106,9 @@ drawn!(
     "flare-left-line",
     "flare-right-fill",
     "flare-right-line",
+    "undo",
+    "tag",
+    "commit",
 );
 
 pub(crate) struct Assets;

@@ -145,6 +145,11 @@ impl Shell {
                 .file_menu
                 .as_ref()
                 .is_some_and(|menu| menu.at == pressed)
+            || self
+                .git_panel
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.at == pressed)
     }
 
     pub(super) fn close_menus(&mut self) {
@@ -154,6 +159,7 @@ impl Shell {
         self.session_menu = None;
         self.worktree_menu = None;
         self.file_menu = None;
+        self.git_panel.menu = None;
         self.menu_point = None;
         self.new_tab_menu = false;
         self.close_status_menus();

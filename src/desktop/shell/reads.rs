@@ -125,7 +125,11 @@ impl Shell {
             space: self.space_path.clone(),
             expanded: self.expanded.clone(),
             cwds: self.cwds.clone(),
-            commits: self.files_view == crate::desktop::files::FilesView::History,
+            commits: if self.files_view == crate::desktop::files::FilesView::History {
+                self.git_panel.limit
+            } else {
+                0
+            },
             lines: self.files_view == crate::desktop::files::FilesView::Changes,
             listed: self.signals(),
             show_new: self.settings.flag(SHOW_NEW),
@@ -304,6 +308,7 @@ impl Shell {
         snapshot.files = read.files;
         snapshot.commits = read.commits;
         snapshot.commits_read = read.commits_read;
+        self.git_panel.loading_more = false;
         self.follow_files_folder();
     }
 

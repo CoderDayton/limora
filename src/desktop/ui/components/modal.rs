@@ -63,9 +63,10 @@ pub(crate) fn key_hint(key: &'static str) -> Div {
 
 pub(crate) fn modal_button(
     id: impl Into<ElementId>,
-    text: &'static str,
+    text: impl Into<SharedString>,
     tone: Option<Tone>,
 ) -> Stateful<Div> {
+    let text = text.into();
     let button = div()
         .id(id)
         .h(zpx(size::ROW + 4.))
