@@ -3,7 +3,7 @@ use super::{
     panel::{MenuTarget, Picked},
 };
 use crate::desktop::{
-    files::{drag::DraggedFile, line_totals},
+    files::{drag::DraggedFile, line_totals, scrollbar::Scroller},
     shell::{
         Shell,
         format::{day_groups, short_age},
@@ -68,12 +68,18 @@ impl Shell {
                 .into_any_element();
         }
         self.sync_history(rows);
-        gpui::list(
-            self.git_panel.history.clone(),
-            cx.processor(|this, index, _, cx| this.history_row(index, cx)),
-        )
-        .size_full()
-        .into_any_element()
+        div()
+            .relative()
+            .size_full()
+            .child(
+                gpui::list(
+                    self.git_panel.history.clone(),
+                    cx.processor(|this, index, _, cx| this.history_row(index, cx)),
+                )
+                .size_full(),
+            )
+            .children(self.scrollbar(Scroller::History, cx))
+            .into_any_element()
     }
 
     /// Every row of the list, without building any of them.
@@ -135,9 +141,12 @@ impl Shell {
             return;
         }
         let same = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
-        self.git_panel
-            .history
-            .splice(same..old.len(), rows.len() - same);
+        let list = &self.git_panel.history;
+        list.splice(same..old.len(), rows.len() - same);
+        // Measures the new rows too, so the scrollbar spans all of them.
+        if rows.len() > same {
+            list.remeasure_items(same..rows.len());
+        }
         *old = rows;
     }
 

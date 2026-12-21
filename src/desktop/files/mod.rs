@@ -4,6 +4,7 @@ mod drop;
 pub(crate) mod menu;
 mod open;
 mod ops;
+pub(crate) mod scrollbar;
 pub(crate) mod search;
 pub(crate) mod tabs;
 
@@ -28,6 +29,7 @@ use gpui::{
     IntoElement, ParentElement, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
+use scrollbar::Scroller;
 use std::path::PathBuf;
 
 const MENU_WIDTH: f32 = 268.;
@@ -198,14 +200,34 @@ impl Shell {
                     // History scrolls itself, drawing only what is on screen.
                     .map(|list| match view {
                         FilesView::History => list.children(rows),
-                        _ if !tree => list.pb(zpx(space::S10)).overflow_y_scroll().children(rows),
+                        _ if !tree => list.child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .child(
+                                    div()
+                                        .id("file-list")
+                                        .size_full()
+                                        .pb(zpx(space::S10))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.list_scroll)
+                                        .children(rows),
+                                )
+                                .children(self.scrollbar(Scroller::List, cx)),
+                        ),
                         _ => list,
                     })
                     .when(tree && count > 0, |list| {
                         list.on_scroll(
                             cx.listener(|this, _: &gpui::ScrollEvent, _, cx| this.persist_soon(cx)),
                         )
-                        .child(tree_list)
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .child(tree_list)
+                                .children(self.scrollbar(Scroller::Files, cx)),
+                        )
                     })
                     .when(tree && self.snapshot.files.is_empty(), |tree| {
                         tree.child(

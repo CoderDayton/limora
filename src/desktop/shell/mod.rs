@@ -142,6 +142,8 @@ pub(super) struct Shell {
     pub(crate) files_offsets: std::collections::BTreeMap<PathBuf, f32>,
     pub(crate) files_pending: std::cell::Cell<Option<f32>>,
     pub(crate) files_rem: std::cell::Cell<gpui::Pixels>,
+    /// Changes, or file search results.
+    pub(crate) list_scroll: gpui::ScrollHandle,
     pub(crate) spinners: crate::desktop::ui::components::Spinners,
     pub(crate) pulses: crate::desktop::ui::components::Pulses,
     pub(crate) shimmers: crate::desktop::ui::components::Shimmers,
@@ -390,6 +392,7 @@ impl Shell {
             snapshot: Snapshot::default(),
             expanded: saved.expanded.into_iter().collect(),
             files_scroll: gpui::UniformListScrollHandle::new(),
+            list_scroll: gpui::ScrollHandle::new(),
             files_scrolled_for: None,
             files_offsets: saved.files_scroll,
             files_pending: Default::default(),

@@ -208,7 +208,9 @@ impl GitPanel {
             amend: false,
             limit: PAGE,
             loading_more: false,
-            history: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
+            // Measured in full so the scrollbar spans every row.
+            history: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.))
+                .measure_all(),
             history_rows: Default::default(),
             name,
             _name_changes: name_changes,
