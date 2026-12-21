@@ -1,6 +1,6 @@
-//! Finding files from the Files card: a search box with a Names/Contents
-//! switch, Match case / Whole word / Regex switches, and include/exclude
-//! filters. While text is typed, matches replace the tree, grouped by file
+//! Finding files from the Files card: a search field, and under it while in
+//! use a Names/Contents switch, Match case / Whole word / Regex switches, and
+//! include/exclude filters. While text is typed, matches replace the tree, grouped by file
 //! for a contents search.
 mod index;
 
@@ -10,8 +10,8 @@ use crate::desktop::{
     terminal::OpenFile,
     ui::{
         components::{
-            Changed, Input, InputState, SearchBox, chevron, icon_button, list_row, meta,
-            search_option_key, search_toggles, zpx,
+            Changed, Input, InputState, SNAPPY, SearchBox, chevron, group_header, icon_button,
+            keep_focus, line, list_row, meta, search_option_key, search_toggles, zpx,
         },
         theme::{
             self, icon, radius, size, space,
@@ -20,9 +20,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, Hsla, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder,
+    AnimationExt, AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, SharedString, SpringAnimation,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use index::{Hit, MAX_HITS, Mode, Query};
 use std::{collections::HashSet, path::PathBuf};
@@ -75,14 +75,17 @@ impl Find {
     }
 }
 
+/// The height of the options row under the field, with the gap above it.
+const OPTIONS: f32 = 34.;
+
 const FIELDS: [Field; 3] = [Field::Text, Field::Include, Field::Exclude];
 
 /// The search's boxes, each searching again as it changes.
 pub(crate) fn find_inputs(window: &mut Window, cx: &mut Context<Shell>) -> FindInputs {
     let placeholders = [
         placeholder(Mode::default()),
-        "Only files, e.g. *.rs, src/**",
-        "Skip files, e.g. *.min.js, dist",
+        "*.rs, src/**",
+        "*.min.js, dist",
     ];
     let inputs = placeholders.map(|text| cx.new(|cx| InputState::new(text, window, cx)));
     let changes = FIELDS.map(|field| {
@@ -212,18 +215,38 @@ impl Shell {
         cx.stop_propagation();
     }
 
-    /// One of the search's boxes.
-    fn text_field(&self, field: Field, cx: &mut Context<Self>) -> Input {
-        let view = cx.entity().downgrade();
-        Input::new(&self.find_inputs.0[field as usize])
-            .cleanable()
-            .h(zpx(size::ROW + 4.))
-            .on_key_down(move |event, window, cx| {
-                let _ = view.update(cx, |this, cx| this.find_key(field, event, window, cx));
-            })
+    /// Whether any of the search's boxes has the caret.
+    pub(crate) fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
+        let inputs = &self.find_inputs.0;
+        inputs.iter().any(|input| input.read(cx).focused(window))
     }
 
-    pub(crate) fn find_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The search field, with its options under it while it is in use.
+    pub(crate) fn find_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let keys = cx.entity().downgrade();
+        let field = SearchBox::new(&self.find_inputs.0[Field::Text as usize])
+            .invalid(self.find.error.is_some())
+            .on_key_down(move |event, window, cx| {
+                let _ = keys.update(cx, |this, cx| this.find_key(Field::Text, event, window, cx));
+            });
+        let shown = self.find.active() || self.finding(window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .child(field)
+            .child(self.find_options(cx).with_spring(
+                "find-options",
+                SpringAnimation::new(SNAPPY).to(shown),
+                |options, phase| {
+                    let open = phase.0.clamp(0., 1.);
+                    options.h(zpx(OPTIONS * open)).opacity(open)
+                },
+            ))
+            .children((shown && self.find.details).then(|| self.find_details(window, cx)))
+    }
+
+    /// What to search, how the text matches, and which files.
+    fn find_options(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity().downgrade();
         let toggles = search_toggles(
             "files-option",
@@ -232,35 +255,48 @@ impl Shell {
                 let _ = view.update(cx, |this, cx| this.set_find_options(options, cx));
             },
         );
-        let modes = vec!["Names", "Contents"];
-        let selected = usize::from(self.find.query.mode == Mode::Contents);
-        let (select, keys) = (cx.entity().downgrade(), cx.entity().downgrade());
-        SearchBox::new(&self.find_inputs.0[Field::Text as usize])
-            .modes(modes, selected, move |index, _, cx| {
-                let mode = if index == 0 {
-                    Mode::Names
-                } else {
-                    Mode::Contents
-                };
-                let _ = select.update(cx, |this, cx| this.set_find_mode(mode, cx));
-            })
-            .invalid(self.find.error.is_some())
-            .on_key_down(move |event, window, cx| {
-                let _ = keys.update(cx, |this, cx| this.find_key(Field::Text, event, window, cx));
-            })
-            .trailing(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S4))
-                    .when(self.find.active(), |trailing| trailing.child(toggles))
-                    .child(self.filters_button(cx)),
-            )
+        let modes = [("Names", Mode::Names), ("Contents", Mode::Contents)].map(|(text, mode)| {
+            let on = self.find.query.mode == mode;
+            div()
+                .id(text)
+                .h(zpx(24.))
+                .px(zpx(space::S8))
+                .flex()
+                .items_center()
+                .rounded(zpx(radius::SM))
+                .text_size(zpx(size::META - 0.5))
+                .cursor_pointer()
+                .map(|tab| match on {
+                    true => tab.bg(token::raised()).text_color(token::text()),
+                    false => tab
+                        .text_color(token::text_muted())
+                        .hover(|tab| tab.bg(token::raised_soft())),
+                })
+                .child(text)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_find_mode(mode, cx)))
+        });
+        // A click here must not take the caret out of the field, which would
+        // fold this row away under the pointer.
+        keep_focus(div()).overflow_hidden().child(
+            div()
+                .pt(zpx(space::S6))
+                .h(zpx(OPTIONS))
+                .flex()
+                .items_center()
+                .gap(zpx(space::S2))
+                .children(modes)
+                .child(div().flex_1())
+                .child(toggles)
+                .child(self.filters_button(cx)),
+        )
     }
 
-    /// The button that shows or hides the include and exclude boxes.
-    pub(crate) fn filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.find.details;
+    /// The button that shows or hides the include and exclude boxes, lit
+    /// while they narrow the search.
+    fn filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = &self.find.query;
+        let narrowed = !(query.include.trim().is_empty() && query.exclude.trim().is_empty());
+        let shown = self.find.details || narrowed;
         icon_button("find-filters", icon::FILTER)
             .compact()
             .tooltip("Limit the search to some files")
@@ -271,17 +307,47 @@ impl Shell {
             }))
     }
 
-    /// The include and exclude boxes, while shown.
-    pub(crate) fn find_details(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.find.details.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(zpx(space::S8))
-                .child(self.text_field(Field::Include, cx))
-                .child(self.text_field(Field::Exclude, cx))
-        })
+    /// The include and exclude boxes, as two rows of one card.
+    fn find_details(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let focused = [Field::Include, Field::Exclude]
+            .map(|field| self.find_inputs.0[field as usize].read(cx).focused(window));
+        let row = |text: &'static str, field: Field| {
+            let view = cx.entity().downgrade();
+            Input::new(&self.find_inputs.0[field as usize])
+                .prefix(
+                    div()
+                        .w(zpx(38.))
+                        .flex_none()
+                        .text_size(zpx(size::LABEL))
+                        .text_color(token::text_muted())
+                        .child(text),
+                )
+                .cleanable()
+                .h(zpx(30.))
+                .border_0()
+                .bg(gpui::transparent_black())
+                .text_size(zpx(size::META))
+                .on_key_down(move |event, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.find_key(field, event, window, cx));
+                })
+        };
+        div()
+            .mt(zpx(space::S6))
+            .flex()
+            .flex_col()
+            .rounded(zpx(radius::LG))
+            .bg(token::chrome())
+            .border(line())
+            .border_color(if focused.contains(&true) {
+                token::focus_ring()
+            } else {
+                token::border()
+            })
+            .child(row("Only", Field::Include))
+            .child(div().h(line()).bg(token::border_faint()))
+            .child(row("Skip", Field::Exclude))
     }
+
     /// The matches that replace the tree while text is typed.
     pub(crate) fn find_results(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hits = &self.find.hits;
@@ -306,10 +372,16 @@ impl Shell {
         }
         let more = if hits.len() >= MAX_HITS { "+" } else { "" };
         let summary = match self.find.query.mode {
-            Mode::Names => format!("{}{more} files", hits.len()),
-            Mode::Contents => format!("{}{more} results in {} files", hits.len(), files.len()),
+            Mode::Names => format!("{}{more} {}", hits.len(), plural(hits.len(), "file")),
+            Mode::Contents => format!(
+                "{}{more} {} in {} {}",
+                hits.len(),
+                plural(hits.len(), "result"),
+                files.len(),
+                plural(files.len(), "file"),
+            ),
         };
-        let mut rows = vec![note(meta(summary)).pb(zpx(space::S4)).into_any_element()];
+        let mut rows = vec![group_header(summary, None, None).into_any_element()];
         for (index, group) in files.into_iter().enumerate() {
             match self.find.query.mode {
                 Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
@@ -328,16 +400,21 @@ impl Shell {
     ) -> AnyElement {
         let link = hit_link(hit);
         list_row(("name-hit", index))
-            .px(zpx(space::S10))
-            .h(zpx(theme::look::row()))
-            .gap(zpx(space::S6))
-            .text_size(zpx(size::SMALL))
+            .mx(zpx(space::S8))
+            .px(zpx(space::S8))
+            .h(zpx(theme::look::row() - 2.))
+            .gap(zpx(space::S8))
+            .text_size(zpx(size::SMALL - 1.))
             .child(crate::desktop::ui::components::file_glyph(
                 &hit.path,
-                size::ICON,
+                size::ICON_SMALL,
                 false,
             ))
-            .child(marked(&hit.name, text, token::text()))
+            .child(
+                marked(&hit.name, text, token::text())
+                    .flex_initial()
+                    .max_w(gpui::relative(0.7)),
+            )
             .child(folder_label(&hit.folder))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_file(link.clone(), window, cx);
@@ -357,14 +434,15 @@ impl Shell {
         let folded = self.find.folded.contains(&first.path);
         let path = first.path.clone();
         let header = list_row(("file-hit", index))
+            .mx(zpx(space::S8))
             .px(zpx(space::S8))
-            .h(zpx(theme::look::row()))
+            .h(zpx(theme::look::row() - 2.))
             .gap(zpx(space::S6))
-            .text_size(zpx(size::SMALL))
+            .text_size(zpx(size::SMALL - 1.))
             .child(chevron(("fold", index), !folded, token::text_faint()))
             .child(crate::desktop::ui::components::file_glyph(
                 &first.path,
-                size::ICON,
+                size::ICON_SMALL,
                 false,
             ))
             .child(
@@ -378,13 +456,7 @@ impl Shell {
             .child(
                 div()
                     .flex_none()
-                    .min_w(zpx(20.))
-                    .px(zpx(space::S6))
-                    .rounded(zpx(radius::LG))
-                    .bg(token::raised())
-                    .flex()
-                    .justify_center()
-                    .text_size(zpx(size::META))
+                    .text_size(zpx(size::LABEL - 1.))
                     .font_family(theme::MONO)
                     .text_color(token::text_muted())
                     .child(group.len().to_string()),
@@ -405,15 +477,15 @@ impl Shell {
             let link = hit_link(hit);
             Some(
                 list_row(SharedString::from(format!("line-hit-{index}-{at}")))
-                    .pl(zpx(space::S14))
-                    .pr(zpx(space::S8))
+                    .mx(zpx(space::S8))
+                    .px(zpx(space::S8))
                     .h(zpx(24.))
-                    .gap(zpx(space::S8))
+                    .gap(zpx(space::S10))
                     .font_family(theme::MONO)
-                    .text_size(zpx(size::META))
+                    .text_size(zpx(size::LABEL))
                     .child(
                         div()
-                            .w(zpx(34.))
+                            .w(zpx(30.))
                             .flex_none()
                             .flex()
                             .justify_end()
@@ -428,6 +500,14 @@ impl Shell {
             )
         }));
         rows
+    }
+}
+
+fn plural(count: usize, one: &str) -> String {
+    if count == 1 {
+        one.to_owned()
+    } else {
+        format!("{one}s")
     }
 }
 

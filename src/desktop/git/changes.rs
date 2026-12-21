@@ -5,22 +5,22 @@ use super::{
     panel::{GitAsk, GitMenu, GitOp, MenuTarget, NameKind, Picked},
 };
 use crate::desktop::{
-    files::{badge_tint, line_totals},
+    files::{badge_letter, line_totals},
     shell::Shell,
     ui::{
         components::{
             Input, InputState, file_glyph, group_header, hover_button, line, menu, menu_item,
-            menu_separator, meta, modal_button, tip, toggle_pill, zpx,
+            menu_separator, meta, tip, toggle_pill, zpx,
         },
         theme::{
-            self, icon, size, space,
+            self, icon, radius, size, space,
             token::{self, Tone},
         },
     },
     workspace::Badge,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
@@ -85,7 +85,8 @@ impl Shell {
                 cx.listener(|this, _, window, cx| this.run_git(GitOp::UnstageAll, window, cx)),
             );
             rows.push(self.change_header(
-                format!("Staged · {}", staged.len()),
+                "Staged",
+                staged.len(),
                 (added, removed),
                 vec![tip(unstage, "Unstage all").into_any_element()],
             ));
@@ -104,7 +105,8 @@ impl Shell {
                 cx.listener(|this, _, window, cx| this.run_git(GitOp::StageAll, window, cx)),
             );
             rows.push(self.change_header(
-                format!("Unstaged · {}", unstaged.len()),
+                "Unstaged",
+                unstaged.len(),
                 (added, removed),
                 vec![
                     tip(discard, "Discard all unstaged changes").into_any_element(),
@@ -120,12 +122,14 @@ impl Shell {
 
     fn change_header(
         &self,
-        title: String,
+        title: &'static str,
+        count: usize,
         (added, removed): (usize, usize),
         buttons: Vec<AnyElement>,
     ) -> AnyElement {
         group_header(
             title,
+            Some(count),
             Some(
                 div()
                     .flex()
@@ -157,9 +161,9 @@ impl Shell {
             .parent()
             .map(|folder| folder.to_string_lossy().into_owned())
             .filter(|folder| !folder.is_empty());
-        let tint = badge_tint(badge);
+        let deleted = badge == Badge::Deleted;
         let drag = self.diff_drag(&path, Source::Uncommitted);
-        let glyph = file_glyph(&path, size::ICON_SMALL - 1., false);
+        let glyph = file_glyph(&path, size::ICON_SMALL, deleted);
         let group = SharedString::from(format!("change-{}-{}", id.0, id.1));
         let open = self.git_panel.menu.as_ref().is_some_and(|menu| {
             matches!(&menu.target, MenuTarget::Change { path: p, staged: s, .. } if *p == path && *s == staged)
@@ -172,9 +176,8 @@ impl Shell {
             .on_drag(drag, |file, _, _, cx| {
                 gpui::AppContext::new(cx, |_| file.clone())
             })
-            .mx(zpx(space::S6))
-            .pl(zpx(space::S10))
-            .pr(zpx(space::S6))
+            .mx(zpx(space::S8))
+            .px(zpx(space::S8))
             .h(zpx(theme::look::row() - 2.))
             .flex()
             .items_center()
@@ -199,7 +202,12 @@ impl Shell {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
-                            .text_color(tint)
+                            .text_color(if deleted {
+                                token::text_muted()
+                            } else {
+                                token::text_secondary()
+                            })
+                            .when(deleted, |name| name.line_through())
                             .child(name),
                     )
                     .children(folder.map(|folder| {
@@ -214,16 +222,7 @@ impl Shell {
                     })),
             )
             .children(self.row_buttons(id, &path, badge, staged, open, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .w(zpx(14.))
-                    .font_family(theme::MONO)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(zpx(size::LABEL - 1.))
-                    .text_color(tint)
-                    .child(badge.letter()),
-            )
+            .child(badge_letter(badge))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_diff(Source::Uncommitted, Some(path.clone()), window, cx)
             }))
@@ -284,7 +283,11 @@ impl Shell {
     }
 
     /// The message box and button that commit, under the Changes list.
-    pub(crate) fn commit_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(crate) fn commit_box(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let git = &self.snapshot.git;
         if !git.repository {
             return None;
@@ -301,42 +304,68 @@ impl Shell {
             (false, n, _) => format!("Commit {n} staged"),
         };
         let ready = panel.busy.is_none() && (amend || (changed > 0 && !empty));
-        let button = modal_button("commit-run", text, Some(Tone::Accent))
-            .flex_1()
-            .justify_center()
-            .h(zpx(size::ROW))
-            .text_size(zpx(size::SMALL - 1.))
+        let button = div()
+            .id("commit-run")
+            .flex_none()
+            .h(zpx(size::ROW - 2.))
+            .px(zpx(space::S12))
+            .flex()
+            .items_center()
+            .rounded(zpx(radius::SM))
+            .bg(token::selected())
+            .text_color(token::text())
+            .child(text)
             .map(|button| {
                 if ready {
-                    button.on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))
-                } else {
                     button
-                        .opacity(0.45)
-                        .hover(|button| button.opacity(0.45))
-                        .cursor_default()
+                        .cursor_pointer()
+                        .hover(|button| button.bg(Tone::Accent.solid().opacity(0.4)))
+                        .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))
+                } else {
+                    button.opacity(0.45)
                 }
             });
         let amend_pill = toggle_pill("commit-amend", "Amend", amend)
-            .h(zpx(size::ROW))
-            .text_size(zpx(size::SMALL - 1.))
+            .h(zpx(size::ROW - 2.))
+            .rounded(zpx(radius::SM))
+            .when(!amend, |pill| {
+                pill.border_color(gpui::transparent_black())
+                    .text_color(token::text_muted())
+            })
             .on_click(cx.listener(|this, _, window, cx| this.flip_amend(window, cx)));
+        let focused = panel.message.read(cx).focused(window);
         Some(
             div()
                 .flex_none()
-                .px(zpx(space::S12))
-                .pt(zpx(space::S10))
-                .pb(zpx(space::S12))
+                .mx(zpx(space::S10))
+                .mt(zpx(space::S6))
+                .mb(zpx(space::S10))
                 .flex()
                 .flex_col()
-                .gap(zpx(space::S8))
-                .border_t(line())
-                .border_color(token::border())
-                .child(Input::new(&panel.message).on_key_down(cx.listener(Self::commit_key)))
+                .rounded(zpx(radius::LG))
+                .bg(token::chrome())
+                .border(line())
+                .border_color(if focused {
+                    token::focus_ring()
+                } else {
+                    token::border()
+                })
+                .child(
+                    Input::new(&panel.message)
+                        .h(zpx(40.))
+                        .px(zpx(space::S12))
+                        .border_0()
+                        .bg(gpui::transparent_black())
+                        .text_size(zpx(size::SMALL - 1.))
+                        .on_key_down(cx.listener(Self::commit_key)),
+                )
                 .child(
                     div()
+                        .p(zpx(space::S6))
                         .flex()
                         .items_center()
-                        .gap(zpx(space::S8))
+                        .justify_between()
+                        .text_size(zpx(size::META))
                         .child(tip(amend_pill, "Rewrite the last commit"))
                         .child(button),
                 ),

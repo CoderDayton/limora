@@ -9,7 +9,7 @@ use crate::desktop::{
         format::{day_groups, short_age},
     },
     ui::{
-        components::{Changed, InputState, glyph, group_header, meta, skeleton, tag, zpx},
+        components::{Changed, InputState, glyph, group_header, line, meta, skeleton, zpx},
         theme::{
             self, icon, size, space,
             token::{self, Tone},
@@ -17,8 +17,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    AnyElement, AppContext, Context, Div, Entity, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    Window, div, prelude::FluentBuilder,
 };
 use limora_git::log::{Commit, PAGE, Ref, RefKind};
 use std::time::SystemTime;
@@ -154,11 +155,21 @@ impl Shell {
         let row = self.git_panel.history_rows.borrow().get(at).cloned();
         let row = match row {
             Some(HistoryRow::Header(name, count)) => {
-                group_header(name, count.map(|n| meta(n.to_string()).into_any_element()))
-                    .into_any_element()
+                group_header(name, count, None).into_any_element()
             }
             Some(HistoryRow::Commit(index, _)) => match self.snapshot.commits.get(index) {
-                Some(commit) => self.commit_row(index, commit, SystemTime::now(), cx),
+                Some(commit) => {
+                    let rows = self.git_panel.history_rows.borrow();
+                    let above = at.checked_sub(1).and_then(|at| rows.get(at));
+                    let spot = Spot {
+                        head: index == 0,
+                        unpushed: commit.unpushed,
+                        first: matches!(above, Some(HistoryRow::Header(..))),
+                        joined: !self.history_search || self.history_input.read(cx).is_empty(),
+                    };
+                    drop(rows);
+                    self.commit_row(index, commit, spot, SystemTime::now(), cx)
+                }
                 None => div().into_any_element(),
             },
             Some(HistoryRow::More) => self.older_row(cx),
@@ -177,7 +188,7 @@ impl Shell {
         let loading = self.git_panel.loading_more;
         div()
             .id("history-older")
-            .mx(zpx(space::S6))
+            .mx(zpx(space::S8))
             .mt(zpx(space::S4))
             .mb(zpx(space::S8))
             .px(zpx(space::S10))
@@ -223,6 +234,7 @@ impl Shell {
         &self,
         index: usize,
         commit: &Commit,
+        spot: Spot,
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -239,57 +251,61 @@ impl Shell {
         let open = self.git_panel.menu.as_ref().is_some_and(
             |menu| matches!(&menu.target, MenuTarget::Commit(picked) if picked.id == commit.id),
         );
+        let group = SharedString::from(format!("commit-{index}"));
+        let set_apart = HighlightStyle {
+            color: Some(token::text_muted()),
+            ..Default::default()
+        };
+        let summary = StyledText::new(commit.summary.clone())
+            .with_highlights([(0..prefix(&commit.summary), set_apart)]);
         div()
             .id(("commit", index))
+            .group(group.clone())
+            .relative()
             .on_drag(drag, |commit, _, _, cx| {
                 gpui::AppContext::new(cx, |_| commit.clone())
             })
-            .mx(zpx(space::S6))
-            .px(zpx(space::S10))
-            .py(zpx(7.))
+            .mx(zpx(space::S8))
+            .px(zpx(space::S8))
+            .py(zpx(space::S6))
             .flex()
             .gap(zpx(space::S10))
             .rounded(zpx(size::CONTROL_RADIUS - 1.))
             .cursor_pointer()
             .when(open, |row| row.bg(token::raised()))
             .hover(|row| row.bg(token::raised()))
-            .child(rail(index == 0))
+            .children(branch_line(spot))
+            .child(rail(spot, open, group))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(zpx(3.))
+                    .line_height(zpx(size::META_LINE))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(zpx(space::S10))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(zpx(size::META))
-                                    .text_color(token::text_secondary())
-                                    .child(commit.summary.clone()),
-                            )
-                            .child(small(age).flex_none().text_color(token::text_faint())),
+                            .truncate()
+                            .text_size(zpx(size::META))
+                            .text_color(token::text())
+                            .child(summary),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(zpx(space::S10))
-                            .overflow_hidden()
+                            .gap(zpx(space::S8))
+                            .text_size(zpx(size::LABEL))
                             .children(commit.refs.iter().map(ref_pill))
                             .child(
-                                small(commit.author.clone())
+                                div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(token::text_faint()),
+                                    .text_color(token::text_muted())
+                                    .child(commit.author.clone()),
                             )
+                            .child(div().flex_none().text_color(token::text_faint()).child(age))
+                            .child(div().flex_1())
                             .child(line_totals(commit.added, commit.removed)),
                     ),
             )
@@ -331,46 +347,114 @@ fn matches(commit: &Commit, wanted: &str) -> bool {
             .any(|r| r.name.to_lowercase().contains(wanted))
 }
 
-fn rail(head: bool) -> Div {
-    let accent = Tone::Accent.solid();
-    div()
-        .w(zpx(14.))
-        .pt(zpx(space::S6))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .size(zpx(9.))
-                .rounded_full()
-                .border_2()
-                .border_color(accent)
-                .bg(if head { accent } else { token::pane() }),
-        )
+/// How much of a summary is its `type(scope): ` prefix, in bytes.
+fn prefix(summary: &str) -> usize {
+    let Some(colon) = summary.find(": ") else {
+        return 0;
+    };
+    let head = summary[..colon].trim_end_matches('!');
+    let kind = match head.split_once('(') {
+        Some((kind, scope)) if scope.ends_with(')') => kind,
+        Some(_) => return 0,
+        None => head,
+    };
+    if !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_lowercase()) {
+        colon + 1
+    } else {
+        0
+    }
 }
 
-fn small(text: impl Into<gpui::SharedString>) -> Div {
+/// Where a commit sits on the branch's line.
+#[derive(Clone, Copy)]
+struct Spot {
+    head: bool,
+    unpushed: bool,
+    /// The first of its group, where the line starts at the dot.
+    first: bool,
+    /// The neighbours are its real ones, so a line may join them.
+    joined: bool,
+}
+
+const RAIL: f32 = 13.;
+/// From a row's top to the middle of its dot.
+const DOT_AT: f32 = space::S6 + size::META_LINE / 2.;
+
+/// The branch's line down the side of a row, behind its dot.
+fn branch_line(spot: Spot) -> Option<Div> {
+    spot.joined.then(|| {
+        div()
+            .absolute()
+            .top(zpx(if spot.first { DOT_AT } else { 0. }))
+            .bottom_0()
+            .left(zpx(space::S8 + RAIL / 2.))
+            .ml(-line() / 2.)
+            .w(line())
+            .bg(if spot.unpushed {
+                Tone::Accent.solid().opacity(0.5)
+            } else {
+                token::border()
+            })
+    })
+}
+
+/// The commit's dot: hollow for the newest, filled while not pushed, faint
+/// after. A ring of the row's own shade holds the line off it.
+fn rail(spot: Spot, open: bool, group: SharedString) -> Div {
+    let accent = Tone::Accent.solid();
+    let mark = div().size(zpx(9.)).rounded_full();
     div()
-        .font_family(theme::MONO)
-        .text_size(zpx(size::LABEL - 0.5))
-        .child(text.into())
+        .size(zpx(RAIL))
+        .mt(zpx((size::META_LINE - RAIL) / 2.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(if open { token::raised() } else { token::pane() })
+        .group_hover(group, |ring| ring.bg(token::raised()))
+        .child(match (spot.head, spot.unpushed) {
+            (true, _) => mark.border_2().border_color(accent),
+            (false, true) => mark.bg(accent),
+            (false, false) => mark.bg(token::text_faint()),
+        })
 }
 
 fn ref_pill(reference: &Ref) -> Div {
-    tag(
-        reference.name.clone(),
-        match reference.kind {
-            RefKind::Branch => Tone::Accent,
-            RefKind::Remote => Tone::Neutral,
-            RefKind::Tag => Tone::Warm,
+    let tone = match reference.kind {
+        RefKind::Branch => Tone::Accent,
+        RefKind::Remote => Tone::Neutral,
+        RefKind::Tag => Tone::Warm,
+    };
+    div()
+        .flex_shrink_1()
+        .min_w_0()
+        .max_w(gpui::relative(0.6))
+        .px(zpx(5.))
+        .rounded(zpx(theme::radius::XS))
+        .bg(tone.tint())
+        .font_family(theme::MONO)
+        .text_size(zpx(size::LABEL - 1.))
+        .text_color(tone.solid())
+        .truncate()
+        .child(reference.name.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prefix;
+
+    #[test]
+    fn only_a_conventional_prefix_is_set_apart() {
+        assert_eq!(prefix("feat(panel): add tabs"), "feat(panel):".len());
+        assert_eq!(prefix("fix!: stop"), "fix!:".len());
+        for plain in [
+            "Merge branch 'a': b",
+            "add tabs",
+            "Note: read this",
+            "a (b: c",
+        ] {
+            assert_eq!(prefix(plain), 0, "{plain}");
         }
-        .solid(),
-    )
-    .block()
-    .flex_shrink_1()
-    .min_w_0()
-    .max_w(gpui::relative(0.6))
-    .overflow_hidden()
-    .whitespace_nowrap()
-    .text_ellipsis()
+    }
 }

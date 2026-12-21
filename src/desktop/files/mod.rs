@@ -10,11 +10,16 @@ pub(crate) mod tabs;
 
 use crate::desktop::{
     settings::catalog,
-    shell::{Shell, chrome::drag_region, format::folder_name},
+    shell::{
+        Shell,
+        chrome::{app_drawn, drag_region},
+        format::folder_name,
+    },
     ui::{
         components::{
-            InputState, SNAPPY, SearchBox, card_header, chevron, count_badge, glyph, icon_button,
-            line, menu, menu_item, menu_separator, meta, mix, more_menu, panel, zpx,
+            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, icon_button,
+            keep_focus, keyed, line, menu, menu_item, menu_separator, meta, mix, more_menu, panel,
+            tip, zpx,
         },
         theme::{
             self, icon, size, space,
@@ -26,8 +31,8 @@ use crate::desktop::{
 use drag::DraggedFile;
 use gpui::{
     AnimationExt, AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, SpringAnimation, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    IntoElement, ParentElement, SharedString, SpringAnimation, StatefulInteractiveElement, Styled,
+    TextStyle, Window, div, prelude::FluentBuilder, px,
 };
 use scrollbar::Scroller;
 use std::path::PathBuf;
@@ -51,13 +56,105 @@ pub(in crate::desktop) fn badge_tint(badge: Badge) -> Hsla {
     }
 }
 
-type FilesTab = (
-    &'static str,
-    &'static str,
-    &'static str,
-    Option<usize>,
-    FilesView,
-);
+/// A file's git letter, on a square of its colour.
+pub(super) fn badge_letter(badge: Badge) -> Div {
+    let tint = badge_tint(badge);
+    div()
+        .size(zpx(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(zpx(theme::radius::XS))
+        .bg(token::tint(tint))
+        .font_family(theme::MONO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(zpx(size::LABEL - 2.))
+        .text_color(tint)
+        .child(badge.letter())
+}
+
+/// A line down from each folder that holds a row, under its arrow.
+fn guides(depth: usize) -> impl Iterator<Item = Div> {
+    (0..depth).map(|at| {
+        let arrow = space::S8 + at as f32 * size::INDENT + size::ICON_SMALL / 2.;
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(zpx(arrow))
+            .w(line())
+            .bg(token::border_subtle())
+    })
+}
+
+const TREE_ICON: f32 = size::ICON - 2.;
+
+const TAB_TEXT: f32 = size::SMALL - 1.5;
+const TAB_COUNT: f32 = size::LABEL - 0.5;
+const TAB_ICON: f32 = 18.;
+const TAB_GAP: f32 = 6.;
+const TAB_PAD: f32 = 7.;
+const TAB_PAD_OPEN: f32 = 10.;
+/// What the top row holds beside the tabs: its padding, the hide button, the
+/// divider and a little room to drag the window by.
+const BAR_REST: f32 = 81.;
+/// The width of the window's own buttons, when Limora draws them.
+const CONTROLS: f32 = 108.;
+
+/// A tab's id, icon, name, count and view.
+type FilesTab = (&'static str, &'static str, &'static str, usize, FilesView);
+
+/// Which tabs show their name beside their icon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Labels {
+    All,
+    Open,
+    None,
+}
+
+impl Labels {
+    /// The most names that fit in `room`. For the open tab alone it goes by
+    /// the longest name, so switching tabs never changes the answer.
+    fn fit(room: f32, names: &[f32], counts: &[f32]) -> Self {
+        let tabs = names.len() as f32;
+        let icons = tabs * (TAB_ICON + 2. * TAB_PAD)
+            + 2. * (TAB_PAD_OPEN - TAB_PAD)
+            + (tabs - 1.) * space::S2
+            + counts.iter().sum::<f32>();
+        let all: f32 = names.iter().map(|name| name + TAB_GAP).sum();
+        let longest = names.iter().fold(0f32, |most, name| most.max(*name)) + TAB_GAP;
+        if icons + all <= room {
+            Self::All
+        } else if icons + longest <= room {
+            Self::Open
+        } else {
+            Self::None
+        }
+    }
+}
+
+fn count_text(count: usize) -> String {
+    if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    }
+}
+
+/// How wide `text` draws, in design pixels.
+fn text_width(text: &str, family: SharedString, size: f32, window: &Window) -> f32 {
+    let style = TextStyle {
+        font_family: family,
+        font_weight: theme::look::weight(),
+        ..Default::default()
+    };
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text.to_owned().into(), px(size), &[run], None);
+    f32::from(line.width).ceil() + 1.
+}
 
 pub(super) fn line_totals(added: usize, removed: usize) -> Div {
     div()
@@ -174,7 +271,7 @@ impl Shell {
                         Some(
                             div()
                                 .w_full()
-                                .px(zpx(space::S6))
+                                .px(zpx(space::S8))
                                 .child(row)
                                 .into_any_element(),
                         )
@@ -187,8 +284,7 @@ impl Shell {
         .pb(zpx(space::S10));
         let body = panel()
             .child(self.files_header(window, cx))
-            .child(self.files_tabs(cx))
-            .child(self.files_heading(cx))
+            .child(self.files_heading(window, cx))
             .children(tree.then(|| self.files_notice()).flatten())
             .child(
                 div()
@@ -196,6 +292,9 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .pt(zpx(space::S6))
+                    // Losing the caret folds the search's options, which would
+                    // slide the rows from under a click.
+                    .when(self.finding(window, cx), keep_focus)
                     .when(tree, |list| self.tree_drop_area(list, cx))
                     // History scrolls itself, drawing only what is on screen.
                     .map(|list| match view {
@@ -239,7 +338,7 @@ impl Shell {
             )
             .when(!tree && !searching, |body| body.children(self.git_note(cx)))
             .when(view == FilesView::Changes, |body| {
-                body.children(self.commit_box(cx))
+                body.children(self.commit_box(window, cx))
             });
         body.w(zpx(self.files_width)).flex_none()
     }
@@ -259,18 +358,31 @@ impl Shell {
                     cx.notify();
                 },
             ))
+            .child(
+                div()
+                    .w(line())
+                    .h(zpx(18.))
+                    .mx(zpx(space::S6))
+                    .bg(token::border()),
+            )
+            .child(self.files_tabs(window, cx))
             .child(drag_region(div().flex_1().h_full()))
             .children(self.window_controls(window, cx))
     }
 
-    fn files_heading(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn files_heading(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.files_view;
         let row = div()
-            .h(zpx(32.))
+            .h(zpx(44.))
+            .pl(zpx(space::S16))
+            .pr(zpx(space::S8))
             .flex()
             .items_center()
             .gap(zpx(space::S2))
             .child(self.files_title())
+            .when(view != FilesView::Files, |row| {
+                row.children(self.sync_buttons(cx))
+            })
             .when(view == FilesView::Files, |row| {
                 row.child(self.action_button(
                     "collapse-files",
@@ -294,9 +406,6 @@ impl Shell {
                         })),
                 )
             })
-            .when(view != FilesView::Files, |row| {
-                row.children(self.sync_buttons(cx))
-            })
             .when(view != FilesView::History, |row| {
                 row.child(self.action_button(
                     "refresh-files",
@@ -309,23 +418,15 @@ impl Shell {
             .child(self.files_more(cx));
         div()
             .flex_none()
-            .px(zpx(space::S12))
-            .pt(zpx(space::S10))
-            .pb(zpx(space::S12))
             .flex()
             .flex_col()
-            .gap(zpx(space::S8))
-            .border_b(line())
-            .border_color(token::border())
             .child(row)
             .when(view == FilesView::Files, |heading| {
-                heading
-                    .child(self.find_box(cx))
-                    .children(self.find_details(cx))
+                heading.child(div().px(zpx(space::S10)).child(self.find_box(window, cx)))
             })
             .when(
                 view == FilesView::History && self.history_search,
-                |heading| heading.child(self.history_box(cx)),
+                |heading| heading.child(div().px(zpx(space::S10)).child(self.history_box(cx))),
             )
     }
 
@@ -349,8 +450,22 @@ impl Shell {
         })
     }
 
+    /// What the panel is showing: the folder in Files, the branch in the git
+    /// tabs.
     fn files_title(&self) -> Div {
-        let title = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
+        let branch = self
+            .snapshot
+            .cwd_git
+            .as_ref()
+            .filter(|_| self.files_view != FilesView::Files && self.snapshot.git.repository)
+            .map(|git| git.branch.clone().unwrap_or_else(|| "HEAD".into()));
+        let (mark, title) = match branch {
+            Some(branch) => (icon::BRANCH, branch),
+            None => (
+                icon::FOLDER,
+                self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default(),
+            ),
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -358,6 +473,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(zpx(space::S8))
+            .child(glyph(mark, size::ICON_SMALL, token::text_muted()).flex_none())
             .child(
                 div()
                     .min_w_0()
@@ -452,97 +568,132 @@ impl Shell {
         }
     }
 
-    fn files_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The panel's tabs, naming as many of them as fit.
+    fn files_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changed = self.snapshot.git.changed;
         let tabs = [
-            ("files-tab", icon::FILE, "Files", None, FilesView::Files),
+            ("files-tab", icon::FILE, "Files", 0, FilesView::Files),
             (
                 "changes-tab",
                 icon::BRANCH,
                 "Changes",
-                Some(changed),
+                changed,
                 FilesView::Changes,
             ),
             (
                 "history-tab",
                 icon::HISTORY,
                 "History",
-                None,
+                0,
                 FilesView::History,
             ),
         ];
+        let names = tabs.map(|tab| text_width(tab.2, theme::look::font(), TAB_TEXT, window));
+        let counts = tabs.map(|tab| match tab.3 {
+            0 => 0.,
+            count => {
+                TAB_GAP + text_width(&count_text(count), theme::MONO.into(), TAB_COUNT, window)
+            }
+        });
+        let controls = if app_drawn(window) { CONTROLS } else { 0. };
+        let labels = Labels::fit(self.files_width - BAR_REST - controls, &names, &counts);
         div()
-            .h(zpx(44.))
             .flex_none()
-            .px(zpx(space::S4))
             .flex()
             .items_center()
-            .overflow_hidden()
-            .border_b(line())
-            .border_color(token::border())
-            .children(tabs.map(|tab| self.files_tab(tab, cx)))
+            .gap(zpx(space::S2))
+            .children(
+                tabs.into_iter()
+                    .zip(names)
+                    .map(|(tab, width)| self.files_tab(tab, width, labels, cx)),
+            )
     }
 
     fn files_tab(
         &self,
         (id, glyph_path, text, count, view): FilesTab,
+        width: f32,
+        labels: Labels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.files_view == view;
+        let named = match labels {
+            Labels::All => true,
+            Labels::Open => on,
+            Labels::None => false,
+        };
         let tint = if on {
             token::text()
         } else {
             token::text_muted()
         };
-        div()
+        let warm = Tone::Warm.solid();
+        let name = div()
+            .flex_none()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(text)
+            .with_spring(
+                keyed(id, "name"),
+                SpringAnimation::new(SNAPPY).to(named),
+                move |name, phase| {
+                    let open = phase.0.clamp(0., 1.);
+                    name.w(zpx(width * open))
+                        .ml(zpx(TAB_GAP * open))
+                        .opacity(open)
+                },
+            );
+        let tab = div()
             .id(id)
-            .h_full()
-            .flex_shrink_1()
-            .min_w_0()
-            .px(zpx(space::S6))
             .relative()
+            .h(zpx(size::ROW))
+            .flex_none()
             .flex()
             .items_center()
-            .gap(zpx(space::S6))
+            .rounded(zpx(theme::radius::SM))
             .cursor_pointer()
-            .text_size(zpx(size::SMALL - 1.5))
-            .text_color(tint)
-            .child(glyph(glyph_path, size::ICON_SMALL + 2., tint).flex_none())
-            .child(div().min_w_0().truncate().child(text))
-            .children(
-                count
-                    .filter(|count| *count > 0)
-                    .map(|count| count_badge(count, Some(Tone::Warm.solid()))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(zpx(-1.))
-                    .h(zpx(2.))
-                    .rounded(zpx(theme::radius::Radius(1.)))
-                    .bg(token::text())
-                    .with_spring(
-                        crate::desktop::ui::components::keyed(id, "underline"),
-                        SpringAnimation::new(SNAPPY).to(on),
-                        |line, phase| {
-                            let inset = 8. + 28. * (1. - phase.0.clamp(0., 1.));
-                            line.left(zpx(inset))
-                                .right(zpx(inset))
-                                .opacity(phase.0.clamp(0., 1.))
-                        },
-                    ),
-            )
+            .text_size(zpx(TAB_TEXT))
+            .when(!on, |tab| tab.hover(|tab| tab.bg(token::raised_soft())))
+            .child(glyph(glyph_path, TAB_ICON, tint).flex_none())
+            .child(name)
+            .when(count > 0, |tab| match labels {
+                Labels::None => tab.child(
+                    dot(warm)
+                        .size(zpx(6.))
+                        .absolute()
+                        .top(zpx(space::S4))
+                        .right(zpx(space::S4)),
+                ),
+                _ => tab.child(
+                    div()
+                        .flex_none()
+                        .ml(zpx(TAB_GAP))
+                        .font_family(theme::MONO)
+                        .text_size(zpx(TAB_COUNT))
+                        .text_color(warm)
+                        .child(count_text(count)),
+                ),
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.files_view = view;
                 this.refresh(cx);
                 cx.notify();
-            }))
-            .with_spring(
-                crate::desktop::ui::components::keyed(id, "label"),
-                SpringAnimation::new(SNAPPY).to(on),
-                |tab, phase| tab.text_color(mix(token::text_muted(), token::text(), phase.0)),
-            )
-            .into_any_element()
+            }));
+        let tab = if named { tab } else { tip(tab, text) };
+        tab.with_spring(
+            keyed(id, "open"),
+            SpringAnimation::new(SNAPPY).to(on),
+            move |tab, phase| {
+                let open = phase.0.clamp(0., 1.);
+                tab.px(zpx(TAB_PAD + (TAB_PAD_OPEN - TAB_PAD) * open))
+                    .text_color(mix(token::text_muted(), token::text(), open))
+                    // Closed tabs keep no fill, so their hover shows.
+                    .when(on || open > 0.01, |tab| {
+                        tab.bg(token::raised().opacity(open))
+                    })
+            },
+        )
+        .into_any_element()
     }
 
     fn shown_files(&self) -> Vec<Slot> {
@@ -600,17 +751,23 @@ impl Shell {
         } else {
             token::text_secondary()
         };
-        let badge = entry.badge.map(|badge| {
-            meta(badge.letter())
+        // A folder only says that something inside it changed.
+        let badge = entry.badge.map(|badge| match entry.directory {
+            true => div()
+                .w(zpx(18.))
                 .flex_none()
-                .text_color(badge_tint(badge))
+                .flex()
+                .justify_center()
+                .child(dot(badge_tint(badge)).size(zpx(5.))),
+            false => badge_letter(badge),
         });
         let row = div()
             .id(("file", index))
+            .relative()
             .h(zpx(theme::look::row() - 2.))
             .w_full()
-            .pl(zpx(10. + entry.depth as f32 * size::INDENT))
-            .pr(zpx(space::S10))
+            .pl(zpx(space::S8 + entry.depth as f32 * size::INDENT))
+            .pr(zpx(space::S8))
             .flex()
             .items_center()
             .gap(zpx(space::S6))
@@ -618,6 +775,7 @@ impl Shell {
             .text_size(zpx(size::SMALL - 1.))
             .text_color(tint)
             .hover(|row| row.bg(token::raised()))
+            .children(guides(entry.depth))
             .child(
                 div()
                     .w(zpx(size::ICON_SMALL))
@@ -638,7 +796,7 @@ impl Shell {
                     } else {
                         icon::FOLDER
                     },
-                    size::ICON,
+                    TREE_ICON,
                     if dim {
                         token::text_faint()
                     } else {
@@ -646,7 +804,7 @@ impl Shell {
                     },
                 )
             } else {
-                crate::desktop::ui::components::file_glyph(&entry.path, size::ICON, dim)
+                crate::desktop::ui::components::file_glyph(&entry.path, TREE_ICON, dim)
             })
             .child(match editing {
                 true => self
@@ -748,18 +906,20 @@ impl Shell {
         let folder = self.new_entry_under().is_some_and(|(_, folder)| folder);
         div()
             .id("file-new-entry")
+            .relative()
             .h(zpx(theme::look::row() - 2.))
             .w_full()
-            .pl(zpx(10. + depth as f32 * size::INDENT))
+            .pl(zpx(space::S8 + depth as f32 * size::INDENT))
             .pr(zpx(space::S6))
             .flex()
             .items_center()
             .gap(zpx(space::S6))
             .text_size(zpx(size::SMALL - 1.))
+            .children(guides(depth))
             .child(div().w(zpx(size::ICON_SMALL)).flex_none())
             .child(glyph(
                 if folder { icon::FOLDER } else { icon::FILE },
-                size::ICON,
+                TREE_ICON,
                 token::text_muted(),
             ))
             .children(self.file_edit_input(cx))
@@ -780,5 +940,18 @@ impl Shell {
                 .text_color(Tone::Danger.solid())
                 .child(error),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Labels;
+
+    #[test]
+    fn tabs_drop_names_as_the_panel_narrows() {
+        let (names, counts) = ([34., 58., 50.], [0., 14., 0.]);
+        assert_eq!(Labels::fit(379., &names, &counts), Labels::All);
+        assert_eq!(Labels::fit(231., &names, &counts), Labels::Open);
+        assert_eq!(Labels::fit(123., &names, &counts), Labels::None);
     }
 }

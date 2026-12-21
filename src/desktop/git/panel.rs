@@ -346,21 +346,23 @@ impl Shell {
             let pill = div()
                 .id(id)
                 .flex_none()
-                .h(zpx(22.))
-                .px(zpx(space::S6))
+                .h(zpx(24.))
+                .mr(zpx(space::S4))
+                .px(zpx(space::S8))
                 .flex()
                 .items_center()
                 .gap(zpx(space::S2))
                 .rounded(zpx(radius::SM))
                 .font_family(crate::desktop::ui::theme::MONO)
                 .text_size(zpx(size::LABEL - 0.5))
-                .text_color(token::text_secondary())
+                .bg(Tone::Accent.tint())
+                .text_color(Tone::Accent.solid())
                 .cursor_pointer()
-                .hover(|pill| pill.bg(token::raised()).text_color(token::text()))
+                .hover(|pill| pill.bg(Tone::Accent.tint_strong()))
                 .child(crate::desktop::ui::components::glyph(
                     glyph_path,
                     size::ICON_SMALL - 2.,
-                    token::text_muted(),
+                    Tone::Accent.solid(),
                 ))
                 .child(count.to_string())
                 .on_click(

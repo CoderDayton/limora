@@ -30,7 +30,7 @@ pub(crate) fn count_badge(count: usize, tint: Option<Hsla>) -> Div {
         .text_color(ink)
 }
 
-pub(crate) fn tag(text: impl Into<SharedString>, tint: Hsla) -> Div {
+fn tag(text: impl Into<SharedString>, tint: Hsla) -> Div {
     base(text)
         .px(zpx(space::S4))
         .rounded(zpx(radius::XS))

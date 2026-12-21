@@ -35,7 +35,7 @@ mod tooltip;
 mod units;
 
 pub(crate) use agent_mark::{AgentMarks, Mood};
-pub(crate) use badge::{count_badge, new_mark, status_badge, tag};
+pub(crate) use badge::{count_badge, new_mark, status_badge};
 pub(crate) use card::panel;
 pub(crate) use card_header::card_header;
 pub(crate) use clipped::clipped;

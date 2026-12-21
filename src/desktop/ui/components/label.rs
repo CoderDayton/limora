@@ -12,19 +12,31 @@ pub(crate) fn label(text: &'static str) -> Div {
         .child(text)
 }
 
-pub(crate) fn group_header(label: impl Into<SharedString>, right: Option<AnyElement>) -> Div {
-    let label: SharedString = label.into();
+/// A quiet heading over a group of rows, with how many there are and what
+/// acts on all of them.
+pub(crate) fn group_header(
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    right: Option<AnyElement>,
+) -> Div {
     div()
-        .mx(zpx(space::S6))
-        .px(zpx(space::S10))
+        .px(zpx(space::S16))
         .pt(zpx(space::S10))
         .pb(zpx(space::S4))
         .flex()
         .items_center()
-        .justify_between()
-        .font_family(theme::MONO)
-        .text_size(zpx(size::LABEL - 1.))
-        .text_color(token::text_faint())
-        .child(label.to_uppercase())
+        .gap(zpx(space::S8))
+        .text_size(zpx(size::LABEL))
+        .line_height(zpx(size::META_LINE))
+        .text_color(token::text_muted())
+        .child(label.into())
+        .children(count.map(|count| {
+            div()
+                .font_family(theme::MONO)
+                .text_size(zpx(size::LABEL - 1.))
+                .text_color(token::text_faint())
+                .child(count.to_string())
+        }))
+        .child(div().flex_1())
         .children(right)
 }
