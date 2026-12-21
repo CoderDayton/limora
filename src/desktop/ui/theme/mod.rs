@@ -379,26 +379,27 @@ pub mod look {
 }
 
 /// The icons a space can show instead of its initial: name saved, then path.
+/// Saved names never change, whatever the file is called.
 pub const SPACE_ICONS: &[(&str, &str)] = &[
-    ("home-01", "hugeicons/home-01.svg"),
-    ("rocket-01", "hugeicons/rocket-01.svg"),
-    ("source-code", "hugeicons/source-code.svg"),
-    ("code-folder", "hugeicons/code-folder.svg"),
-    ("laptop-programming", "hugeicons/laptop-programming.svg"),
-    ("bug-01", "hugeicons/bug-01.svg"),
-    ("flash", "hugeicons/flash.svg"),
-    ("globe", "hugeicons/globe.svg"),
-    ("cloud", "hugeicons/cloud.svg"),
-    ("database", "hugeicons/database.svg"),
-    ("server-stack-01", "hugeicons/server-stack-01.svg"),
-    ("shield-01", "hugeicons/shield-01.svg"),
-    ("book-open-01", "hugeicons/book-open-01.svg"),
-    ("paint-board", "hugeicons/paint-board.svg"),
-    ("camera-01", "hugeicons/camera-01.svg"),
-    ("music-note-01", "hugeicons/music-note-01.svg"),
-    ("game-controller-01", "hugeicons/game-controller-01.svg"),
-    ("star", "hugeicons/star.svg"),
-    ("favourite", "hugeicons/favourite.svg"),
+    ("home-01", "lucide/house.svg"),
+    ("rocket-01", "lucide/rocket.svg"),
+    ("source-code", "lucide/code.svg"),
+    ("code-folder", "lucide/folder-code.svg"),
+    ("laptop-programming", "lucide/laptop.svg"),
+    ("bug-01", "lucide/bug.svg"),
+    ("flash", "lucide/zap.svg"),
+    ("globe", "lucide/globe.svg"),
+    ("cloud", "lucide/cloud.svg"),
+    ("database", "lucide/database.svg"),
+    ("server-stack-01", "lucide/server.svg"),
+    ("shield-01", "lucide/shield.svg"),
+    ("book-open-01", "lucide/book-open.svg"),
+    ("paint-board", "lucide/palette.svg"),
+    ("camera-01", "lucide/camera.svg"),
+    ("music-note-01", "lucide/music.svg"),
+    ("game-controller-01", "lucide/gamepad-2.svg"),
+    ("star", "lucide/star.svg"),
+    ("favourite", "lucide/heart.svg"),
 ];
 
 /// The path of the space icon saved as `name`, if it is one.
@@ -481,69 +482,74 @@ pub fn default_terminal_colors() -> Colors {
 
 /// Line icons, as asset paths (see `icons.rs`).
 pub mod icon {
-    pub const TERMINAL: &str = "hugeicons/command-line.svg";
-    pub const FOLDER: &str = "hugeicons/folder-01.svg";
-    pub const FILE: &str = "hugeicons/file-01.svg";
-    pub const BRANCH: &str = "hugeicons/git-branch.svg";
-    pub const STASH: &str = "hugeicons/archive-02.svg";
-    pub const HISTORY: &str = "hugeicons/clock-04.svg";
-    pub const SHOW: &str = "hugeicons/view.svg";
-    pub const HIDE: &str = "hugeicons/view-off-slash.svg";
-    pub const CHEVRON_LEFT: &str = "ui/chevron-left.svg";
-    pub const CHEVRON_RIGHT: &str = "ui/chevron-right.svg";
-    pub const CHEVRON_DOWN: &str = "ui/chevron-down.svg";
-    pub const CHEVRON_UP: &str = "ui/chevron-up.svg";
-    pub const AGENT: &str = "hugeicons/robot-01.svg";
-    pub const REFRESH: &str = "hugeicons/refresh.svg";
-    pub const PLUS: &str = "hugeicons/add-01.svg";
-    pub const CLOSE: &str = "hugeicons/cancel-01.svg";
-    pub const SPLIT_RIGHT: &str = "hugeicons/layout-2-column.svg";
-    pub const SPLIT_DOWN: &str = "hugeicons/layout-2-row.svg";
-    pub const MAXIMIZE: &str = "hugeicons/arrow-expand-01.svg";
-    pub const RESTORE: &str = "hugeicons/arrow-shrink-01.svg";
-    pub const MORE: &str = "hugeicons/more-horizontal.svg";
-    pub const PENCIL: &str = "hugeicons/pencil-edit-01.svg";
-    pub const TRASH: &str = "hugeicons/delete-02.svg";
-    pub const COPY: &str = "hugeicons/copy-01.svg";
-    pub const FILE_ADD: &str = "hugeicons/file-add.svg";
-    pub const FOLDER_ADD: &str = "hugeicons/folder-add.svg";
-    pub const DUPLICATE: &str = "hugeicons/file-duplicate.svg";
-    pub const ARROW_UP: &str = "hugeicons/arrow-up-02.svg";
-    pub const ARROW_DOWN: &str = "hugeicons/arrow-down-02.svg";
-    pub const SIDEBAR: &str = "hugeicons/sidebar-left.svg";
-    pub const SEARCH: &str = "hugeicons/search-01.svg";
-    pub const FILTER: &str = "hugeicons/filter-horizontal.svg";
+    pub const TERMINAL: &str = "lucide/square-terminal.svg";
+    pub const FOLDER: &str = "lucide/folder.svg";
+    pub const FILE: &str = "lucide/file-text.svg";
+    pub const BRANCH: &str = "lucide/git-branch.svg";
+    pub const STASH: &str = "lucide/archive.svg";
+    pub const HISTORY: &str = "lucide/history.svg";
+    pub const SHOW: &str = "lucide/eye.svg";
+    pub const HIDE: &str = "lucide/eye-off.svg";
+    pub const CHEVRON_LEFT: &str = "lucide/chevron-left.svg";
+    pub const CHEVRON_RIGHT: &str = "lucide/chevron-right.svg";
+    pub const CHEVRON_DOWN: &str = "lucide/chevron-down.svg";
+    pub const CHEVRON_UP: &str = "lucide/chevron-up.svg";
+    pub const AGENT: &str = "lucide/bot.svg";
+    pub const REFRESH: &str = "lucide/rotate-cw.svg";
+    pub const PLUS: &str = "lucide/plus.svg";
+    pub const CLOSE: &str = "lucide/x.svg";
+    pub const SPLIT_RIGHT: &str = "lucide/columns-2.svg";
+    pub const SPLIT_DOWN: &str = "lucide/rows-2.svg";
+    pub const MAXIMIZE: &str = "lucide/maximize-2.svg";
+    pub const RESTORE: &str = "lucide/minimize-2.svg";
+    pub const MORE: &str = "lucide/ellipsis.svg";
+    pub const PENCIL: &str = "lucide/pencil.svg";
+    pub const TRASH: &str = "lucide/trash-2.svg";
+    pub const COPY: &str = "lucide/copy.svg";
+    pub const FILE_ADD: &str = "lucide/file-plus.svg";
+    pub const FOLDER_ADD: &str = "lucide/folder-plus.svg";
+    pub const DUPLICATE: &str = "lucide/copy-plus.svg";
+    pub const ARROW_UP: &str = "lucide/arrow-up.svg";
+    pub const ARROW_DOWN: &str = "lucide/arrow-down.svg";
+    /// The sidebar, on the left.
+    pub const SIDEBAR: &str = "lucide/panel-left.svg";
+    /// The Files panel, on the right.
+    pub const PANEL: &str = "lucide/panel-right.svg";
+    pub const SEARCH: &str = "lucide/search.svg";
+    pub const FILTER: &str = "lucide/sliders-horizontal.svg";
     /// Changed files, as a count.
     /// Open something elsewhere: in the editor, or a tab.
-    pub const OPEN: &str = "hugeicons/link-square-02.svg";
+    pub const OPEN: &str = "lucide/square-arrow-out-up-right.svg";
     /// Show something in the file manager.
-    pub const REVEAL: &str = "hugeicons/folder-open.svg";
+    pub const REVEAL: &str = "lucide/folder-open.svg";
     /// A folder expanded in a tree.
-    pub const FOLDER_OPEN: &str = "hugeicons/folder-02.svg";
-    pub const COLLAPSE: &str = "hugeicons/unfold-less.svg";
-    pub const MINIMIZE: &str = "hugeicons/minus-sign.svg";
-    pub const WINDOW_MAXIMIZE: &str = "hugeicons/square.svg";
-    pub const WINDOW_RESTORE: &str = "hugeicons/change-screen-mode.svg";
+    pub const FOLDER_OPEN: &str = "lucide/folder-open.svg";
+    pub const COLLAPSE: &str = "lucide/chevrons-down-up.svg";
+    pub const MINIMIZE: &str = "lucide/minus.svg";
+    pub const WINDOW_MAXIMIZE: &str = "lucide/square.svg";
+    pub const WINDOW_RESTORE: &str = "lucide/copy.svg";
     pub const SPINNER: &str = "ui/spinner.svg";
-    pub const PIN: &str = "ui/pin.svg";
-    pub const AUTO_APPROVE: &str = "hugeicons/flash.svg";
-    pub const ASK_APPROVE: &str = "hugeicons/shield-01.svg";
-    pub const DETACH: &str = "ui/detach.svg";
+    pub const PIN: &str = "lucide/pin.svg";
+    pub const AUTO_APPROVE: &str = "lucide/zap.svg";
+    pub const ASK_APPROVE: &str = "lucide/shield.svg";
+    pub const DETACH: &str = "lucide/unplug.svg";
     /// A plain plus, without the quarter turn `PLUS` gets in an icon button.
     pub const ZOOM_IN: &str = "ui/zoom-in.svg";
-    pub const WRAP: &str = "ui/wrap.svg";
-    pub const UNDO: &str = "ui/undo.svg";
-    pub const TAG: &str = "ui/tag.svg";
-    pub const COMMIT: &str = "ui/commit.svg";
+    pub const WRAP: &str = "lucide/text-wrap.svg";
+    pub const UNDO: &str = "lucide/undo-2.svg";
+    pub const TAG: &str = "lucide/tag.svg";
+    pub const COMMIT: &str = "lucide/git-commit-horizontal.svg";
     pub const FLARE_LEFT_FILL: &str = "ui/flare-left-fill.svg";
     pub const FLARE_LEFT_LINE: &str = "ui/flare-left-line.svg";
     pub const FLARE_RIGHT_FILL: &str = "ui/flare-right-fill.svg";
     pub const FLARE_RIGHT_LINE: &str = "ui/flare-right-line.svg";
-    pub const SETTINGS: &str = "hugeicons/settings-01.svg";
-    pub const HELP: &str = "hugeicons/help-circle.svg";
-    pub const KEYBOARD: &str = "hugeicons/keyboard.svg";
-    pub const GLOBE: &str = "hugeicons/globe.svg";
-    pub const CODE: &str = "hugeicons/source-code.svg";
+    pub const SETTINGS: &str = "lucide/settings.svg";
+    pub const LOOK: &str = "lucide/palette.svg";
+    pub const STAR: &str = "lucide/star.svg";
+    pub const HELP: &str = "lucide/circle-question-mark.svg";
+    pub const KEYBOARD: &str = "lucide/keyboard.svg";
+    pub const GLOBE: &str = "lucide/globe.svg";
+    pub const CODE: &str = "lucide/code.svg";
 }
 
 #[cfg(test)]

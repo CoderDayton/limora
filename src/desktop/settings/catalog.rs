@@ -423,7 +423,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
     Category {
         name: "Appearance",
         blurb: "Theme, interface font, zoom and density.",
-        icon: "hugeicons/paint-board.svg",
+        icon: icon::LOOK,
         groups: &[
             group(
                 "Theme",
@@ -821,7 +821,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
     Category {
         name: "Color schemes",
         blurb: "The terminal palette, with imports from other terminals.",
-        icon: "hugeicons/star.svg",
+        icon: icon::STAR,
         groups: &[
             Group {
                 title: "Scheme",
@@ -1426,7 +1426,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
     Category {
         name: "Status bar",
         blurb: "What the bar along the bottom shows.",
-        icon: "hugeicons/flash.svg",
+        icon: icon::AUTO_APPROVE,
         groups: &[group(
             "Items",
             "",

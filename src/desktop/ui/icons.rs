@@ -1,16 +1,19 @@
-//! The UI's line icons: the Hugeicons the app uses, compiled in and served to
-//! GPUI's `svg()` by path (`hugeicons/<name>.svg`), so they stay vector and take
-//! the text colour. See `assets/hugeicons/LICENSE-HUGEICONS`.
+//! The UI's line icons: the Lucide icons the app uses and a few of its own
+//! (`ui/`), compiled in and served to GPUI's `svg()` by path
+//! (`lucide/<name>.svg`), so they stay vector and take the text colour. See
+//! `assets/lucide/LICENSE-LUCIDE`.
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 macro_rules! icons {
-    ($($name:literal),* $(,)?) => {
-        const ICONS: &[(&str, &[u8])] = &[$((
-            concat!("hugeicons/", $name, ".svg"),
+    ($list:ident, $folder:literal: $($name:literal),* $(,)?) => {
+        const $list: &[(&str, &[u8])] = &[$((
+            concat!($folder, "/", $name, ".svg"),
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/assets/hugeicons/",
+                "/assets/",
+                $folder,
+                "/",
                 $name,
                 ".svg"
             )),
@@ -19,96 +22,83 @@ macro_rules! icons {
 }
 
 icons!(
-    "archive-02",
-    "home-01",
-    "rocket-01",
-    "source-code",
-    "code-folder",
-    "laptop-programming",
-    "bug-01",
-    "flash",
-    "globe",
-    "cloud",
-    "database",
-    "server-stack-01",
-    "shield-01",
-    "book-open-01",
-    "paint-board",
-    "camera-01",
-    "music-note-01",
-    "game-controller-01",
-    "star",
-    "favourite",
-    "settings-01",
-    "help-circle",
-    "keyboard",
-    "command-line",
-    "folder-01",
-    "file-01",
-    "git-branch",
-    "arrow-up-02",
-    "arrow-down-02",
-    "robot-01",
-    "refresh",
-    "add-01",
-    "cancel-01",
-    "layout-2-column",
-    "layout-2-row",
-    "arrow-expand-01",
-    "arrow-shrink-01",
-    "change-screen-mode",
-    "link-square-02",
-    "folder-02",
-    "folder-open",
-    "folder-add",
-    "file-add",
-    "file-duplicate",
-    "more-horizontal",
-    "pencil-edit-01",
-    "delete-02",
-    "copy-01",
-    "sidebar-left",
-    "search-01",
-    "clock-04",
-    "view",
-    "view-off-slash",
-    "filter-horizontal",
-    "unfold-less",
-    "minus-sign",
-    "square",
-);
-
-macro_rules! drawn {
-    ($($name:literal),* $(,)?) => {
-        const DRAWN: &[(&str, &[u8])] = &[$((
-            concat!("ui/", $name, ".svg"),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/assets/ui/",
-                $name,
-                ".svg"
-            )),
-        )),*];
-    };
-}
-
-drawn!(
+    ICONS, "lucide":
+    "archive",
+    "arrow-down",
+    "arrow-up",
+    "book-open",
+    "bot",
+    "bug",
+    "camera",
+    "chevron-down",
     "chevron-left",
     "chevron-right",
-    "chevron-down",
     "chevron-up",
-    "spinner",
+    "chevrons-down-up",
+    "circle-question-mark",
+    "cloud",
+    "code",
+    "columns-2",
+    "copy",
+    "copy-plus",
+    "database",
+    "ellipsis",
+    "eye",
+    "eye-off",
+    "file-plus",
+    "file-text",
+    "folder",
+    "folder-code",
+    "folder-open",
+    "folder-plus",
+    "gamepad-2",
+    "git-branch",
+    "git-commit-horizontal",
+    "globe",
+    "heart",
+    "history",
+    "house",
+    "keyboard",
+    "laptop",
+    "maximize-2",
+    "minimize-2",
+    "minus",
+    "music",
+    "palette",
+    "panel-left",
+    "panel-right",
+    "pencil",
     "pin",
-    "detach",
-    "zoom-in",
-    "wrap",
+    "plus",
+    "rocket",
+    "rotate-cw",
+    "rows-2",
+    "search",
+    "server",
+    "settings",
+    "shield",
+    "sliders-horizontal",
+    "square",
+    "square-arrow-out-up-right",
+    "square-terminal",
+    "star",
+    "tag",
+    "text-wrap",
+    "trash-2",
+    "undo-2",
+    "unplug",
+    "x",
+    "zap",
+);
+
+icons!(
+    DRAWN, "ui":
     "flare-left-fill",
     "flare-left-line",
     "flare-right-fill",
     "flare-right-line",
-    "undo",
-    "tag",
-    "commit",
+    "spinner",
+    "zoom-in",
 );
 
 pub(crate) struct Assets;
@@ -139,7 +129,16 @@ mod tests {
     #[test]
     fn every_icon_is_an_svg() {
         for (name, svg) in ICONS.iter().chain(DRAWN) {
-            assert!(svg.starts_with(b"<svg"), "{name}");
+            let svg = std::str::from_utf8(svg).expect("icons are text");
+            // Lucide's open with a licence comment.
+            assert!(svg.contains("<svg"), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_space_icon_is_bundled() {
+        for (name, path) in crate::desktop::ui::theme::SPACE_ICONS {
+            assert!(Assets.load(path).unwrap().is_some(), "{name}");
         }
     }
 }

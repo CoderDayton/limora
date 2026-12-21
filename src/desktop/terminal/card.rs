@@ -152,7 +152,7 @@ impl Shell {
             .when(!self.files, |bar| {
                 bar.child(control(self.action_button(
                     "show-files",
-                    icon::SIDEBAR,
+                    icon::PANEL,
                     "Show files",
                     cx,
                     |this, _, cx| {

@@ -260,7 +260,7 @@ impl Shell {
             .child(view("changes-view", icon::SHOW, "View all changes", false))
             .child(view(
                 "changes-panel",
-                icon::SIDEBAR,
+                icon::PANEL,
                 "Show in Changes panel",
                 true,
             ))
