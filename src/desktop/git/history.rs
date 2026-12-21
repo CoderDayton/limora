@@ -23,6 +23,16 @@ use gpui::{
 use limora_git::log::{Commit, PAGE, Ref, RefKind};
 use std::time::SystemTime;
 
+/// One row of History; only those on screen are built.
+#[derive(Clone, PartialEq)]
+pub(crate) enum HistoryRow {
+    /// A day group, with the count shown beside "Not pushed".
+    Header(&'static str, Option<usize>),
+    /// A commit by its index in the snapshot, and its id.
+    Commit(usize, String),
+    More,
+}
+
 pub(crate) fn history_input(
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -33,20 +43,41 @@ pub(crate) fn history_input(
 }
 
 impl Shell {
-    pub(crate) fn commit_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn commit_list(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.snapshot.commits_read {
-            return vec![
-                div()
-                    .px(zpx(theme::space::S16))
-                    .pt(zpx(space::S14))
-                    .child(skeleton(
-                        "history-loading",
-                        &[0.3, 0.9, 0.75, 0.85, 0.6, 0.8, 0.7],
-                        size::META,
-                    ))
-                    .into_any_element(),
-            ];
+            return div()
+                .px(zpx(theme::space::S16))
+                .pt(zpx(space::S14))
+                .child(skeleton(
+                    "history-loading",
+                    &[0.3, 0.9, 0.75, 0.85, 0.6, 0.8, 0.7],
+                    size::META,
+                ))
+                .into_any_element();
         }
+        let rows = self.history_rows(cx);
+        if rows.is_empty() {
+            let empty = if self.snapshot.commits.is_empty() {
+                "no commits"
+            } else {
+                "no matching commits"
+            };
+            return div()
+                .px(zpx(theme::space::S16))
+                .child(meta(empty))
+                .into_any_element();
+        }
+        self.sync_history(rows);
+        gpui::list(
+            self.git_panel.history.clone(),
+            cx.processor(|this, index, _, cx| this.history_row(index, cx)),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
+    /// Every row of the list, without building any of them.
+    fn history_rows(&self, cx: &Context<Self>) -> Vec<HistoryRow> {
         let wanted = self
             .history_search
             .then(|| self.history_input.read(cx).text().trim().to_lowercase());
@@ -62,26 +93,15 @@ impl Shell {
             })
             .collect();
         if commits.is_empty() {
-            let empty = if self.snapshot.commits.is_empty() {
-                "no commits"
-            } else {
-                "no matching commits"
-            };
-            return vec![
-                div()
-                    .px(zpx(theme::space::S16))
-                    .child(meta(empty))
-                    .into_any_element(),
-            ];
+            return Vec::new();
         }
-        let now = SystemTime::now();
         let unpushed = commits.iter().filter(|(_, c)| c.unpushed).count();
         let mut days = day_groups(
             commits
                 .iter()
                 .filter(|(_, c)| !c.unpushed)
                 .map(|(_, c)| c.time),
-            now,
+            SystemTime::now(),
         )
         .into_iter();
         let mut rows = Vec::new();
@@ -94,16 +114,53 @@ impl Shell {
             };
             if group != Some(name) {
                 group = Some(name);
-                let count =
-                    (commit.unpushed).then(|| meta(unpushed.to_string()).into_any_element());
-                rows.push(group_header(name, count).into_any_element());
+                rows.push(HistoryRow::Header(
+                    name,
+                    commit.unpushed.then_some(unpushed),
+                ));
             }
-            rows.push(self.commit_row(index, commit, now, cx));
+            rows.push(HistoryRow::Commit(index, commit.id.clone()));
         }
         if self.snapshot.commits.len() >= self.git_panel.limit {
-            rows.push(self.older_row(cx));
+            rows.push(HistoryRow::More);
         }
         rows
+    }
+
+    /// Keeps the rows that did not change, so loading more or a refresh
+    /// leaves the scroll where it was.
+    fn sync_history(&self, rows: Vec<HistoryRow>) {
+        let mut old = self.git_panel.history_rows.borrow_mut();
+        if *old == rows {
+            return;
+        }
+        let same = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+        self.git_panel
+            .history
+            .splice(same..old.len(), rows.len() - same);
+        *old = rows;
+    }
+
+    fn history_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.git_panel.history_rows.borrow().get(at).cloned();
+        let row = match row {
+            Some(HistoryRow::Header(name, count)) => {
+                group_header(name, count.map(|n| meta(n.to_string()).into_any_element()))
+                    .into_any_element()
+            }
+            Some(HistoryRow::Commit(index, _)) => match self.snapshot.commits.get(index) {
+                Some(commit) => self.commit_row(index, commit, SystemTime::now(), cx),
+                None => div().into_any_element(),
+            },
+            Some(HistoryRow::More) => self.older_row(cx),
+            None => div().into_any_element(),
+        };
+        let last = at + 1 == self.git_panel.history_rows.borrow().len();
+        div()
+            .w_full()
+            .when(last, |row| row.pb(zpx(space::S10)))
+            .child(row)
+            .into_any_element()
     }
 
     /// Reads another page of history, below the last commit.
@@ -139,7 +196,7 @@ impl Shell {
             .child(if loading {
                 "Loading…".to_owned()
             } else {
-                format!("Show {PAGE} older commits")
+                "Load more".to_owned()
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.git_panel.loading_more {

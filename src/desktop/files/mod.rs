@@ -149,7 +149,7 @@ impl Shell {
         }
         let rows: Vec<AnyElement> = match view {
             FilesView::Changes => self.change_rows(cx),
-            FilesView::History => self.commit_list(cx),
+            FilesView::History => vec![self.commit_list(cx)],
             FilesView::Files if searching => self.find_results(cx),
             FilesView::Files => Vec::new(),
         };
@@ -195,8 +195,11 @@ impl Shell {
                     .min_h_0()
                     .pt(zpx(space::S6))
                     .when(tree, |list| self.tree_drop_area(list, cx))
-                    .when(!tree, |list| {
-                        list.pb(zpx(space::S10)).overflow_y_scroll().children(rows)
+                    // History scrolls itself, drawing only what is on screen.
+                    .map(|list| match view {
+                        FilesView::History => list.children(rows),
+                        _ if !tree => list.pb(zpx(space::S10)).overflow_y_scroll().children(rows),
+                        _ => list,
                     })
                     .when(tree && count > 0, |list| {
                         list.on_scroll(

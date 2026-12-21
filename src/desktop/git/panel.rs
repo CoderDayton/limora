@@ -179,6 +179,9 @@ pub(crate) struct GitPanel {
     /// How many commits History reads.
     pub limit: usize,
     pub loading_more: bool,
+    /// History draws only the rows on screen; these are all of them.
+    pub history: gpui::ListState,
+    pub history_rows: std::cell::RefCell<Vec<super::history::HistoryRow>>,
     pub name: Entity<InputState>,
     _name_changes: Subscription,
     pub name_error: Option<String>,
@@ -205,6 +208,8 @@ impl GitPanel {
             amend: false,
             limit: PAGE,
             loading_more: false,
+            history: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
+            history_rows: Default::default(),
             name,
             _name_changes: name_changes,
             name_error: None,

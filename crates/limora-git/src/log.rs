@@ -38,7 +38,7 @@ pub struct Ref {
 }
 
 /// Commits listed at first; more are read a page at a time.
-pub const PAGE: usize = 200;
+pub const PAGE: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
