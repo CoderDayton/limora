@@ -22,8 +22,9 @@ const TREE_TILE: f32 = 20.;
 const TREE_HEAD: f32 = 34.;
 const TREE_GAP: f32 = 4.;
 const FOLD_BOX: f32 = size::ROW - 8.;
-const SPACE_STEM: f32 = space::S4 + FOLD_BOX + space::S8 + TREE_TILE / 2.;
-const SPACE_LEAD: f32 = (TREE_HEAD - TREE_TILE) / 2.;
+// Children hang from under the fold chevron, not the tile, to keep the indent shallow.
+const SPACE_STEM: f32 = space::S4 + FOLD_BOX / 2.;
+const SPACE_LEAD: f32 = (TREE_HEAD - FOLD_BOX) / 2.;
 const BRANCH_STEM: f32 = space::S10 + BRANCH_GLYPH / 2.;
 const BRANCH_LEAD: f32 = (WORKTREE_HEAD - BRANCH_GLYPH) / 2.;
 const ELBOW: f32 = 6.;
@@ -190,7 +191,13 @@ impl Shell {
             let items: Vec<(AnyElement, f32)> = branch
                 .rows
                 .into_iter()
-                .map(|row| (self.row(space, row, true, cx), COMPACT_ROW / 2.))
+                .map(|row| {
+                    let height = match row {
+                        Row::Item(tab) => self.tab_height(space, tab, true, cx),
+                        Row::Head(..) => COMPACT_ROW,
+                    };
+                    (self.row(space, row, true, cx), height / 2.)
+                })
                 .collect();
             match branch.head {
                 Some(head) => top.push((

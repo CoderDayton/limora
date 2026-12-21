@@ -26,11 +26,14 @@ use gpui::{
 const SESSION_ROW: f32 = 47.;
 const SOLO_ROW: f32 = 30.;
 pub(super) const COMPACT_ROW: f32 = 30.;
+/// A compact row with a detail line under the name.
+const COMPACT_TWO: f32 = 40.;
 const DETACHED_TEXT: f32 = 0.5;
 
 fn row_height(compact: bool, under: &str) -> f32 {
     match (compact, under.is_empty()) {
-        (true, _) => COMPACT_ROW,
+        (true, true) => COMPACT_ROW,
+        (true, false) => COMPACT_TWO,
         (false, true) => SOLO_ROW,
         (false, false) => SESSION_ROW,
     }
@@ -87,11 +90,8 @@ impl Shell {
         compact: bool,
         cx: &gpui::App,
     ) -> f32 {
-        if compact {
-            return COMPACT_ROW;
-        }
         let (under, ..) = self.session_line(space, row.session, row.tab, cx);
-        row_height(false, &under)
+        row_height(compact, &under)
     }
 
     fn session_line(
@@ -284,24 +284,23 @@ impl Shell {
                         badge_sized(row.session, row.tab.is_some(), size::ICON_SMALL).opacity(fade),
                     ),
             )
-            .child(name.map(|name| {
-                if look.under.is_empty() {
-                    name.flex_1().min_w_0()
-                } else {
-                    // Shrinks too, so the light and time always fit.
-                    name.flex_shrink_1().min_w_0().max_w(gpui::relative(0.7))
-                }
-            }))
-            .when(!look.under.is_empty(), |row| {
-                row.child(clipped(
-                    keyed("session-under", selector),
-                    fine_line()
-                        .flex_1()
-                        .min_w_0()
-                        .when_some(look.under_tint, |line, tint| line.text_color(tint)),
-                    look.under.clone(),
-                ))
-            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(name.line_height(zpx(19.)))
+                    .when(!look.under.is_empty(), |text| {
+                        text.child(clipped(
+                            keyed("session-under", selector),
+                            fine_line()
+                                .opacity(fade)
+                                .when_some(look.under_tint, |line, tint| line.text_color(tint)),
+                            look.under.clone(),
+                        ))
+                    }),
+            )
             .children(
                 look.light
                     .filter(|_| look.working)
