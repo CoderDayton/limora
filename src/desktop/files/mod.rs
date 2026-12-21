@@ -17,9 +17,8 @@ use crate::desktop::{
     },
     ui::{
         components::{
-            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, icon_button,
-            keep_focus, keyed, line, menu, menu_item, menu_separator, meta, mix, more_menu, panel,
-            tip, zpx,
+            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, icon_button, keyed,
+            line, menu, menu_item, menu_separator, meta, mix, more_menu, panel, tip, zpx,
         },
         theme::{
             self, icon, size, space,
@@ -292,9 +291,6 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .pt(zpx(space::S6))
-                    // Losing the caret folds the search's options, which would
-                    // slide the rows from under a click.
-                    .when(self.finding(window, cx), keep_focus)
                     .when(tree, |list| self.tree_drop_area(list, cx))
                     // History scrolls itself, drawing only what is on screen.
                     .map(|list| match view {

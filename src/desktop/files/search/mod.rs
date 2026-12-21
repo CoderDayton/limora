@@ -1,7 +1,7 @@
-//! Finding files from the Files card: a search field, and under it while in
-//! use a Names/Contents switch, Match case / Whole word / Regex switches, and
-//! include/exclude filters. While text is typed, matches replace the tree, grouped by file
-//! for a contents search.
+//! Finding files from the Files card: a search field, and under it a
+//! Names/Contents switch, Match case / Whole word / Regex switches, and
+//! include/exclude filters. While text is typed, matches replace the tree,
+//! grouped by file for a contents search.
 mod index;
 
 use crate::desktop::{
@@ -10,8 +10,8 @@ use crate::desktop::{
     terminal::OpenFile,
     ui::{
         components::{
-            Changed, Input, InputState, SNAPPY, SearchBox, chevron, group_header, icon_button,
-            keep_focus, line, list_row, meta, search_option_key, search_toggles, zpx,
+            Changed, Input, InputState, SearchBox, chevron, group_header, icon_button, keep_focus,
+            line, list_row, meta, search_option_key, search_toggles, zpx,
         },
         theme::{
             self, icon, radius, size, space,
@@ -20,9 +20,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnimationExt, AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, SharedString, SpringAnimation,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Window, div, prelude::FluentBuilder,
 };
 use index::{Hit, MAX_HITS, Mode, Query};
 use std::{collections::HashSet, path::PathBuf};
@@ -74,9 +74,6 @@ impl Find {
         index::matcher(&self.query).ok().flatten()
     }
 }
-
-/// The height of the options row under the field, with the gap above it.
-const OPTIONS: f32 = 34.;
 
 const FIELDS: [Field; 3] = [Field::Text, Field::Include, Field::Exclude];
 
@@ -215,13 +212,7 @@ impl Shell {
         cx.stop_propagation();
     }
 
-    /// Whether any of the search's boxes has the caret.
-    pub(crate) fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
-        let inputs = &self.find_inputs.0;
-        inputs.iter().any(|input| input.read(cx).focused(window))
-    }
-
-    /// The search field, with its options under it while it is in use.
+    /// The search field, with its options under it.
     pub(crate) fn find_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let keys = cx.entity().downgrade();
         let field = SearchBox::new(&self.find_inputs.0[Field::Text as usize])
@@ -229,20 +220,12 @@ impl Shell {
             .on_key_down(move |event, window, cx| {
                 let _ = keys.update(cx, |this, cx| this.find_key(Field::Text, event, window, cx));
             });
-        let shown = self.find.active() || self.finding(window, cx);
         div()
             .flex()
             .flex_col()
             .child(field)
-            .child(self.find_options(cx).with_spring(
-                "find-options",
-                SpringAnimation::new(SNAPPY).to(shown),
-                |options, phase| {
-                    let open = phase.0.clamp(0., 1.);
-                    options.h(zpx(OPTIONS * open)).opacity(open)
-                },
-            ))
-            .children((shown && self.find.details).then(|| self.find_details(window, cx)))
+            .child(self.find_options(cx))
+            .children(self.find.details.then(|| self.find_details(window, cx)))
     }
 
     /// What to search, how the text matches, and which files.
@@ -275,20 +258,17 @@ impl Shell {
                 .child(text)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_find_mode(mode, cx)))
         });
-        // A click here must not take the caret out of the field, which would
-        // fold this row away under the pointer.
-        keep_focus(div()).overflow_hidden().child(
-            div()
-                .pt(zpx(space::S6))
-                .h(zpx(OPTIONS))
-                .flex()
-                .items_center()
-                .gap(zpx(space::S2))
-                .children(modes)
-                .child(div().flex_1())
-                .child(toggles)
-                .child(self.filters_button(cx)),
-        )
+        // A click here leaves the caret in the field, ready for more typing.
+        keep_focus(div())
+            .pt(zpx(space::S6))
+            .h(zpx(34.))
+            .flex()
+            .items_center()
+            .gap(zpx(space::S2))
+            .children(modes)
+            .child(div().flex_1())
+            .child(toggles)
+            .child(self.filters_button(cx))
     }
 
     /// The button that shows or hides the include and exclude boxes, lit
