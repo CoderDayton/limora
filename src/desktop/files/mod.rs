@@ -10,15 +10,11 @@ pub(crate) mod tabs;
 
 use crate::desktop::{
     settings::catalog,
-    shell::{
-        Shell,
-        chrome::{app_drawn, drag_region},
-        format::folder_name,
-    },
+    shell::{Shell, chrome::drag_region, format::folder_name},
     ui::{
         components::{
-            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, icon_button, keyed,
-            line, menu, menu_item, menu_separator, meta, mix, more_menu, panel, tip, zpx,
+            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, keyed, line, menu,
+            menu_item, menu_separator, meta, mix, more_menu, panel, tip, zpx,
         },
         theme::{
             self, icon, size, space,
@@ -91,46 +87,20 @@ const TREE_ICON: f32 = size::ICON - 2.;
 
 const TAB_TEXT: f32 = size::SMALL - 1.5;
 const TAB_COUNT: f32 = size::LABEL - 0.5;
-const TAB_ICON: f32 = 18.;
-const TAB_GAP: f32 = 6.;
-const TAB_PAD: f32 = 7.;
+const TAB_ICON: f32 = 16.;
+const TAB_GAP: f32 = 5.;
+const TAB_PAD: f32 = 6.;
 const TAB_PAD_OPEN: f32 = 10.;
-/// What the top row holds beside the tabs: its padding, the hide button, the
-/// divider and a little room to drag the window by.
-const BAR_REST: f32 = 81.;
-/// The width of the window's own buttons, when Limora draws them.
-const CONTROLS: f32 = 108.;
+/// What the tabs' row holds beside them: its padding and the ⋯ button.
+const TABS_REST: f32 = 2. * space::S4 + size::ROW;
 
 /// A tab's id, icon, name, count and view.
 type FilesTab = (&'static str, &'static str, &'static str, usize, FilesView);
 
-/// Which tabs show their name beside their icon.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Labels {
-    All,
-    Open,
-    None,
-}
-
-impl Labels {
-    /// The most names that fit in `room`. For the open tab alone it goes by
-    /// the longest name, so switching tabs never changes the answer.
-    fn fit(room: f32, names: &[f32], counts: &[f32]) -> Self {
-        let tabs = names.len() as f32;
-        let icons = tabs * (TAB_ICON + 2. * TAB_PAD)
-            + 2. * (TAB_PAD_OPEN - TAB_PAD)
-            + (tabs - 1.) * space::S2
-            + counts.iter().sum::<f32>();
-        let all: f32 = names.iter().map(|name| name + TAB_GAP).sum();
-        let longest = names.iter().fold(0f32, |most, name| most.max(*name)) + TAB_GAP;
-        if icons + all <= room {
-            Self::All
-        } else if icons + longest <= room {
-            Self::Open
-        } else {
-            Self::None
-        }
-    }
+/// Whether every tab's name fits in `room`, beside its icon and count.
+fn names_fit(room: f32, names: &[f32], counts: &[f32]) -> bool {
+    let icons = names.len() as f32 * (TAB_ICON + TAB_GAP + 2. * TAB_PAD);
+    icons + names.iter().chain(counts).sum::<f32>() <= room
 }
 
 fn count_text(count: usize) -> String {
@@ -339,6 +309,7 @@ impl Shell {
         body.w(zpx(self.files_width)).flex_none()
     }
 
+    /// The panel's top row: where it is, and the window's buttons.
     fn files_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
             .pl(zpx(space::S10))
@@ -346,7 +317,7 @@ impl Shell {
             .gap(zpx(space::S2))
             .child(self.action_button(
                 "hide-files",
-                icon::SIDEBAR,
+                icon::PANEL,
                 "Hide this panel",
                 cx,
                 |this, _, cx| {
@@ -354,75 +325,39 @@ impl Shell {
                     cx.notify();
                 },
             ))
-            .child(
-                div()
-                    .w(line())
-                    .h(zpx(18.))
-                    .mx(zpx(space::S6))
-                    .bg(token::border()),
-            )
-            .child(self.files_tabs(window, cx))
-            .child(drag_region(div().flex_1().h_full()))
+            .child(drag_region(self.files_title()))
+            .when(self.files_view != FilesView::Files, |row| {
+                row.children(self.sync_buttons(cx))
+            })
             .children(self.window_controls(window, cx))
     }
 
+    /// The tabs, and the open one's search field under them.
     fn files_heading(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.files_view;
         let row = div()
             .h(zpx(44.))
-            .pl(zpx(space::S16))
-            .pr(zpx(space::S8))
+            .pl(zpx(space::S4))
+            .pr(zpx(space::S4))
             .flex()
             .items_center()
-            .gap(zpx(space::S2))
-            .child(self.files_title())
-            .when(view != FilesView::Files, |row| {
-                row.children(self.sync_buttons(cx))
-            })
-            .when(view == FilesView::Files, |row| {
-                row.child(self.action_button(
-                    "collapse-files",
-                    icon::COLLAPSE,
-                    "Collapse all folders",
-                    cx,
-                    |this, _, cx| this.collapse_all(cx),
-                ))
-            })
-            .when(view == FilesView::History, |row| {
-                row.child(
-                    icon_button("history-search", icon::SEARCH)
-                        .tooltip("Find commits")
-                        .toggled(self.history_search)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.history_search = !this.history_search;
-                            if this.history_search {
-                                InputState::focus(&this.history_input, window, cx);
-                            }
-                            cx.notify();
-                        })),
-                )
-            })
-            .when(view != FilesView::History, |row| {
-                row.child(self.action_button(
-                    "refresh-files",
-                    icon::REFRESH,
-                    "Reload",
-                    cx,
-                    |this, _, cx| this.refresh(cx),
-                ))
-            })
+            .border_b(line())
+            .border_color(token::border())
+            .child(self.files_tabs(window, cx))
+            .child(div().flex_1())
             .child(self.files_more(cx));
+        let field = || div().px(zpx(space::S10)).pt(zpx(space::S10));
         div()
             .flex_none()
             .flex()
             .flex_col()
             .child(row)
             .when(view == FilesView::Files, |heading| {
-                heading.child(div().px(zpx(space::S10)).child(self.find_box(window, cx)))
+                heading.child(field().child(self.find_box(window, cx)))
             })
             .when(
                 view == FilesView::History && self.history_search,
-                |heading| heading.child(div().px(zpx(space::S10)).child(self.history_box(cx))),
+                |heading| heading.child(field().child(self.history_box(cx))),
             )
     }
 
@@ -446,39 +381,40 @@ impl Shell {
         })
     }
 
-    /// What the panel is showing: the folder in Files, the branch in the git
-    /// tabs.
+    /// The folder the panel is showing, and its branch.
     fn files_title(&self) -> Div {
+        let folder = self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default();
         let branch = self
             .snapshot
             .cwd_git
             .as_ref()
-            .filter(|_| self.files_view != FilesView::Files && self.snapshot.git.repository)
+            .filter(|_| self.snapshot.git.repository)
             .map(|git| git.branch.clone().unwrap_or_else(|| "HEAD".into()));
-        let (mark, title) = match branch {
-            Some(branch) => (icon::BRANCH, branch),
-            None => (
-                icon::FOLDER,
-                self.cwd().map(|cwd| folder_name(&cwd)).unwrap_or_default(),
-            ),
-        };
         div()
             .flex_1()
+            .h_full()
             .min_w_0()
             .overflow_hidden()
+            .pl(zpx(space::S4))
             .flex()
             .items_center()
             .gap(zpx(space::S8))
-            .child(glyph(mark, size::ICON_SMALL, token::text_muted()).flex_none())
+            .text_size(zpx(size::SMALL - 1.))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(zpx(size::SMALL - 1.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(token::text())
-                    .child(title),
+                    .child(folder),
             )
+            .children(branch.map(|branch| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(token::text_muted())
+                    .child(branch)
+            }))
     }
 
     fn files_more(&self, cx: &mut Context<Self>) -> Div {
@@ -502,7 +438,41 @@ impl Shell {
                 ))
             };
         let copy = folder.clone();
+        let view = self.files_view;
+        let finding = self.history_search;
         let popup = menu("files-menu", MENU_WIDTH)
+            .when(view == FilesView::Files, |menu| {
+                menu.child(item(
+                    "files-menu-collapse",
+                    icon::COLLAPSE,
+                    "Collapse all folders",
+                    Box::new(|this, _, cx| this.collapse_all(cx)),
+                ))
+            })
+            .map(|menu| match view {
+                FilesView::History => menu.child(item(
+                    "files-menu-find",
+                    icon::SEARCH,
+                    if finding {
+                        "Hide commit search"
+                    } else {
+                        "Find commits"
+                    },
+                    Box::new(move |this, window, cx| {
+                        this.history_search = !finding;
+                        if this.history_search {
+                            InputState::focus(&this.history_input, window, cx);
+                        }
+                    }),
+                )),
+                _ => menu.child(item(
+                    "files-menu-reload",
+                    icon::REFRESH,
+                    "Reload",
+                    Box::new(|this, _, cx| this.refresh(cx)),
+                )),
+            })
+            .child(menu_separator())
             .children(git_items)
             .child(item(
                 "files-menu-hidden",
@@ -564,7 +534,8 @@ impl Shell {
         }
     }
 
-    /// The panel's tabs, naming as many of them as fit.
+    /// The panel's tabs: all named, over a line under the open one, or where
+    /// the names do not fit, icons with only the open one named.
     fn files_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changed = self.snapshot.git.changed;
         let tabs = [
@@ -591,17 +562,17 @@ impl Shell {
                 TAB_GAP + text_width(&count_text(count), theme::MONO.into(), TAB_COUNT, window)
             }
         });
-        let controls = if app_drawn(window) { CONTROLS } else { 0. };
-        let labels = Labels::fit(self.files_width - BAR_REST - controls, &names, &counts);
+        let all = names_fit(self.files_width - TABS_REST, &names, &counts);
         div()
             .flex_none()
+            .h_full()
             .flex()
             .items_center()
-            .gap(zpx(space::S2))
+            .when(!all, |row| row.gap(zpx(space::S2)))
             .children(
                 tabs.into_iter()
                     .zip(names)
-                    .map(|(tab, width)| self.files_tab(tab, width, labels, cx)),
+                    .map(|(tab, width)| self.files_tab(tab, width, all, cx)),
             )
     }
 
@@ -609,21 +580,16 @@ impl Shell {
         &self,
         (id, glyph_path, text, count, view): FilesTab,
         width: f32,
-        labels: Labels,
+        all: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.files_view == view;
-        let named = match labels {
-            Labels::All => true,
-            Labels::Open => on,
-            Labels::None => false,
-        };
+        let named = all || on;
         let tint = if on {
             token::text()
         } else {
             token::text_muted()
         };
-        let warm = Tone::Warm.solid();
         let name = div()
             .flex_none()
             .overflow_hidden()
@@ -639,36 +605,50 @@ impl Shell {
                         .opacity(open)
                 },
             );
+        let underline = || {
+            div()
+                .absolute()
+                .bottom(zpx(-1.))
+                .h(zpx(2.))
+                .rounded(zpx(theme::radius::Radius(1.)))
+                .bg(token::text())
+                .with_spring(
+                    keyed(id, "underline"),
+                    SpringAnimation::new(SNAPPY).to(on),
+                    |line, phase| {
+                        let open = phase.0.clamp(0., 1.);
+                        let inset = TAB_PAD + 28. * (1. - open);
+                        line.left(zpx(inset)).right(zpx(inset)).opacity(open)
+                    },
+                )
+        };
         let tab = div()
             .id(id)
             .relative()
-            .h(zpx(size::ROW))
             .flex_none()
             .flex()
             .items_center()
-            .rounded(zpx(theme::radius::SM))
             .cursor_pointer()
             .text_size(zpx(TAB_TEXT))
-            .when(!on, |tab| tab.hover(|tab| tab.bg(token::raised_soft())))
+            .map(|tab| match all {
+                true => tab.h_full().child(underline()),
+                false => tab
+                    .h(zpx(size::ROW))
+                    .rounded(zpx(theme::radius::SM))
+                    .when(!on, |tab| tab.hover(|tab| tab.bg(token::raised_soft()))),
+            })
             .child(glyph(glyph_path, TAB_ICON, tint).flex_none())
             .child(name)
-            .when(count > 0, |tab| match labels {
-                Labels::None => tab.child(
-                    dot(warm)
-                        .size(zpx(6.))
-                        .absolute()
-                        .top(zpx(space::S4))
-                        .right(zpx(space::S4)),
-                ),
-                _ => tab.child(
+            .when(count > 0, |tab| {
+                tab.child(
                     div()
                         .flex_none()
                         .ml(zpx(TAB_GAP))
                         .font_family(theme::MONO)
                         .text_size(zpx(TAB_COUNT))
-                        .text_color(warm)
+                        .text_color(Tone::Warm.solid())
                         .child(count_text(count)),
-                ),
+                )
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.files_view = view;
@@ -681,10 +661,11 @@ impl Shell {
             SpringAnimation::new(SNAPPY).to(on),
             move |tab, phase| {
                 let open = phase.0.clamp(0., 1.);
-                tab.px(zpx(TAB_PAD + (TAB_PAD_OPEN - TAB_PAD) * open))
+                let wider = if all { 0. } else { TAB_PAD_OPEN - TAB_PAD };
+                tab.px(zpx(TAB_PAD + wider * open))
                     .text_color(mix(token::text_muted(), token::text(), open))
                     // Closed tabs keep no fill, so their hover shows.
-                    .when(on || open > 0.01, |tab| {
+                    .when(!all && (on || open > 0.01), |tab| {
                         tab.bg(token::raised().opacity(open))
                     })
             },
@@ -941,13 +922,12 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::Labels;
+    use super::names_fit;
 
     #[test]
-    fn tabs_drop_names_as_the_panel_narrows() {
+    fn tabs_drop_names_that_do_not_fit() {
         let (names, counts) = ([34., 58., 50.], [0., 14., 0.]);
-        assert_eq!(Labels::fit(379., &names, &counts), Labels::All);
-        assert_eq!(Labels::fit(231., &names, &counts), Labels::Open);
-        assert_eq!(Labels::fit(123., &names, &counts), Labels::None);
+        assert!(names_fit(255., &names, &counts));
+        assert!(!names_fit(254., &names, &counts));
     }
 }
