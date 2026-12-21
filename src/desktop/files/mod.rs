@@ -325,6 +325,14 @@ impl Shell {
                     cx.notify();
                 },
             ))
+            .child(
+                div()
+                    .flex_none()
+                    .w(line())
+                    .h(zpx(18.))
+                    .mx(zpx(space::S6))
+                    .bg(token::border()),
+            )
             .child(drag_region(self.files_title()))
             .when(self.files_view != FilesView::Files, |row| {
                 row.children(self.sync_buttons(cx))
