@@ -1073,7 +1073,11 @@ fn styled(line: &Line, theme: &EditorTheme, font: Font) -> (SharedString, Vec<Te
 
 /// A line's background, or its changed words' when `words`.
 fn tint(kind: Kind, words: bool) -> Hsla {
-    let strength = if words { 0.32 } else { 0.11 };
+    let strength = match (words, crate::desktop::ui::theme::look::light()) {
+        (false, _) => 0.11,
+        (true, true) => 0.2,
+        (true, false) => 0.32,
+    };
     match kind {
         Kind::Same => gpui::transparent_black(),
         Kind::Added => Tone::Ok.solid().opacity(strength),

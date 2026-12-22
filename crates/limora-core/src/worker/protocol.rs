@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::WORKER_SOCKET;
 use crate::limits::limits;
-use crate::terminal::Size;
+use crate::terminal::{Ground, Size};
 
 const VERSION: u16 = 1;
 /// An input expires when the PTY has accepted none of it for this long; what
@@ -49,6 +49,11 @@ pub enum Request {
     CellSize {
         width: u16,
         height: u16,
+    },
+    /// The attached window's text and background colours, for programs that
+    /// ask the terminal for them.
+    Ground {
+        ground: Ground,
     },
     Terminate,
 }

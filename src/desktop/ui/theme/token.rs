@@ -41,7 +41,7 @@ pub fn menu_press() -> Hsla {
 }
 
 pub fn scrim() -> Hsla {
-    gpui::black().opacity(0.55)
+    gpui::black().opacity(if super::look::light() { 0.3 } else { 0.55 })
 }
 
 pub fn raised_soft() -> Hsla {

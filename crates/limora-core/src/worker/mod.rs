@@ -28,7 +28,7 @@ use crate::limits::limits;
 use crate::session::{DATABASE, Session, default_shell};
 use crate::storage::{Store, parent_directory};
 use crate::terminal::{
-    Event, Size,
+    Event, Ground, Size,
     status::{self, Records},
 };
 use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
@@ -36,6 +36,8 @@ use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
 pub(crate) const WORKER_SOCKET: &str = "worker.sock";
 /// The coordinator's commit-hint socket, in the root above each recording.
 pub(crate) const HINT_SOCKET: &str = "notify.sock";
+/// The window's [`Ground`], in the same root.
+pub const GROUND: &str = "ground.json";
 /// Per-session markers Claude Code sets in its children. A shell must not
 /// inherit them: `claude` run in it would think it is a child session and
 /// turn transcript saving off. User settings such as token limits stay.
@@ -307,6 +309,13 @@ pub fn status(directory: &Path) -> Result<Value> {
     }
 }
 
+/// The window's last colours, kept in the root: a program may ask before any
+/// window attaches.
+fn saved_ground(directory: &Path) -> Option<Ground> {
+    let bytes = fs::read(directory.parent()?.join(GROUND)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 pub fn run(
     directory: &Path,
     cwd: &Path,
@@ -329,6 +338,9 @@ pub fn run(
         }
         None => Session::create(&path, size)?,
     };
+    if let Some(ground) = saved_ground(directory) {
+        session.set_ground(ground)?;
+    }
     let mut runtime = Runtime {
         phase: "starting".into(),
         command: command.clone(),
@@ -1152,6 +1164,11 @@ impl Owner<'_> {
                 self.session
                     .set_cell_pixels(u32::from(width), u32::from(height))?;
                 self.sync_size()?;
+                Ok(json!({ "applied": true }))
+            }
+            Request::Ground { ground } => {
+                let report = self.session.set_ground(ground)?;
+                self.replies.extend(report);
                 Ok(json!({ "applied": true }))
             }
             _ => bail!("unsupported worker operation"),

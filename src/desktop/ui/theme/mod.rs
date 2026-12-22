@@ -2,7 +2,7 @@
 //! Herdr's blue-gray and lavender base, the teaching session's type and one warm
 //! accent, and Orca's file-panel badges.
 use crate::terminal::surface::Colors;
-use crate::terminal::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND};
+use crate::terminal::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Ground};
 use ghostty_vt::style::RgbColor;
 use gpui::{Hsla, rgb};
 
@@ -36,6 +36,8 @@ pub const MUTED: u32 = 0x8a8b93;
 pub const FAINT: u32 = 0x5a5b63;
 /// Herdr's lavender, kept for focus.
 pub const ACCENT: u32 = 0xb3a4f7;
+/// What light mode shows for it; the lavender is too pale on white.
+const LIGHT_ACCENT: u32 = 0x654ee2;
 /// The teaching session's yellow, used sparingly for emphasis.
 pub const WARM: u32 = 0xe8c15a;
 pub const OK: u32 = 0x9fd7a0;
@@ -150,6 +152,48 @@ pub fn color(value: u32) -> Hsla {
     rgb(look::shade(value)).into()
 }
 
+/// A picked tint (a tab's, a space's, an accent) as it shows now: light mode
+/// darkens a pale one until it reads.
+pub fn hue(value: u32) -> Hsla {
+    rgb(if look::light() { deepen(value) } else { value }).into()
+}
+
+/// The contrast body text needs, per WCAG.
+const READS: f32 = 4.5;
+
+/// `value`, its hue kept, dark enough to read on light mode's panels.
+pub(crate) fn deepen(value: u32) -> u32 {
+    if value == ACCENT {
+        return LIGHT_ACCENT;
+    }
+    let ground = rgb8(look::on_light(CHROME));
+    let mut tint: Hsla = rgb(value).into();
+    let mut deep = value;
+    while tint.l > 0. && contrast(rgb8(deep), ground) < READS {
+        tint.l -= 0.01;
+        deep = u32::from(gpui::Rgba::from(tint)) >> 8;
+    }
+    deep
+}
+
+/// Relative luminance, per WCAG.
+pub fn luminance(color: RgbColor) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.;
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+pub fn contrast(a: RgbColor, b: RgbColor) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// The interface's look from the Appearance settings, read while painting.
 pub mod look {
     use super::*;
@@ -176,23 +220,28 @@ pub mod look {
     static MATCH_INTERFACE: AtomicBool = AtomicBool::new(false);
     static TABULAR: AtomicBool = AtomicBool::new(false);
 
-    /// Dark tokens and what light mode shows for each.
+    /// Dark tokens and what light mode shows for each. The surfaces keep the
+    /// dark theme's order, darkest to lightest, up to the terminals.
     const LIGHT_TOKENS: &[(u32, u32)] = &[
         (CHROME, 0xeceef2),
-        (APP, 0xf4f5f8),
-        (PANE, 0xfafbfc),
-        (BACKDROP, 0xf0f1f5),
-        (RAISED, 0xe6e8ee),
+        (APP, 0xf0f1f5),
+        (PANE, 0xf6f7f9),
+        (BACKDROP, 0xfbfbfd),
+        (RAISED, 0xe5e7ee),
+        (MENU_GROUND, 0xeceef2),
+        (MENU_CARD, 0xfdfdfe),
+        (MENU_HOVER, 0xebedf3),
+        (MENU_PRESS, 0xdfe2ea),
         (BORDER, 0xd3d6df),
         (TEXT, 0x16171c),
         (SUBTLE, 0x383a45),
-        (MUTED, 0x666975),
-        (FAINT, 0x9a9dab),
-        (WARM, 0x9c7a10),
-        (OK, 0x2f8f4e),
-        (WARN, 0xa8691a),
-        (RECOVERED, 0x2f6fb0),
-        (DANGER, 0xc2335f),
+        (MUTED, 0x5f626e),
+        (FAINT, 0x81848f),
+        (WARM, 0x806307),
+        (OK, 0x24763e),
+        (WARN, 0x945810),
+        (RECOVERED, 0x2b67a5),
+        (DANGER, 0xb92e59),
         (SELECTION, 0xd9d2fb),
     ];
 
@@ -228,9 +277,8 @@ pub mod look {
 
     pub fn set(look: Look) {
         LIGHT.store(look.light, Relaxed);
-        // The default lavender is too pale on white; light mode deepens it.
-        let accent = if look.light && look.accent == ACCENT {
-            0x6b54e6
+        let accent = if look.light {
+            deepen(look.accent)
         } else {
             look.accent
         };
@@ -346,12 +394,15 @@ pub mod look {
         if value == ACCENT {
             return ACCENT_RGB.load(Relaxed);
         }
-        if LIGHT.load(Relaxed)
-            && let Some((_, light)) = LIGHT_TOKENS.iter().find(|(dark, _)| *dark == value)
-        {
-            return *light;
-        }
-        value
+        if light() { on_light(value) } else { value }
+    }
+
+    /// What light mode shows for a token.
+    pub(super) fn on_light(value: u32) -> u32 {
+        LIGHT_TOKENS
+            .iter()
+            .find(|(dark, _)| *dark == value)
+            .map_or(value, |(_, light)| *light)
     }
 
     /// The interface font family.
@@ -414,10 +465,10 @@ pub fn badge(name: &str) -> Hsla {
     let hash = name.bytes().fold(0u32, |hash, byte| {
         hash.wrapping_mul(31).wrapping_add(byte.into())
     });
-    color(BADGES[hash as usize % BADGES.len()])
+    hue(BADGES[hash as usize % BADGES.len()])
 }
 
-const fn rgb8(value: u32) -> RgbColor {
+pub(crate) const fn rgb8(value: u32) -> RgbColor {
     RgbColor {
         r: (value >> 16) as u8,
         g: (value >> 8) as u8,
@@ -425,7 +476,7 @@ const fn rgb8(value: u32) -> RgbColor {
     }
 }
 
-/// An imported scheme's colours and selection while it is chosen.
+/// The chosen scheme's colours and selection; `None` paints the defaults.
 static SCHEME: std::sync::RwLock<Option<(Colors, Option<u32>)>> = std::sync::RwLock::new(None);
 
 /// Use these terminal colours, or the defaults again for `None`.
@@ -435,15 +486,51 @@ pub fn set_terminal_scheme(scheme: Option<(Colors, Option<u32>)>) {
     }
 }
 
-/// The chosen scheme's selection colour, if it has one.
-pub fn terminal_selection() -> Option<Hsla> {
-    let scheme = *SCHEME.read().ok()?;
-    scheme
+/// The fill behind selected terminal text, the scheme's if it has one, and
+/// the text on it.
+pub fn terminal_selection() -> (Hsla, Hsla) {
+    let fill = SCHEME
+        .read()
+        .ok()
+        .and_then(|scheme| *scheme)
         .and_then(|(_, selection)| selection)
-        .map(|value| rgb(value).into())
+        .unwrap_or_else(|| look::shade(SELECTION));
+    (rgb(fill).into(), rgb(text_on(fill)).into())
 }
 
-/// The chosen imported scheme, else the defaults. Programs that set their
+/// Near-white or near-black, whichever reads better on `fill`.
+fn text_on(fill: u32) -> u32 {
+    let [light, dark] = [0xf0f5fa, look::on_light(TEXT)];
+    let reads = |text| contrast(rgb8(text), rgb8(fill));
+    if reads(light) >= reads(dark) {
+        light
+    } else {
+        dark
+    }
+}
+
+/// The colour behind terminal text, per Colors → Background.
+pub fn terminal_background() -> Hsla {
+    rgb(ground().background).into()
+}
+
+/// The terminal's text and background as painted, which programs are told.
+pub fn ground() -> Ground {
+    let pack = |color: RgbColor| {
+        (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)
+    };
+    let colors = terminal_colors();
+    Ground {
+        foreground: pack(colors.foreground),
+        background: if look::match_interface() {
+            look::shade(PANE)
+        } else {
+            pack(colors.background)
+        },
+    }
+}
+
+/// The chosen scheme's colours, else the defaults. Programs that set their
 /// own colours still win.
 pub fn terminal_colors() -> Colors {
     SCHEME
@@ -569,8 +656,53 @@ pub mod icon {
 
 #[cfg(test)]
 mod tests {
-    use super::icon;
+    use super::*;
     use gpui::AssetSource;
+
+    #[test]
+    fn light_mode_text_reads_on_every_surface() {
+        let reads = |text: u32, surface: u32| {
+            contrast(rgb8(look::on_light(text)), rgb8(look::on_light(surface)))
+        };
+        let surfaces = [
+            CHROME,
+            APP,
+            PANE,
+            BACKDROP,
+            MENU_GROUND,
+            MENU_CARD,
+            MENU_HOVER,
+        ];
+        for surface in surfaces {
+            for text in [TEXT, SUBTLE, MUTED, WARM, OK, WARN, RECOVERED, DANGER] {
+                let ratio = reads(text, surface);
+                assert!(ratio >= READS, "{text:06x} on {surface:06x}: {ratio:.2}");
+            }
+            let ratio = reads(FAINT, surface);
+            assert!(ratio >= 3., "faint on {surface:06x}: {ratio:.2}");
+        }
+        // Pressed and raised rows still carry the main text.
+        for surface in [RAISED, MENU_PRESS, SELECTION] {
+            assert!(reads(TEXT, surface) >= READS && reads(SUBTLE, surface) >= READS);
+        }
+    }
+
+    #[test]
+    fn light_mode_darkens_pale_tints_only() {
+        let ground = rgb8(look::on_light(CHROME));
+        for tint in BADGES.into_iter().chain([ACCENT, 0xf2d48f, 0xc9cce0]) {
+            assert!(contrast(rgb8(deepen(tint)), ground) >= READS, "{tint:06x}");
+        }
+        assert_eq!(deepen(0x2b67a5), 0x2b67a5);
+    }
+
+    #[test]
+    fn selected_text_reads_on_a_dark_or_pale_selection() {
+        for fill in [SELECTION, look::on_light(SELECTION), 0xf5e0dc, 0x283457] {
+            let ratio = contrast(rgb8(text_on(fill)), rgb8(fill));
+            assert!(ratio >= READS, "{fill:06x}: {ratio:.2}");
+        }
+    }
 
     #[test]
     fn kde_animation_speed_is_read_from_its_group() {

@@ -16,7 +16,7 @@ use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
 use ghostty_vt::style::RgbColor;
 use ghostty_vt::terminal::{
-    ClipboardWritePolicy, CompressionActivity, CompressionMode, CompressionResult,
+    ClipboardWritePolicy, ColorScheme, CompressionActivity, CompressionMode, CompressionResult,
     ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, Mode, Point, PointCoordinate,
     PrimaryDeviceAttributes,
 };
@@ -64,6 +64,27 @@ impl Size {
     }
 }
 
+/// The default text and background colours programs are told when they ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ground {
+    pub foreground: u32,
+    pub background: u32,
+}
+
+impl Ground {
+    fn scheme(self) -> ColorScheme {
+        let brightness = |value: u32| {
+            let color = rgb8(value);
+            u32::from(color.r) * 299 + u32::from(color.g) * 587 + u32::from(color.b) * 114
+        };
+        if brightness(self.background) > brightness(self.foreground) {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        }
+    }
+}
+
 /// Ordered, replayable terminal mutations. These never execute a command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -105,6 +126,8 @@ pub struct Engine {
     /// A cell's size in pixels, as the window draws it; 0 until a window
     /// says. Kitty images and pixel size reports use it.
     cell: (u32, u32),
+    /// Light or dark, once a window says.
+    scheme: Option<ColorScheme>,
     sixel: sixel::Scanner,
 }
 
@@ -155,6 +178,7 @@ impl Engine {
             watch: false,
             effects: Vec::new(),
             cell: (0, 0),
+            scheme: None,
             sixel: sixel::Scanner::new(IMAGE_MAX_BYTES),
         })
     }
@@ -166,6 +190,23 @@ impl Engine {
             self.reported_size = refresh_geometry(&mut self.terminal, self.cell)?;
         }
         Ok(())
+    }
+
+    /// Set the colours programs are told. The bytes returned tell a program
+    /// that asked to hear of it (mode 2031) that light and dark swapped.
+    pub fn set_ground(&mut self, ground: Ground) -> Result<Vec<u8>> {
+        self.terminal
+            .set_default_fg_color(Some(rgb8(ground.foreground)))?
+            .set_default_bg_color(Some(rgb8(ground.background)))?;
+        let scheme = ground.scheme();
+        self.terminal.set_color_scheme(Some(scheme));
+        let changed = self.scheme.replace(scheme) != Some(scheme);
+        if !changed || !self.terminal.mode(Mode::COLOR_SCHEME_REPORT)? {
+            return Ok(Vec::new());
+        }
+        let mut report = [0; 16];
+        let length = scheme.encode_report(&mut report)?;
+        Ok(report[..length].to_vec())
     }
 
     /// Queue effects of output from now on; see [`Engine::take_effects`].
@@ -562,6 +603,34 @@ mod tests {
         );
         restored.apply(&Event::Output(b"\x1b]111\x07".to_vec()))?;
         assert_eq!(restored.apply_live(&query)?.replies.concat(), defaults);
+        Ok(())
+    }
+
+    #[test]
+    fn programs_are_told_the_windows_colors_and_when_they_swap() -> Result<()> {
+        const LIGHT: Ground = Ground {
+            foreground: 0x23242b,
+            background: 0xfbfbfd,
+        };
+        let mut engine = Engine::new(Size::new(80, 24)?)?;
+        assert!(engine.set_ground(LIGHT)?.is_empty(), "nobody asked");
+        let query = Event::Output(b"\x1b]11;?\x07\x1b[?996n".to_vec());
+        assert_eq!(
+            engine.apply_live(&query)?.replies.concat(),
+            b"\x1b]11;rgb:fbfb/fbfb/fdfd\x07\x1b[?997;2n"
+        );
+
+        engine.apply(&Event::Output(b"\x1b[?2031h".to_vec()))?;
+        assert!(engine.set_ground(LIGHT)?.is_empty(), "nothing changed");
+        let dark = Ground {
+            foreground: DEFAULT_FOREGROUND,
+            background: DEFAULT_BACKGROUND,
+        };
+        assert_eq!(engine.set_ground(dark)?, b"\x1b[?997;1n");
+
+        // The colours are the window's, so a saved recording still matches.
+        let restored = Engine::restore(&engine.snapshot()?)?;
+        assert_eq!(engine.comparison_state()?, restored.comparison_state()?);
         Ok(())
     }
 

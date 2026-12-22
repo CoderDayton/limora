@@ -9,7 +9,7 @@
 use crate::{
     attach::{self, Delivery, Replica, Update, Wake},
     terminal::{
-        Effect, Engine, Size,
+        Effect, Engine, Ground, Size,
         find::{Finder, Found, Search},
         status::Records,
         surface::{Frame, Placement, Surface},
@@ -278,6 +278,12 @@ impl Mirror {
             WorkerRequest::CellSize { width, height },
             "Cell size".into(),
         )
+    }
+
+    /// Tell the worker the window's text and background colours, for
+    /// programs that ask.
+    pub fn ground(&mut self, ground: Ground) -> Result<()> {
+        self.submit(WorkerRequest::Ground { ground }, "Colours".into())
     }
 
     fn bump(&mut self) {
@@ -588,9 +594,13 @@ impl Client {
                     let _ = noticed.send(Message::Notice);
                     continue;
                 }
-                // A worker from an older build refuses the cell size; it
-                // only means no images there, so it goes unannounced.
-                let quiet = matches!(job.request, WorkerRequest::CellSize { .. });
+                // A worker from an older build refuses the cell size and the
+                // colours; it only means no images and the default colours
+                // there, so it goes unannounced.
+                let quiet = matches!(
+                    job.request,
+                    WorkerRequest::CellSize { .. } | WorkerRequest::Ground { .. }
+                );
                 let result = attach::control(
                     &request_root,
                     &request_selector,

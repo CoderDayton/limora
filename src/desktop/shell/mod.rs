@@ -263,6 +263,8 @@ pub(super) struct Shell {
     pub(crate) popups: HashMap<String, async_channel::Sender<()>>,
     /// Results count as seen only while the window is in front.
     pub(crate) _activation: Subscription,
+    /// The System theme follows the desktop's light or dark mode.
+    pub(crate) _appearance: Subscription,
     /// Plan usage per signed-in provider, as last read.
     pub(crate) usage: Vec<crate::desktop::usage::Usage>,
     /// Colour schemes imported from other terminals.
@@ -339,6 +341,7 @@ impl Shell {
         theme::look::apply(window, cx);
         let imported = settings::import::load();
         settings::import::activate(&settings, &imported);
+        settings::import::save_ground(&root);
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let names = names::load(&root);
@@ -489,6 +492,12 @@ impl Shell {
             popups: Default::default(),
             _activation: cx
                 .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
+            _appearance: cx.observe_window_appearance(window, |this, window, cx| {
+                this.apply_look(window, cx);
+                this.apply_scheme(window, cx);
+                this.restyle_files(window, cx);
+                cx.notify();
+            }),
             usage: Vec::new(),
             imported,
             update: None,

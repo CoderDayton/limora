@@ -311,8 +311,9 @@ impl Frame {
     }
 }
 
-/// Local default colours for a viewer. They never reach the worker, so query
-/// replies and recordings are unaffected; OSC colour changes still override them.
+/// Local default colours for a viewer; OSC colour changes still override them.
+/// The worker is told only the text and background ([`super::Ground`]), which
+/// its query replies use. Recordings are unaffected.
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
     pub foreground: RgbColor,

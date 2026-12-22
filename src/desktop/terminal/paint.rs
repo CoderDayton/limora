@@ -1,5 +1,11 @@
 use super::{glyphs, *};
-use crate::{desktop::ui::fonts, terminal::surface::Cell};
+use crate::{
+    desktop::ui::{
+        fonts,
+        theme::{contrast, luminance, terminal_selection},
+    },
+    terminal::surface::Cell,
+};
 use ghostty_vt::{
     render::CursorVisualStyle,
     style::{RgbColor, Underline},
@@ -58,24 +64,6 @@ struct CellStyle {
     foreground: Hsla,
 }
 
-/// Relative luminance, per WCAG.
-fn luminance(color: RgbColor) -> f32 {
-    let channel = |value: u8| {
-        let value = f32::from(value) / 255.;
-        if value <= 0.03928 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
-}
-
-fn contrast(a: RgbColor, b: RgbColor) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
 /// `foreground`, moved toward white or black (whichever its background
 /// allows more of) until it reaches `min` contrast. 0 leaves it alone.
 fn lift(foreground: RgbColor, background: RgbColor, min: f32) -> RgbColor {
@@ -121,12 +109,10 @@ impl Lifts {
 }
 
 impl CellStyle {
-    fn new(cell: &Cell, selected: bool, min_contrast: f32, lifts: &mut Lifts) -> Self {
-        let mut foreground: Hsla = if selected {
-            rgb(0xf0f5fa).into()
-        } else {
-            color(lifts.get(cell.foreground, cell.background, min_contrast))
-        };
+    /// `selected` is the text colour on a selected cell.
+    fn new(cell: &Cell, selected: Option<Hsla>, min_contrast: f32, lifts: &mut Lifts) -> Self {
+        let mut foreground = selected
+            .unwrap_or_else(|| color(lifts.get(cell.foreground, cell.background, min_contrast)));
         if cell.style.faint {
             foreground.a *= 0.6;
         }
@@ -391,6 +377,7 @@ fn prepare_row(
     let width = f32::from(view.bounds.size.width);
     let at = |col: usize| point(px(col as f32 * view.cell_width), px(0.));
     let mut lifts = Lifts::default();
+    let (selection_fill, selection_text) = terminal_selection();
     // Backgrounds merge across equal neighbours; the frame colour is already painted.
     let mut fill_run: Option<(usize, usize, Hsla)> = None;
     // Single-width ASCII shapes as one line per run so the grid stays aligned;
@@ -407,8 +394,7 @@ fn prepare_row(
             .selection
             .is_some_and(|selection| selection.contains(row, col));
         let background = if selected {
-            crate::desktop::ui::theme::terminal_selection()
-                .unwrap_or_else(crate::desktop::ui::theme::token::selected)
+            selection_fill
         } else {
             color(cell.background)
         };
@@ -429,7 +415,12 @@ fn prepare_row(
             text.flush(&mut result, window, at);
             continue;
         }
-        let mut style = CellStyle::new(cell, selected, view.text.contrast, &mut lifts);
+        let mut style = CellStyle::new(
+            cell,
+            selected.then_some(selection_text),
+            view.text.contrast,
+            &mut lifts,
+        );
         if solid == Some((row, col)) {
             style.foreground = result.background;
         }

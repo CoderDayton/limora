@@ -141,7 +141,7 @@ impl TerminalView {
     /// engine and the surface rather than in painting. The mirror applies
     /// them now and to every new attachment.
     pub(crate) fn apply_screen_settings(&self) {
-        let colors = theme::terminal_colors();
+        let (colors, ground) = (theme::terminal_colors(), theme::ground());
         let (bold_bright, scrollback, images) = (
             self.text.bold_bright,
             self.text.scrollback,
@@ -149,6 +149,8 @@ impl TerminalView {
         );
         self.client.setup(move |mirror| {
             mirror.set_images(images);
+            // Refused only while disconnected; the next attachment asks again.
+            let _ = mirror.ground(ground);
             let result = mirror
                 .surface()
                 .set_bold_bright(bold_bright)

@@ -592,6 +592,10 @@ impl Shell {
         let ring = focused && pulse.is_none();
         let pulse = pulse.map(|props| self.pulses.get(key("pane-pulse", selector), props, cx));
         let dim = Some(theme::look::dim()).filter(|dim| !focused && *dim > 0.);
+        let ground = match self.panes.contains_key(selector) {
+            true => theme::terminal_background(),
+            false => self.center_fill(),
+        };
         div().min_w_0().min_h_0().p(zpx(self.inset())).flex().child(
             pane_frame(pulse.is_some())
                 .id(keyed("pane", selector))
@@ -608,7 +612,7 @@ impl Shell {
                                     .absolute()
                                     .inset_0()
                                     .rounded(pane_zpx(radius::MD))
-                                    .bg(self.center_fill().opacity(dim)),
+                                    .bg(ground.opacity(dim)),
                             )
                         }),
                 )

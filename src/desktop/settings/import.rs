@@ -38,11 +38,7 @@ impl Scheme {
     }
 
     fn colors(&self) -> Colors {
-        let rgb8 = |value: u32| RgbColor {
-            r: (value >> 16) as u8,
-            g: (value >> 8) as u8,
-            b: value as u8,
-        };
+        let rgb8 = theme::rgb8;
         Colors {
             foreground: rgb8(self.foreground),
             background: rgb8(self.background),
@@ -244,7 +240,7 @@ fn save(schemes: &[Scheme]) -> Result<()> {
 fn add(schemes: &mut Vec<Scheme>, mut scheme: Scheme) -> String {
     if catalog::SCHEMES
         .iter()
-        .any(|(name, ..)| *name == scheme.name)
+        .any(|built_in| built_in.card.0 == scheme.name)
     {
         scheme.name.push_str(" (imported)");
     }
@@ -254,26 +250,67 @@ fn add(schemes: &mut Vec<Scheme>, mut scheme: Scheme) -> String {
     name
 }
 
-/// Paint terminals with the chosen scheme when it is an imported one.
-pub(crate) fn activate(settings: &Settings, schemes: &[Scheme]) {
-    let slot = if theme::look::light() {
-        catalog::SCHEME_LIGHT.key
+/// A built-in scheme that is not the defaults.
+fn built_in(name: &str) -> Option<Scheme> {
+    let scheme = catalog::SCHEMES
+        .iter()
+        .find(|scheme| scheme.card.0 == name)?;
+    let palette = scheme.palette.as_ref()?;
+    let (name, background, foreground, _) = scheme.card;
+    Some(Scheme {
+        name: name.into(),
+        background,
+        foreground,
+        cursor: palette.cursor,
+        selection: Some(palette.selection),
+        ansi: palette.ansi,
+    })
+}
+
+/// The scheme chosen for light or dark mode; `None` is the defaults.
+fn chosen(settings: &Settings, schemes: &[Scheme], light: bool) -> Option<Scheme> {
+    let slot = if light {
+        &catalog::SCHEME_LIGHT
     } else {
-        catalog::SCHEME.key
+        &catalog::SCHEME
     };
-    let chosen = settings.text(slot);
+    let name = settings.pref(slot);
+    let name = name.as_str()?;
+    schemes
+        .iter()
+        .find(|scheme| scheme.name == name)
+        .cloned()
+        .or_else(|| built_in(name))
+}
+
+/// Paint terminals with the chosen scheme.
+pub(crate) fn activate(settings: &Settings, schemes: &[Scheme]) {
     theme::set_terminal_scheme(
-        schemes
-            .iter()
-            .find(|scheme| scheme.name == chosen)
+        chosen(settings, schemes, theme::look::light())
             .map(|scheme| (scheme.colors(), scheme.selection)),
     );
+}
+
+/// Leave the terminal's colours where new sessions read them, for programs
+/// that ask before a window attaches.
+pub(crate) fn save_ground(root: &Path) {
+    let path = root.join(crate::worker::GROUND);
+    let Ok(bytes) = serde_json::to_vec(&theme::ground()) else {
+        return;
+    };
+    if fs::read(&path).is_ok_and(|saved| saved == bytes) {
+        return;
+    }
+    if let Err(error) = crate::desktop::replace_file(&path, &bytes, "terminal colours") {
+        log::warn!("{error:#}");
+    }
 }
 
 impl Shell {
     /// Apply the chosen scheme to every pane.
     pub(crate) fn apply_scheme(&self, window: &mut Window, cx: &mut Context<Self>) {
         activate(&self.settings, &self.imported);
+        save_ground(&self.root);
         for pane in self.panes.values() {
             pane.view.read(cx).apply_screen_settings();
         }
@@ -390,6 +427,34 @@ terminal_colors:
         assert_eq!(scheme.ansi[8], 0x073642);
         assert_eq!(scheme.ansi[15], 0xfdf6e3);
         assert!(parse_yaml("details: darker\n", "x".into()).is_err());
+    }
+
+    #[test]
+    fn the_light_scheme_reads_on_its_own_background() {
+        let settings = Settings::default();
+        assert_eq!(chosen(&settings, &[], false), None);
+        let colors = chosen(&settings, &[], true).unwrap().colors();
+        // Bright white is the palest; programs draw it as an accent.
+        for (index, ansi) in colors.ansi.into_iter().enumerate() {
+            let ratio = theme::contrast(ansi, colors.background);
+            assert!(
+                ratio >= if index == 15 { 3. } else { 4.5 },
+                "{index}: {ratio:.2}"
+            );
+        }
+        assert!(theme::contrast(colors.foreground, colors.background) >= 7.);
+    }
+
+    #[test]
+    fn every_built_in_scheme_paints_what_its_card_shows() {
+        for scheme in catalog::SCHEMES {
+            let (name, background, foreground, _) = scheme.card;
+            let shown = built_in(name).unwrap_or_else(|| base(name.into()));
+            assert_eq!(
+                (shown.background, shown.foreground),
+                (background, foreground)
+            );
+        }
     }
 
     #[test]

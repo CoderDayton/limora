@@ -10,7 +10,7 @@ use crate::desktop::{
     ui::{
         components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
         theme::{
-            self, color, icon, radius, size, space,
+            self, hue, icon, radius, size, space,
             token::{self, Tone},
         },
     },
@@ -87,7 +87,7 @@ impl Shell {
         // Translucent panes take their one fill here, so stacked fills
         // don't add up to opaque.
         if opacity < 1. {
-            screen_color().opacity(opacity)
+            theme::terminal_background().opacity(opacity)
         } else {
             token::backdrop()
         }
@@ -96,7 +96,7 @@ impl Shell {
     /// Behind terminal text, per Colors → Background; none while translucent,
     /// where `center_fill` shows through.
     pub(crate) fn screen_fill(&self) -> Option<gpui::Hsla> {
-        (theme::look::opacity() >= 1.).then(screen_color)
+        (theme::look::opacity() >= 1.).then(theme::terminal_background)
     }
 
     fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -306,7 +306,7 @@ impl Shell {
 /// A tab's box, fill and layout glyph, shared by the strip and the drag
 /// preview; the label and buttons follow.
 pub(crate) fn tab_face(tab: &Tab, active: bool) -> Div {
-    let tint = tab.color.map(|tint| color(tint.rgb()));
+    let tint = tab.color.map(|tint| hue(tint.rgb()));
     let fills = TabFills::of(tab);
     div()
         .relative()
@@ -364,7 +364,7 @@ struct TabFills {
 
 impl TabFills {
     fn of(tab: &Tab) -> Self {
-        match tab.color.map(|tint| color(tint.rgb())) {
+        match tab.color.map(|tint| hue(tint.rgb())) {
             Some(tint) => Self {
                 active: tint.opacity(0.16),
                 resting: Some(tint.opacity(0.07)),
@@ -482,15 +482,6 @@ fn level_with_tabs(button: impl IntoElement) -> Div {
         .flex()
         .items_center()
         .child(button)
-}
-
-/// The scheme's background, which the backdrop is, or the side panels'.
-fn screen_color() -> gpui::Hsla {
-    if theme::look::match_interface() {
-        token::pane()
-    } else {
-        token::backdrop()
-    }
 }
 
 /// A header button, centred in the bar.

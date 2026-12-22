@@ -256,6 +256,8 @@ impl Settings {
         match item.key {
             catalog::ZOOM_KEY => self.zoom_chosen(),
             catalog::TERMINAL_SIZE_KEY => self.terminal_font_size.is_some(),
+            // Where the scheme picker looks, not a preference.
+            "colors.editing" => false,
             key => self.prefs.contains_key(key),
         }
     }

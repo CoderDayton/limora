@@ -111,6 +111,9 @@ impl Shell {
             // Light and dark mode each have their own terminal scheme.
             self.apply_scheme(window, cx);
         }
+        if item.key == "appearance.theme" {
+            self.edit_shown_scheme();
+        }
         if item.key.starts_with("appearance.") {
             self.restyle_files(window, cx);
         }
@@ -143,8 +146,21 @@ impl Shell {
         }
     }
 
+    /// Point the scheme picker at the mode that is showing, so a pick shows.
+    fn edit_shown_scheme(&mut self) {
+        let mode = if theme::look::light() {
+            "light"
+        } else {
+            "dark"
+        };
+        if let Some(item) = catalog::item("colors.editing") {
+            self.settings.set_pref(item, Some(mode.into()));
+        }
+    }
+
     /// Opens on its last category with nothing half-edited.
     pub(crate) fn reset_settings_ui(&mut self, cx: &mut Context<Self>) {
+        self.edit_shown_scheme();
         let ui = &mut self.settings_ui;
         ui.query.update(cx, |query, cx| query.set_text("", cx));
         ui.editing = None;

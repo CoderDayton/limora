@@ -61,7 +61,8 @@ pub(crate) fn file_kind(path: &Path) -> (char, u32) {
                 .find(|icon| *icon != unknown && *icon != folder)
                 .unwrap_or(unknown);
             let hex = icon.color.trim_start_matches('#');
-            (icon.icon, u32::from_str_radix(hex, 16).unwrap_or(0x7e8ea8))
+            let tint = u32::from_str_radix(hex, 16).unwrap_or(0x7e8ea8);
+            (icon.icon, if light { theme::deepen(tint) } else { tint })
         })
     })
 }

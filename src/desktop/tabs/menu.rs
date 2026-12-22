@@ -6,7 +6,7 @@ use crate::desktop::{
     terminal::PaneCommand,
     ui::{
         components::{Menu, Tooltip, glyph, menu, menu_item, menu_separator, zpx},
-        theme::{color, icon, size, space, token},
+        theme::{hue, icon, size, space, token},
     },
 };
 use gpui::{
@@ -152,7 +152,7 @@ impl Shell {
         swatches.extend(TabColor::ALL.into_iter().map(|choice| {
             swatch(
                 gpui::SharedString::from(format!("tab-colour-{}", choice.name())),
-                Some(color(choice.rgb())),
+                Some(hue(choice.rgb())),
                 chosen == Some(choice),
                 choice.name(),
             )

@@ -11,7 +11,7 @@ use crate::desktop::{
             outlined_button, pill, segmented, slider as track, switch, zpx,
         },
         theme::{
-            self, color, icon, radius, size, space,
+            self, hue, icon, radius, size, space,
             token::{self, Tone},
         },
     },
@@ -19,7 +19,7 @@ use crate::desktop::{
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, deferred, div,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, rgb,
 };
 
 const COMBO_FROM: usize = 8;
@@ -478,7 +478,7 @@ impl Shell {
             .children(
                 SCHEMES
                     .iter()
-                    .copied()
+                    .map(|scheme| scheme.card)
                     .chain(self.imported.iter().map(Scheme::card))
                     .map(|(name, background, foreground, accent)| {
                         let chosen = current.as_str() == Some(name);
@@ -498,19 +498,19 @@ impl Shell {
                             .hover(|card| card.border_color(token::text_muted()))
                             .child(
                                 div()
-                                    .bg(color(background))
+                                    .bg(rgb(background))
                                     .px(zpx(space::S10))
                                     .py(zpx(space::S8))
                                     .font_family(theme::MONO)
                                     .text_size(zpx(size::LABEL))
-                                    .child(div().text_color(color(foreground)).child("$ ls"))
+                                    .child(div().text_color(rgb(foreground)).child("$ ls"))
                                     .child(
                                         div()
                                             .flex()
                                             .gap(zpx(space::S8))
-                                            .child(div().text_color(color(accent)).child("src/"))
+                                            .child(div().text_color(rgb(accent)).child("src/"))
                                             .child(
-                                                div().text_color(color(foreground)).child("README"),
+                                                div().text_color(rgb(foreground)).child("README"),
                                             ),
                                     ),
                             )
@@ -634,14 +634,14 @@ fn swatches(
     div()
         .flex()
         .gap(zpx(space::S8))
-        .children(colors.iter().map(|&rgb| {
-            let saved = format!("#{rgb:06x}");
+        .children(colors.iter().map(|&accent| {
+            let saved = format!("#{accent:06x}");
             let chosen = value.eq_ignore_ascii_case(&saved);
             div()
                 .id(id(item.key, &saved))
                 .size(zpx(24.))
                 .rounded_full()
-                .bg(color(rgb))
+                .bg(hue(accent))
                 .border_2()
                 .border_color(if chosen {
                     token::text()

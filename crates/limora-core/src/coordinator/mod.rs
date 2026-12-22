@@ -550,6 +550,7 @@ fn control(
         protocol::Request::Input { .. }
             | protocol::Request::Resize { .. }
             | protocol::Request::CellSize { .. }
+            | protocol::Request::Ground { .. }
     ) {
         ensure!(
             token

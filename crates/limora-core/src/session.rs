@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 
 use crate::storage::{Compaction, Store};
-use crate::terminal::{Engine, Event, Live, Size, TerminalView};
+use crate::terminal::{Engine, Event, Ground, Live, Size, TerminalView};
 
 pub(crate) const DATABASE: &str = "session.db";
 
@@ -146,6 +146,11 @@ impl Session {
     /// Not journaled: it belongs to whoever is watching, not the history.
     pub(crate) fn set_cell_pixels(&mut self, width: u32, height: u32) -> Result<()> {
         self.engine.set_cell_pixels(width, height)
+    }
+
+    /// The window's colours, for programs that ask; not journaled either.
+    pub(crate) fn set_ground(&mut self, ground: Ground) -> Result<Vec<u8>> {
+        self.engine.set_ground(ground)
     }
 
     pub(crate) fn set_runtime(&mut self, runtime: &impl Serialize) -> Result<()> {
