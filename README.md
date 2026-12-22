@@ -10,7 +10,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
-The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, a Files panel, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
+The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
 
 ```
 shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
@@ -22,6 +22,8 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 - **Comes back after a reboot.** Each pane returns to its tab and split with its history, a shell in the folder it was in, and the coding agent that was in front resumed in its own conversation by exact id (`claude --resume ID`, `codex resume ID`). 13 agents are known; 4 are checked against the real CLI. Other programs are not re-run. See [Coming back after a restart](docs/desktop.md#coming-back-after-a-restart).
 - **Agent status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab.
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes.
+- **Git and pull requests.** Stage, commit, browse history and switch branches beside the terminal, and open, review and merge GitHub pull requests in a tab. See [Files and the status bar](docs/desktop.md#files-and-the-status-bar).
+- **Light and dark.** Follow the desktop or pick one, each with its own terminal colour scheme. See [Light and dark mode](docs/desktop.md#light-and-dark-mode).
 
 Everything else, with its limits, is in [Features](docs/features.md); the full behavior of the window is in the [desktop guide](docs/desktop.md).
 
@@ -39,6 +41,8 @@ cargo run -p limora-core --bin lc -- --help
 ```
 
 The desktop build needs GPUI's Linux system libraries (see Zed's Linux build documentation). The lockfile pins the Ghostty snapshot implementation; session stores record its source commit and the adapter version, and incompatible codecs are rejected instead of opened with unverified semantics.
+
+At run time the window uses `git`, and `curl` for pull requests, plan usage, update checks and language tool downloads.
 
 The window starts `lc` itself, so keep it next to `limora` or on `PATH`. Install, run from login and the launcher entry are covered in [Run from login](docs/desktop.md#run-from-login).
 
@@ -81,7 +85,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You scroll pagers such as `less` or `man` with the wheel | Another terminal for now | Alternate-scroll mode is not supported, so the wheel does nothing in a full-screen program that does not ask for mouse reports |
 | You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
-| You record very long sessions | Plan around memory | A session's scrollback is unbounded and held in memory. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 519 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
+| You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 519 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
 ## Contributing
 
@@ -99,7 +103,7 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 
 - [Features](docs/features.md): everything Limora does, with the number or limit that goes with it
 - [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
-- [Desktop window](docs/desktop.md): spaces, tabs, panes, images, zoom, settings, coming back after a restart, agent status and plan usage
+- [Desktop window](docs/desktop.md): spaces, tabs, panes, files, git and pull requests, images, zoom, settings, light and dark mode, coming back after a restart, agent status and plan usage
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
 - [Performance](docs/performance.md): measured output throughput, latency, memory and window frame cost, and what limits them
 

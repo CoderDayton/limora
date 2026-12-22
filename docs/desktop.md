@@ -1,6 +1,6 @@
 # Desktop window
 
-How the GPUI window behaves: launching, spaces, tabs, panes, panels, images, zoom, settings, agent status and plan usage.
+How the GPUI window behaves: launching, spaces, tabs, panes, panels, images, zoom, settings, light and dark mode, agent status and plan usage.
 
 - [Launching](#launching)
 - [Run from login](#run-from-login)
@@ -12,6 +12,7 @@ How the GPUI window behaves: launching, spaces, tabs, panes, panels, images, zoo
 - [Images](#images)
 - [Zoom and default size](#zoom-and-default-size)
 - [Settings](#settings)
+- [Light and dark mode](#light-and-dark-mode)
 - [The terminal](#the-terminal)
 - [Closing and reconnecting](#closing-and-reconnecting)
 - [Coming back after a restart](#coming-back-after-a-restart)
@@ -88,6 +89,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - An agent starts as a new shell with its command typed at the first prompt, so it runs with your shell's PATH and setup, lands in the shell's history, and quitting it leaves the shell. Installed agents are found once in the background by asking your login shell for its PATH (bounded at 5 s, checked again at most once a minute when a picker opens). **Settings → Agents → Starting agents** has a field of extra arguments for each installed agent, typed after its name (`--model opus`). Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. Panes stay attached while hidden, so switching back is instant.
 - The active tab opens into the panes below it, its lower corners curving out into the tab bar's bottom line.
 - The active tab shows `×`; other tabs show it under the pointer, in the same slot where they otherwise show the most urgent status light of their sessions, or amber after a bell. The active tab shows no light, since its panes show their own. A pinned tab shows its pin in that slot instead. `×` and middle-click close the tab but leave its sessions running in the sidebar; closing the focused tab moves to its neighbour.
+- Right-click a tab to split it, pin it, rename it, mark it with a colour, or close it, the others or those to its right. Pins and colours are saved with the tab.
 - Closing the last tab leaves an empty pane with a button that starts your login shell (Ctrl+Shift+T also works); its menu also lists the installed agents.
 - The pointer stays an arrow over the terminal.
 
@@ -96,7 +98,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - Ctrl+Shift+D starts a shell beside the focused pane, Ctrl+Shift+S below it. Ctrl+Shift+[ and ] move focus between a tab's panes, and clicking a pane focuses it.
 - Each pane, a tab's only one too, has a thin header with its program's icon, name and folder (and a state light once it is no longer live), then buttons to split right, split down, maximize and close.
 - Maximize fills the tab with that pane until restored. Close takes the pane out and the session runs on in the sidebar. A shell that exits closes its pane; other programs' ended sessions keep theirs until closed.
-- Ctrl+Shift+L switches a tab between two layouts of the same panes: **tiled**, splitting the area in rows and columns, and **scrolling**, full-height columns at half the width in reading order on a strip that scrolls sideways and follows focus. Layouts last until the window closes.
+- Ctrl+Shift+L switches a tab between two layouts of the same panes: **tiled**, splitting the area in rows and columns, and **scrolling**, full-height columns at half the width in reading order on a strip that scrolls sideways and follows focus. The layout is saved with the tab, and **Settings → Panes & layout → Default layout** sets it for new tabs.
 - Each pane is a screen inside a dark frame that holds its header. The outline is lavender on the focused pane. While an agent works a highlight sweeps across the title in its header (a header showing no title shows none). While it waits on you the outline fades in and out in rose, and no focus outline shows then. A status that wants you is named beside the folder.
 - Drag a pane by its header onto another to move it into that place; the panes in between shift along and the layout keeps its shape.
 - Drag a one-pane tab from the tab strip down onto a pane to merge it into the current tab: an outline shows where it will split in, and the dropped pane is focused. A split that would leave a pane below its minimum size is refused.
@@ -158,7 +160,7 @@ PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG files open in a view
 - Photos are turned upright by their EXIF orientation. The tab reloads when the file changes.
 - The `…` menu offers Open containing folder, Open in default app, Copy image, Copy path and Reload.
 - Files over 512 MB or 150 megapixels are refused, with an option to open them in the default app.
-- Only the first frame of an animated GIF shows. SVG opens as text. There is no rotate or flip, and zoomed-in pixels are smoothed rather than blocky.
+- Only the first frame of an animated GIF shows. There is no rotate or flip, and zoomed-in pixels are smoothed rather than blocky.
 
 ## Zoom and default size
 
@@ -169,7 +171,23 @@ PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG files open in a view
 
 ## Settings
 
-Settings live in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/limora/settings.json`):
+Ctrl+, opens Settings. A change applies at once and is saved in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/limora/settings.json`), which holds only what differs from the defaults. **Settings → Advanced** opens that file or its folder, and resets everything.
+
+| Page | What it sets |
+| --- | --- |
+| General | What a launch reopens (every space, the last one, or nothing) and whether running sessions rejoin it, the time format, questions before closing, update checks |
+| Appearance | Color mode, accent, interface font, zoom, density, corner radius (panes have their own), animations |
+| Terminal | Font, cursor, minimum contrast, images, padding, scrollback rows, wheel and scrollbar, mouse and clipboard, bell |
+| Color schemes | The terminal's colours for dark and light mode, pane opacity, dimming of inactive panes |
+| Panes & layout | Default layout, minimum pane size, gap, where a new pane opens, the pane header, and the shell, its arguments and its folder |
+| Sidebar & files | The sidebar's side, layout, rows, sorting and filters, the folders for new projects and worktrees, the Files panel |
+| Editor | How files open, text, wrapping, saving, language servers and tools |
+| Agents | Arguments, detection, alerts, permissions, resuming after a restart |
+| Status bar | Its items, a clock (off by default) and its size |
+| Keyboard | Every shortcut |
+| Advanced | `settings.json`, whether sessions outlive the window, log level, clearing cached data |
+
+Each setting is saved under its own key, such as `terminal.cursor`. Three sizes have other names and follow the monitor until set:
 
 | Key | Meaning |
 | --- | --- |
@@ -177,7 +195,19 @@ Settings live in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/lim
 | `ui_zoom` | 0.5 to 2.5, used where no monitor zoom is saved |
 | `terminal_font_size` | 8 to 40 |
 
-Unset values follow the monitor. Terminal rows are 1.3x the font size. Box-drawing, block and Powerline characters are drawn to fill the whole cell, so TUI borders join without gaps.
+- **Animations** on Auto follows GNOME's animation setting.
+- **Check for updates automatically** (on) asks GitHub for a newer release once at launch, through `curl`. One it finds shows in the status bar as a link to its page; nothing is downloaded. Beta and Nightly both include pre-releases. **About** checks on demand.
+
+## Light and dark mode
+
+**Settings → Appearance → Color mode** is Dark (the default), Light or System, which follows the desktop, also when it changes while the window is open. In light mode, picked colours that are too pale to read (the accent, tab and space colours, file icons) are darkened, keeping their hue.
+
+The terminal has a colour scheme for each mode, picked in **Settings → Color schemes**, where **Editing** switches between the two. The page opens on the mode that is showing.
+
+- Limora Dark is the default for dark mode and Limora Light for light mode. Tokyo Night, Gruvbox, Catppuccin Mocha, Solarized Dark, Nord and Dracula are built in too, and any scheme can serve either mode.
+- **Import** reads a Ghostty config, or a Warp theme or other YAML file, and picks it for the mode being edited. Colours the file leaves out come from the default scheme. Imports are kept in `schemes.json` beside `settings.json`; importing the same name again replaces it.
+- **Background** set to Match interface puts the interface's own background behind terminal text instead of the scheme's.
+- Programs are told these colours, so ones that adapt to light or dark pick the right one: the text and background colours when they ask (OSC 10 and 11), whether the terminal is light or dark (`CSI ? 996 n`), and a notice when that changes if they turned on mode 2031. A program that asks only when it starts keeps its colours until it is restarted. Sessions started by an older build are not told.
 
 ## The terminal
 
@@ -186,15 +216,17 @@ Unset values follow the monitor. Terminal rows are 1.3x the font size. Box-drawi
 - Right-click opens the pane's menu: Copy (with a selection), Paste, Find, Split right, Split down and Close pane; over a link it opens the link's actions. With **Right-click pastes** on, right-click pastes and Ctrl+right-click opens the menu. Right-clicks are never sent to programs that take the mouse.
 - **Links and file paths** (on) underline a web address, an OSC 8 hyperlink or the path of an existing file or folder under the pointer, with a hint beside it. Ctrl+click or a middle click opens it: an address in the browser, a file in a tab at its `:line:column`, a folder in the file manager. Ctrl+Shift+click opens a file in its default app, and a plain click shows its actions (open in the editor or the default app, show in folder, copy). Over a program that takes the mouse, the underline shows only while Ctrl is held and a plain click goes to the program. Relative paths resolve against the shell's folder and `~/` against your home. A path a program broke onto the next row itself, such as an agent's `Read(…)` line or an indented list item, opens from either row when the joined path exists. With Claude Code in front in a pane, `[Image #N]` opens that pasted image: Claude's own record of the process (`~/.claude/sessions/<pid>.json`) names the conversation, whose images Claude keeps under `<tmp>/claude-<uid>/<project>/<conversation>/images`.
 - **Find** (Ctrl+Shift+F) opens a bar at the top right of the pane that searches the whole scrollback as you type, starting from the selected text if it is on one line. Every match is highlighted and the current one is outlined; the bar counts them (`3 of 12`, up to 10,000). Enter goes to the next match up, toward older output, and Shift+Enter back down, wrapping at both ends; a match off screen scrolls into view. Alt+C, Alt+W and Alt+R switch Match case, Whole word and Regex. While the bar is open, new rows are searched about every 120 ms (rows already in scrollback are not searched again), and the current match stays on its text when the oldest scrollback is dropped. Escape closes it and returns to the terminal.
-- The cursor does not blink unless **Settings → Terminal → Blink** is on. The wheel scrolls one row per notch; **Wheel speed** sets 1 to 10.
+- The cursor does not blink unless **Settings → Terminal → Blink** is on. The wheel scrolls one row per notch; **Wheel speed** sets 1 to 10, and **Wheel speed with Alt** (5) applies while Alt is held.
+- Terminal rows are 1.3x the font size unless **Line height** says otherwise. Box-drawing, block and Powerline characters are drawn to fill the whole cell, so TUI borders join without gaps.
+- **Scrollback rows** (10,000 by default, 5,000 to 50,000) is how far back a pane scrolls. The recording keeps everything.
 - **Inline images** (on) draws pictures programs send with Kitty graphics (`kitty +kitten icat`, image previews in file managers and editors), including images placed with Unicode placeholders, which are fitted and centred in their cells as Kitty does. A Kitty image may name a file to read (`t=f`), as Claude Code does for pasted images; output from any program can therefore have Limora read a file you can read and show it, as Ghostty and kitty allow. Temporary-file and shared-memory images are not read. A recording replayed after the file is gone shows no image there. It also draws Sixel images (`magick file.png sixel:-`, `chafa -f sixels`), which the terminal advertises in its device attributes (`CSI ?62;4;22c`): each one is shown at its pixel size where its sequence ended, and the cursor moves to the line below it, at the column it started from. Pixels a Sixel image leaves unset stay transparent, and an image over 4096 pixels on a side is cut there. Sixel display mode (DECSDM) and color register reports (XTSMGRAPHICS) are not supported. iTerm2 inline images are not drawn.
 - IME composition is shown at the cursor and sent on commit.
 - Geist, JetBrains Mono and Symbols Nerd Font are built into the app (`assets/fonts/`), so nothing needs installing. Nerd Font icons in the terminal are drawn from Symbols Nerd Font and fitted to their cells.
-- Recorded clipboard and other terminal effects never reach the host clipboard, live or on replay.
+- **Let programs write the clipboard** (on) lets a program in an open pane copy with OSC 52, as tmux, Neovim and fzf do. History shown on attaching or after a restart never touches the clipboard.
 
 ## Closing and reconnecting
 
-- Closing the window detaches everything: the shell keeps running and the next `limora PATH` reattaches to it.
+- Closing the window detaches everything: the shell keeps running and the next `limora PATH` reattaches to it. With **Settings → Advanced → Keep sessions alive after quitting** off, closing ends every running session instead, asking first unless **Confirm before quitting** is off.
 - With unsaved file edits, closing asks first, from the app's own button or the desktop's (Alt+F4, the taskbar).
 - Closing saves the layout and ends the process at once, without releasing the window first. The NVIDIA Vulkan driver has hung while releasing it, which got the window killed as not responding.
 - While the coordinator is unreachable the window keeps the last state, disables input and reconnects on its own. Input is never queued or retried. Closing waits at most half a second for the coordinator before giving up.
