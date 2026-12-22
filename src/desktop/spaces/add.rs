@@ -1,5 +1,6 @@
 //! The "Add a space" dialog: pick a folder and it becomes a space.
 use crate::desktop::{
+    platform::folders,
     shell::{Dialog, Shell},
     spaces,
     ui::{
@@ -11,8 +12,8 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use std::path::PathBuf;
 
@@ -58,18 +59,13 @@ impl Shell {
     /// The system folder picker; the chosen folder becomes the focused space.
     fn browse_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dialog(window, cx);
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add space".into()),
-        });
+        let start = self.settings.folder("general.default_folder");
+        let picked = folders::pick(start, "Add space", window, cx);
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
             let folder = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(error)) => {
+                Ok(folder) => folder,
+                Err(error) => {
                     let _ = this.update(cx, |this, cx| {
                         this.error = Some(format!("Folder picker unavailable: {error:#}"));
                         cx.notify();

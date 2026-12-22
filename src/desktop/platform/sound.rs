@@ -189,7 +189,7 @@ fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
     bytes
 }
 
-fn dirs_cache() -> Option<PathBuf> {
+pub(crate) fn dirs_cache() -> Option<PathBuf> {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))

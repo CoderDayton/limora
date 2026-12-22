@@ -60,6 +60,9 @@ wayland-client = "0.31"
 x11rb = { version = "0.13", features = ["randr"] }
 # GPUI's X11 window id, to find the monitor it is on.
 raw-window-handle = "0.6"
+# The folder picker's start folder, which GPUI's picker cannot set; already
+# locked via GPUI.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"] }
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["wayland"] }
 notify-rust = "4.19"
 # A notification click's activation token, which notify-rust drops and GPUI

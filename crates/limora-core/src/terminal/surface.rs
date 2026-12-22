@@ -98,6 +98,28 @@ impl Surface {
     }
 
     pub fn capture(&mut self, engine: &Engine) -> Result<Frame> {
+        self.capture_rows(engine, usize::MAX)
+    }
+
+    /// The line just above the view, for a view stopped between two rows.
+    /// The view is left where it was; the next capture rebuilds its rows.
+    pub fn capture_above(&mut self, engine: &mut Engine) -> Result<Option<Arc<Vec<Cell>>>> {
+        if !engine.can_scroll(-1) {
+            return Ok(None);
+        }
+        let active = engine.terminal.is_viewport_active()?;
+        engine.scroll_view(-1);
+        let above = self.capture_rows(engine, 1);
+        if active {
+            engine.follow_output();
+        } else {
+            engine.scroll_view(1);
+        }
+        Ok(above?.cells.pop())
+    }
+
+    /// The first `limit` rows of the view.
+    fn capture_rows(&mut self, engine: &Engine, limit: usize) -> Result<Frame> {
         let Self {
             render,
             rows,
@@ -119,7 +141,9 @@ impl Surface {
         let mut iter = rows.update(&snapshot)?;
         let mut buffer = Vec::new();
         let mut y = 0u16;
-        while let Some(row) = iter.next() {
+        while result.cells.len() < limit
+            && let Some(row) = iter.next()
+        {
             let at = y;
             y = y.saturating_add(1);
             let id = row.id()?;
@@ -793,6 +817,34 @@ mod tests {
         let active = Frame::capture(&engine)?;
         assert!(active.cursor.is_some());
         assert_eq!(active.cells[0][0].text, "t");
+        Ok(())
+    }
+
+    #[test]
+    fn the_row_above_is_read_without_moving_the_view() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 3)?)?;
+        engine.apply(&Event::Output(
+            b"one\r\ntwo\r\nthree\r\nfour\r\nfive".to_vec(),
+        ))?;
+        let mut surface = Surface::new()?;
+        let text = |line: &[Cell]| -> String { line.iter().map(|cell| &cell.text[..]).collect() };
+        let above = surface.capture_above(&mut engine)?.unwrap();
+        assert_eq!(text(&above), "two");
+        let frame = surface.capture(&engine)?;
+        assert_eq!(
+            frame.cells.iter().map(|l| text(l)).collect::<Vec<_>>(),
+            ["three", "four", "five"]
+        );
+        // Still on the active screen, so new output is followed.
+        assert!(frame.cursor.is_some());
+        engine.apply(&Event::Output(b"\r\nsix".to_vec()))?;
+        assert_eq!(text(&surface.capture(&engine)?.cells[2]), "six");
+        engine.scroll_view(-1);
+        let above = surface.capture_above(&mut engine)?.unwrap();
+        assert_eq!(text(&above), "two");
+        assert_eq!(text(&surface.capture(&engine)?.cells[0]), "three");
+        engine.scroll_view(-10);
+        assert!(surface.capture_above(&mut engine)?.is_none());
         Ok(())
     }
 

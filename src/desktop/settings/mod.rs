@@ -4,6 +4,7 @@
 pub(crate) mod catalog;
 pub(crate) mod controls;
 pub(crate) mod import;
+mod licenses;
 mod tools;
 pub(crate) mod view;
 
@@ -112,6 +113,8 @@ pub(super) struct TerminalFont {
     /// Rows per wheel notch, and with Alt held.
     pub scroll_speed: f32,
     pub scroll_fast: f32,
+    /// Scrollback moves by pixels rather than whole rows.
+    pub smooth_scroll: bool,
     pub copy_on_select: bool,
     pub right_click_paste: bool,
     pub mouse_capture: bool,
@@ -401,6 +404,7 @@ impl Settings {
             blink: self.flag("terminal.cursor_blink"),
             scroll_speed: self.number("terminal.scroll_speed", 1.),
             scroll_fast: self.number("terminal.scroll_fast", 5.),
+            smooth_scroll: self.flag("terminal.smooth_scroll"),
             copy_on_select: self.flag("terminal.copy_on_select"),
             right_click_paste: self.flag("terminal.right_click_paste"),
             mouse_capture: self.flag("terminal.mouse_capture"),

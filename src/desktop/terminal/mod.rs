@@ -7,6 +7,7 @@ pub(crate) mod input;
 mod link_input;
 pub(crate) mod links;
 mod paint;
+mod smooth;
 mod words;
 
 use crate::desktop::{bench, files, settings, ui::theme};
@@ -14,7 +15,7 @@ use crate::{
     client::{Client, Mirror, Phase},
     terminal::{
         Effect, Size, presentation,
-        surface::{Anchor, Frame, Position, Selection},
+        surface::{Anchor, Cell, Frame, Position, Selection},
     },
 };
 use anyhow::Result;
@@ -57,6 +58,9 @@ pub(crate) struct TerminalView {
     generation: u64,
     pub(crate) focus: FocusHandle,
     pub(crate) frame: Option<Arc<Frame>>,
+    /// The lean and the line above published with `frame`.
+    lean: f64,
+    above: Option<Arc<Vec<Cell>>>,
     pub(crate) bounds: Bounds<Pixels>,
     cell_width: f32,
     pub(crate) font_size: f32,
@@ -85,6 +89,7 @@ pub(crate) struct TerminalView {
     pressed: Option<mouse::Button>,
     pending_motion: Option<Report>,
     wheel_remainder: f32,
+    glide: smooth::Glide,
     /// When the view last scrolled through history, and the repaint that
     /// hides the scrollbar after.
     scrolled: Option<Instant>,
@@ -269,6 +274,8 @@ impl TerminalView {
             generation: 0,
             focus,
             frame: None,
+            lean: 0.,
+            above: None,
             bounds: Bounds::default(),
             cell_width,
             font_size: text.size,
@@ -290,6 +297,7 @@ impl TerminalView {
             pressed: None,
             pending_motion: None,
             wheel_remainder: 0.,
+            glide: smooth::Glide::default(),
             scrolled: None,
             scrollbar_fade: None,
             blink_shown: true,
@@ -347,6 +355,7 @@ impl TerminalView {
                 view.fault.clone(),
                 Arc::clone(&view.placements),
             );
+            (self.lean, self.above) = (view.lean, view.above.clone());
             if fault != self.fault {
                 self.error = fault.clone();
                 self.fault = fault;
@@ -576,6 +585,7 @@ impl TerminalView {
             Ok(()) => {
                 self.error = None;
                 self.anchors = None;
+                self.glide.stop();
                 // Typing shows the cursor again.
                 self.blink_shown = true;
             }
@@ -638,7 +648,7 @@ impl TerminalView {
         let col = (f32::from(point.x - self.bounds.left()) / self.cell_width)
             .floor()
             .max(0.) as usize;
-        let row = (f32::from(point.y - self.bounds.top()) / self.line_height)
+        let row = (f32::from(point.y - self.bounds.top() - self.shift()) / self.line_height)
             .floor()
             .max(0.) as usize;
         let row = row.min(rows.saturating_sub(1));
@@ -818,7 +828,7 @@ impl TerminalView {
         }
     }
 
-    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Shift always scrolls the strip of panes. Otherwise the terminal
         // takes the wheel only while it has somewhere to scroll to (or a
         // program asked for it); with nothing to move, the strip gets it.
@@ -840,7 +850,7 @@ impl TerminalView {
         }
         cx.stop_propagation();
         // Wheel notches move the chosen rows each; touchpads move by pixels.
-        self.wheel_remainder -= match event.delta {
+        let moved = match event.delta {
             gpui::ScrollDelta::Lines(lines) => {
                 let speed = if event.modifiers.alt {
                     self.text.scroll_fast
@@ -851,6 +861,12 @@ impl TerminalView {
             }
             delta => f32::from(delta.pixel_delta(px(self.line_height)).y) / self.line_height,
         };
+        if self.text.smooth_scroll && !self.tracking() {
+            let notch = matches!(event.delta, gpui::ScrollDelta::Lines(_));
+            self.glide_by(-moved, notch, window, cx);
+            return;
+        }
+        self.wheel_remainder -= moved;
         let rows = self.wheel_remainder.trunc() as isize;
         self.wheel_remainder -= rows as f32;
         if rows == 0 {
@@ -925,6 +941,7 @@ impl TerminalView {
     /// Scroll the view through history; the mirror publishes the new frame.
     fn scroll_view(&mut self, rows: isize) {
         self.scrolled = Some(Instant::now());
+        self.glide.stop();
         self.client.run(move |mirror| {
             if let Some(engine) = mirror.engine_mut() {
                 engine.scroll_view(rows);

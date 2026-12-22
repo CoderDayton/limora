@@ -402,7 +402,7 @@ pub(crate) const TERMINAL_SIZE_KEY: &str = "terminal.font_size";
 pub(crate) const CATEGORIES: &[Category] = &[
     Category {
         name: "General",
-        blurb: "Startup, language, updates and when Limora asks before closing things.",
+        blurb: "Startup, updates and when Limora asks before closing things.",
         icon: icon::SETTINGS,
         groups: &[
             group(
@@ -436,32 +436,15 @@ pub(crate) const CATEGORIES: &[Category] = &[
                 ],
             ),
             group(
-                "Language & region",
+                "Region",
                 "",
-                &[
-                    select(
-                        "general.language",
-                        "Language",
-                        "Interface language.",
-                        "System",
-                        &[
-                            "System",
-                            "English",
-                            "Deutsch",
-                            "Español",
-                            "Français",
-                            "日本語",
-                            "Português",
-                        ],
-                    ),
-                    choice(
-                        "general.time",
-                        "Time format",
-                        "Session ages and agent logs.",
-                        "relative",
-                        &[("relative", "2h ago"), ("clock", "14:05"), ("both", "Both")],
-                    ),
-                ],
+                &[choice(
+                    "general.time",
+                    "Time format",
+                    "Session ages and agent logs.",
+                    "relative",
+                    &[("relative", "2h ago"), ("clock", "14:05"), ("both", "Both")],
+                )],
             ),
             group(
                 "Safety",
@@ -825,7 +808,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         1.,
                         "×",
                     ),
-                    toggle("terminal.smooth_scroll", "Smooth scrolling", "", true),
+                    toggle(
+                        "terminal.smooth_scroll",
+                        "Smooth scrolling",
+                        "Scrollback moves by pixels instead of whole lines.",
+                        true,
+                    ),
                     choice(
                         "terminal.scrollbar",
                         "Scrollbar",

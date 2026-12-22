@@ -24,6 +24,8 @@ The throughput and latency benchmark is an ignored test (3 s of test time in rel
 cargo test --release -p limora-core --test bench -- --ignored --nocapture
 ```
 
+Run `cgs licenses` after changing dependencies or bundled assets; it rewrites `assets/licenses.txt`, the notices behind the Licenses button.
+
 Run `cgs hooks-install` after cloning to install the Lefthook checks (fmt and clippy before commit, the test suite before push).
 
 ## What the tests cover

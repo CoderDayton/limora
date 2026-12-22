@@ -27,6 +27,8 @@ pub(crate) struct Prepared {
     /// Letter spacing is on, so every cell is shaped at its own origin.
     per_cell: bool,
     images: Vec<super::images::Shown>,
+    /// How far down everything is drawn while the view is between rows.
+    shift: Pixels,
 }
 
 fn single_char(text: &str) -> Option<char> {
@@ -225,6 +227,8 @@ struct Look {
 pub(crate) struct RowCache {
     look: Option<Look>,
     rows: Vec<Option<(Arc<Vec<Cell>>, RowPaint)>>,
+    /// The line above the screen, while the view is between rows.
+    above: Option<(Arc<Vec<Cell>>, RowPaint)>,
 }
 
 impl Prepared {
@@ -264,6 +268,7 @@ pub(crate) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Wi
         bold: FontWeight(view.text.bold),
         per_cell: view.text.spacing != 0.,
         images: view.images.shown.clone(),
+        shift: view.shift(),
     };
     let line_height = view.line_height;
     let Some(frame) = &view.frame else {
@@ -283,6 +288,7 @@ pub(crate) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Wi
     };
     if cache.look.as_ref() != Some(&look) {
         cache.rows.clear();
+        cache.above = None;
         cache.look = Some(look);
     }
     cache.rows.resize_with(frame.cells.len(), || None);
@@ -309,6 +315,17 @@ pub(crate) fn prepare(view: &TerminalView, cache: &mut RowCache, window: &mut Wi
                 cache.rows[row] = (!fresh).then(|| (cells.clone(), paint));
             }
         }
+    }
+    if let Some(cells) = view.above.as_ref().filter(|_| result.shift > px(0.)) {
+        let kept = cache
+            .above
+            .take()
+            .filter(|(kept, _)| Arc::ptr_eq(kept, cells));
+        let (_, paint) = cache.above.insert(kept.unwrap_or_else(|| {
+            let paint = prepare_row(view, &result, cells, usize::MAX, None, window);
+            (cells.clone(), paint)
+        }));
+        result.add_row(paint, -line_height);
     }
     find_highlights(view, frame, &mut result);
     link_underline(view, &mut result);
@@ -373,6 +390,7 @@ fn prepare_row(
         bold: base.bold,
         per_cell: base.per_cell,
         images: Vec::new(),
+        shift: px(0.),
     };
     let width = f32::from(view.bounds.size.width);
     let at = |col: usize| point(px(col as f32 * view.cell_width), px(0.));
@@ -602,20 +620,21 @@ fn cursor(view: &TerminalView, frame: &Frame, result: &mut Prepared, window: &mu
 }
 
 pub(crate) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Window, cx: &mut App) {
+    let origin = bounds.origin + point(px(0.), prepared.shift);
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         // The default background is left unpainted, so what is behind shows through.
         for mut quad in prepared.quads {
-            quad.bounds.origin += bounds.origin;
+            quad.bounds.origin += origin;
             window.paint_quad(quad);
         }
-        paint_images(bounds, &prepared.images, false, window);
+        paint_images(bounds, origin, &prepared.images, false, window);
         for (ch, mut cell, color) in prepared.glyphs {
-            cell.origin += bounds.origin;
+            cell.origin += origin;
             glyphs::paint(ch, cell, color, prepared.stroke, window);
         }
-        for (origin, line) in prepared.lines {
+        for (at, line) in prepared.lines {
             let _ = line.paint(
-                bounds.origin + origin,
+                origin + at,
                 px(prepared.line_height),
                 gpui::TextAlign::Left,
                 None,
@@ -623,20 +642,21 @@ pub(crate) fn draw(bounds: Bounds<Pixels>, prepared: Prepared, window: &mut Wind
                 cx,
             );
         }
-        paint_images(bounds, &prepared.images, true, window);
+        paint_images(bounds, origin, &prepared.images, true, window);
     });
 }
 
 /// Kitty images under the text, or over it.
 fn paint_images(
     bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
     images: &[super::images::Shown],
     above: bool,
     window: &mut Window,
 ) {
     for shown in images.iter().filter(|shown| shown.above == above) {
         let offset = |mut rect: Bounds<Pixels>| {
-            rect.origin += bounds.origin;
+            rect.origin += origin;
             rect
         };
         let _ = window.paint_image(

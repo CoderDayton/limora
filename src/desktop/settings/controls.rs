@@ -375,7 +375,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The buttons that do something now; the rest arrive with their features.
+    /// What each settings button does.
     fn run_settings_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             "advanced.open_file" => self.open_settings_file(cx),
@@ -386,6 +386,13 @@ impl Shell {
                 self.import_scheme("colors.import_yaml", Format::Yaml, window, cx)
             }
             "about.version" => self.check_updates_now("about.version", cx),
+            "about.licenses" => match super::licenses::write() {
+                Ok(path) => {
+                    self.close_dialog(window, cx);
+                    self.open_file(&path, None, None, None, window, cx);
+                }
+                Err(error) => self.error = Some(format!("Licenses not opened: {error:#}")),
+            },
             "advanced.reveal" => {
                 if let Some(folder) =
                     crate::desktop::settings::path().and_then(|path| path.parent().map(Into::into))

@@ -12,7 +12,7 @@ use crate::{
         Effect, Engine, Ground, Size,
         find::{Finder, Found, Search},
         status::Records,
-        surface::{Frame, Placement, Surface},
+        surface::{Cell, Frame, Placement, Surface},
     },
     worker::protocol::Request as WorkerRequest,
 };
@@ -98,6 +98,10 @@ pub struct View {
     /// Whether the view can scroll up, and down.
     pub scroll: (bool, bool),
     pub scrollbar: Option<ghostty_vt::terminal::Scrollbar>,
+    /// How far down the screen is drawn, as a part of a row (0 to 1), and
+    /// the line that shows above it then.
+    pub lean: f64,
+    pub above: Option<Arc<Vec<Cell>>>,
     /// Kitty images on screen, each with its pixels; empty unless asked for.
     pub placements: Arc<Vec<Placement>>,
     /// The last error of work run on the mirror.
@@ -122,11 +126,24 @@ impl Default for View {
             mouse_tracking: false,
             scroll: (false, false),
             scrollbar: None,
+            lean: 0.,
+            above: None,
             placements: Arc::default(),
             fault: None,
             find: None,
         }
     }
+}
+
+/// Where a view `lean` above row `offset` is after moving `rows` down, held
+/// to the scrollback, whose last top row is `last`.
+fn glide_to(offset: u64, lean: f64, rows: f64, last: u64) -> (u64, f64) {
+    let at = (offset as f64 - lean + rows).clamp(0., last as f64);
+    let whole = at.round();
+    if (at - whole).abs() < 1e-3 {
+        return (whole as u64, 0.);
+    }
+    (at.ceil() as u64, at.ceil() - at)
 }
 
 #[derive(Default)]
@@ -164,6 +181,11 @@ pub struct Mirror {
     fault: Option<String>,
     /// Something a view shows changed since the last publication.
     dirty: bool,
+    /// Only the lean changed: the captured screen still holds.
+    leaned: bool,
+    /// See [`View::lean`].
+    lean: f64,
+    above: Option<Arc<Vec<Cell>>>,
     /// The attachment changed: the surface and the view's settings start over.
     fresh: bool,
     images: bool,
@@ -181,10 +203,33 @@ impl Mirror {
         self.replica.engine.as_ref()
     }
 
-    /// The engine, for a change the next frame must show.
+    /// The engine, for a change the next frame must show. The view goes
+    /// back to whole rows.
     pub fn engine_mut(&mut self) -> Option<&mut Engine> {
         self.dirty = true;
+        self.lean = 0.;
         self.replica.engine.as_mut()
+    }
+
+    /// Scroll the view by a number of rows that need not be whole.
+    pub fn glide(&mut self, rows: f64) {
+        let Some(engine) = &mut self.replica.engine else {
+            return;
+        };
+        let Some(bar) = engine.scrollbar() else {
+            return;
+        };
+        let last = bar.total.saturating_sub(bar.len);
+        let (offset, lean) = glide_to(bar.offset, self.lean, rows, last);
+        if offset != bar.offset {
+            engine.scroll_view(offset as isize - bar.offset as isize);
+            self.dirty = true;
+        }
+        if lean != self.lean {
+            self.lean = lean;
+            self.leaned = true;
+            self.dirty |= self.above.is_none();
+        }
     }
 
     /// The engine with the mouse encoder that reports against it.
@@ -216,6 +261,7 @@ impl Mirror {
         if let (Some(search), Some(engine)) = (&mut self.search, &mut self.replica.engine) {
             search.refresh(engine);
             search.step(engine, older);
+            self.lean = 0.;
             self.dirty = true;
         }
     }
@@ -290,6 +336,7 @@ impl Mirror {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.fresh = true;
         self.dirty = true;
+        self.lean = 0.;
         self.touch_search();
     }
 
@@ -421,8 +468,21 @@ impl Mirror {
             if !effects.is_empty() {
                 self.shared.effects.lock().unwrap().extend(effects);
             }
-            match self.surface.capture(engine) {
-                Ok(frame) => self.frame = Some(Arc::new(frame)),
+            // A program may have taken over the screen, with no scrollback.
+            if !engine.can_scroll(-1) {
+                self.lean = 0.;
+            }
+            self.above = None;
+            let above = match self.lean > 0. {
+                true => self.surface.capture_above(engine),
+                false => Ok(None),
+            };
+            let captured = above.and_then(|above| Ok((above, self.surface.capture(engine)?)));
+            match captured {
+                Ok((above, frame)) => {
+                    self.above = above;
+                    self.frame = Some(Arc::new(frame));
+                }
                 Err(error) => self.fault = Some(format!("Render failed: {error:#}")),
             }
         }
@@ -443,9 +503,14 @@ impl Mirror {
             directory: engine.and_then(Engine::reported_directory),
             mouse_tracking: engine.is_some_and(|engine| engine.mouse_tracking().unwrap_or(false)),
             scroll: engine.map_or((false, false), |engine| {
-                (engine.can_scroll(-1), engine.can_scroll(1))
+                (
+                    engine.can_scroll(-1),
+                    engine.can_scroll(1) || self.lean > 0.,
+                )
             }),
             scrollbar: engine.and_then(Engine::scrollbar),
+            lean: self.lean,
+            above: self.above.clone(),
             placements,
             fault: self.fault.clone(),
             find: self
@@ -456,6 +521,22 @@ impl Mirror {
         };
         *self.shared.view.lock().unwrap() = Arc::new(view);
         self.dirty = false;
+        self.leaned = false;
+        (self.wake)();
+    }
+
+    /// Publish the last screen again at a new lean.
+    fn publish_lean(&mut self) {
+        self.version += 1;
+        {
+            let mut shared = self.shared.view.lock().unwrap();
+            let mut view = View::clone(&shared);
+            view.version = self.version;
+            view.lean = self.lean;
+            view.scroll.1 = self.lean > 0. || self.engine().is_some_and(|e| e.can_scroll(1));
+            *shared = Arc::new(view);
+        }
+        self.leaned = false;
         (self.wake)();
     }
 
@@ -515,6 +596,8 @@ impl Mirror {
             if self.dirty && (!streaming || published.elapsed() >= FRAME_INTERVAL) {
                 self.publish();
                 published = Instant::now();
+            } else if self.leaned && !self.dirty {
+                self.publish_lean();
             }
             if worked || streaming {
                 continue;
@@ -655,6 +738,9 @@ impl Client {
                     notice: "Connecting…".into(),
                     fault: None,
                     dirty: false,
+                    leaned: false,
+                    lean: 0.,
+                    above: None,
                     fresh: false,
                     images: false,
                     pixels: HashMap::new(),
@@ -774,5 +860,26 @@ impl Drop for Client {
     fn drop(&mut self) {
         // The mirror detaches on its own thread; nothing waits here.
         let _ = self.inbox.send(Message::Stop);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glide_to;
+
+    #[test]
+    fn gliding_stops_between_rows_and_at_both_ends() {
+        assert_eq!(glide_to(10, 0., -0.25, 10), (10, 0.25));
+        assert_eq!(glide_to(10, 0.25, -1., 10), (9, 0.25));
+        assert_eq!(glide_to(9, 0.25, 0.25, 10), (9, 0.));
+        assert_eq!(glide_to(9, 0.25, 9., 10), (10, 0.));
+        assert_eq!(glide_to(1, 0.5, -3., 10), (0, 0.));
+        assert_eq!(glide_to(0, 0., 2., 0), (0, 0.));
+        // Many small steps add up to whole rows.
+        let mut at = (10, 0.);
+        for _ in 0..30 {
+            at = glide_to(at.0, at.1, -0.1, 10);
+        }
+        assert_eq!(at, (7, 0.));
     }
 }
