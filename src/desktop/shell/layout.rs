@@ -224,6 +224,7 @@ impl Render for Shell {
                     || self.worktree_menu.is_some()
                     || self.file_menu.is_some()
                     || self.git_panel.menu.is_some()
+                    || self.pulls.menu.is_some()
                     || self.new_tab_menu
                     || self.usage_open
                     || self.server_open
@@ -243,6 +244,12 @@ impl Render for Shell {
             .when_some(self.git_panel.menu.clone(), |shell, open| {
                 shell.child(
                     deferred(menu_at(open.at).child(self.git_menu_popup(&open, cx)))
+                        .with_priority(2),
+                )
+            })
+            .when_some(self.pulls.menu.clone(), |shell, open| {
+                shell.child(
+                    deferred(menu_at(open.at).child(self.pull_menu_popup(&open, cx)))
                         .with_priority(2),
                 )
             })

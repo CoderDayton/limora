@@ -6,7 +6,7 @@ pub(crate) mod downloads;
 mod element;
 mod find;
 mod formatter;
-mod hover;
+pub(crate) mod hover;
 mod input;
 mod language_server;
 mod navigate;

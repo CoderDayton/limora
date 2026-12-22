@@ -15,6 +15,7 @@ const THUMB_MIN: f32 = 24.;
 #[derive(Clone, Copy)]
 pub(crate) enum Scroller {
     History,
+    Pulls,
     Files,
     /// Changes and file search results.
     List,
@@ -66,8 +67,11 @@ impl Shell {
             }
         };
         match of {
-            Scroller::History => {
-                let list = &self.git_panel.history;
+            Scroller::History | Scroller::Pulls => {
+                let list = match of {
+                    Scroller::Pulls => self.pull_list(),
+                    _ => &self.git_panel.history,
+                };
                 let bounds = list.viewport_bounds();
                 Extent {
                     scroll: -f32::from(list.scroll_px_offset_for_scrollbar().y),
@@ -85,6 +89,7 @@ impl Shell {
         let to = point(px(0.), px(-scroll));
         match of {
             Scroller::History => self.git_panel.history.set_offset_from_scrollbar(to),
+            Scroller::Pulls => self.pull_list().set_offset_from_scrollbar(to),
             Scroller::Files => {
                 self.files_scroll.0.borrow().base_handle.set_offset(to);
                 self.persist_soon(cx);

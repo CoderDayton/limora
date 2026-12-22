@@ -11,6 +11,10 @@ use super::{
     },
     wrap::{WRAP_MAX_BYTES, WrapMap, line_source},
 };
+
+/// Left of the text when there are no line numbers.
+const PLAIN_PAD: f32 = 12.;
+
 #[derive(Clone)]
 pub(crate) struct RowLayout {
     pub row: usize,
@@ -193,7 +197,11 @@ impl Element for EditorElement {
             let height = editor.options.line_height;
             let count = editor.text().len_lines(LineType::LF);
             let viewport = f32::from(bounds.size.height);
-            let gutter = (count.max(1).ilog10() + 1) as f32 * editor.options.font_size * 0.65 + 24.;
+            let gutter = if editor.options.gutter {
+                (count.max(1).ilog10() + 1) as f32 * editor.options.font_size * 0.65 + 24.
+            } else {
+                PLAIN_PAD
+            };
             let style = window.text_style();
             let font = style.font();
             let font_size = px(editor.options.font_size);
@@ -380,6 +388,7 @@ impl Element for EditorElement {
         let focused = focus.is_focused(window);
         let caret_on = editor.caret_on;
         let show_whitespace = editor.options.show_whitespace;
+        let gutter = editor.options.gutter;
         let font_size = editor.options.font_size;
         let matches = editor.matches.clone();
         let diagnostic_index = editor.diagnostics.clone();
@@ -399,13 +408,15 @@ impl Element for EditorElement {
         );
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, theme.background));
-            window.paint_quad(fill(
-                Bounds::new(
-                    bounds.origin,
-                    size(px(prepaint.gutter - 6.), bounds.size.height),
-                ),
-                theme.gutter,
-            ));
+            if gutter {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        bounds.origin,
+                        size(px(prepaint.gutter - 6.), bounds.size.height),
+                    ),
+                    theme.gutter,
+                ));
+            }
             for row in &prepaint.rows {
                 if row.holds(selections[0].head) {
                     window.paint_quad(fill(
@@ -419,6 +430,9 @@ impl Element for EditorElement {
                         ),
                         theme.active_line,
                     ));
+                }
+                if !gutter {
+                    continue;
                 }
                 let num_origin = point(
                     bounds.left() + px(prepaint.gutter - 16.) - row.number.width,

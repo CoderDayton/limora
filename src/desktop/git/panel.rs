@@ -262,7 +262,7 @@ impl Shell {
         }
     }
 
-    fn git_failed(&mut self, error: String, cx: &mut Context<Self>) {
+    pub(crate) fn git_failed(&mut self, error: String, cx: &mut Context<Self>) {
         self.git_panel.error = Some(error.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ERROR_SHOWN).await;

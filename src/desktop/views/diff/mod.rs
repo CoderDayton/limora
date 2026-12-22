@@ -429,6 +429,9 @@ impl DiffView {
                     Some(commit) => {
                         format!("{count} changed {} in {}", plural(count), commit.short)
                     }
+                    None if matches!(self.source, Source::Range { .. }) => {
+                        format!("{count} changed {}", plural(count))
+                    }
                     None => format!("{count} uncommitted {}", plural(count)),
                 }
             }
@@ -678,6 +681,8 @@ impl DiffView {
                 commit.summary.clone(),
                 format!("{} · {}", commit.short, commit.author),
             ),
+            // The view around it says what it is.
+            None if matches!(self.source, Source::Range { .. }) => return None,
             None => ("Uncommitted changes".to_owned(), String::new()),
         };
         Some(
@@ -1128,11 +1133,14 @@ pub(crate) fn parse_key(key: &str) -> Option<(&Path, Source)> {
     let rest = key.strip_prefix(KEY)?;
     let (rev, cwd) = rest.split_once(':')?;
     let cwd = Path::new(cwd);
-    let source = match rev {
-        UNCOMMITTED => Source::Uncommitted,
-        id if !id.is_empty() && id.chars().all(|ch| ch.is_ascii_hexdigit()) => {
-            Source::Commit(id.to_owned())
-        }
+    let is_id = |id: &str| !id.is_empty() && id.chars().all(|ch| ch.is_ascii_hexdigit());
+    let source = match (rev, rev.split_once("..")) {
+        (UNCOMMITTED, _) => Source::Uncommitted,
+        (_, Some((base, head))) if is_id(base) && is_id(head) => Source::Range {
+            base: base.to_owned(),
+            head: head.to_owned(),
+        },
+        (id, None) if is_id(id) => Source::Commit(id.to_owned()),
         _ => return None,
     };
     cwd.is_absolute().then_some((cwd, source))
@@ -1143,6 +1151,7 @@ pub(crate) fn key(cwd: &Path, source: &Source) -> String {
     let rev = match source {
         Source::Uncommitted => UNCOMMITTED,
         Source::Commit(id) => id,
+        Source::Range { base, head } => &format!("{base}..{head}"),
     };
     format!("{KEY}{rev}:{}", cwd.display())
 }
@@ -1157,11 +1166,16 @@ mod tests {
     #[test]
     fn keys_round_trip_and_reject_what_is_not_a_diff() {
         let cwd = Path::new("/home/me/a:b");
-        for source in [Source::Uncommitted, Source::Commit("abc123".into())] {
+        let range = Source::Range {
+            base: "abc123".into(),
+            head: "def456".into(),
+        };
+        for source in [Source::Uncommitted, Source::Commit("abc123".into()), range] {
             assert_eq!(parse_key(&key(cwd, &source)), Some((cwd, source)));
         }
         assert_eq!(parse_key("file:/a"), None);
         assert_eq!(parse_key("diff:zz:/a"), None);
+        assert_eq!(parse_key("diff:abc..:/a"), None);
         assert_eq!(parse_key("diff:worktree:rel"), None);
     }
 }

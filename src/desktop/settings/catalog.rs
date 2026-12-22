@@ -1100,6 +1100,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                             ("files", "Files"),
                             ("changes", "Changes"),
                             ("history", "History"),
+                            ("pulls", "Pull requests"),
                         ],
                     ),
                 ],

@@ -72,6 +72,11 @@ impl Blocks {
                 .into_iter()
                 .map(|(range, mark)| (range.start + offset..range.end + offset, mark)),
         );
+        text.links.extend(
+            more.links
+                .into_iter()
+                .map(|(range, url)| (range.start + offset..range.end + offset, url)),
+        );
         true
     }
 
@@ -271,6 +276,7 @@ impl InlineParser {
             return;
         };
         let label = inline(&self.collect(self.index + 1..end));
+        let start = self.out.text.len();
         for (range, inner) in label.marks {
             let mark = Mark {
                 link: true,
@@ -280,6 +286,10 @@ impl InlineParser {
             };
             self.emit(&label.text[range], mark);
         }
+        let shown = start..self.out.text.len();
+        self.out
+            .links
+            .push((shown, self.collect(end + 2..close).trim().to_owned()));
         self.index = close + 1;
     }
 

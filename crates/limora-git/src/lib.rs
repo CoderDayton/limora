@@ -6,6 +6,7 @@ mod delta;
 pub mod diff;
 mod filter;
 pub mod log;
+pub mod pull;
 pub mod repo;
 pub mod status;
 pub mod summary;

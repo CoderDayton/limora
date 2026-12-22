@@ -2,7 +2,7 @@ mod markdown;
 mod render;
 mod track;
 
-pub use render::{Look, panel};
+pub use render::{Look, panel, prose};
 pub(crate) use track::Tracker;
 
 pub type Docs = Vec<Block>;
@@ -29,6 +29,8 @@ pub enum Block {
 pub struct Inline {
     pub text: String,
     pub marks: Vec<(Range<usize>, Mark)>,
+    /// Where each link in the text goes.
+    pub links: Vec<(Range<usize>, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +69,7 @@ impl Inline {
         Self {
             text: text.to_owned(),
             marks: vec![(0..text.len(), Mark::default())],
+            links: Vec::new(),
         }
     }
 }

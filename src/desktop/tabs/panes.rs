@@ -18,7 +18,7 @@ use crate::desktop::{
             token::{self, Tone},
         },
     },
-    views::diff,
+    views::{diff, pull},
     workspace::State,
 };
 use gpui::{
@@ -692,7 +692,9 @@ impl Shell {
                     (Some(session), _) => places(&session.cwd),
                     (None, Some(file)) => file.parent().map(places).unwrap_or_default(),
                     (None, None) => diff::parse_key(selector)
-                        .map(|(cwd, _)| places(cwd))
+                        .map(|(cwd, _)| cwd)
+                        .or_else(|| pull::parse_key(selector).map(|(cwd, _)| cwd))
+                        .map(places)
                         .unwrap_or_default(),
                 };
                 head.child(sized_path(folder, token::text_muted().opacity(0.75)))
@@ -819,7 +821,12 @@ impl Shell {
             return match source {
                 Source::Uncommitted => "Uncommitted diff".to_owned(),
                 Source::Commit(id) => format!("Diff {}", &id[..id.len().min(7)]),
+                Source::Range { head, .. } => format!("Diff {}", &head[..head.len().min(7)]),
             };
+        }
+        if let Some((_, number)) = pull::parse_key(selector) {
+            let known = self.titles.get(selector).cloned();
+            return known.unwrap_or_else(|| format!("Pull request #{number}"));
         }
         match self.snapshot.session(selector) {
             Some((_, session)) => self.tab_label(session),

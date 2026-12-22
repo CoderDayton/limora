@@ -157,6 +157,8 @@ pub(super) enum FilesView {
     /// The files git reports as changed.
     Changes,
     History,
+    /// The pull requests of the folder's repository on GitHub.
+    Pulls,
 }
 
 impl Shell {
@@ -218,6 +220,7 @@ impl Shell {
         let rows: Vec<AnyElement> = match view {
             FilesView::Changes => self.change_rows(cx),
             FilesView::History => vec![self.commit_list(cx)],
+            FilesView::Pulls => vec![self.pull_panel(cx)],
             FilesView::Files if searching => self.find_results(cx),
             FilesView::Files => Vec::new(),
         };
@@ -262,9 +265,9 @@ impl Shell {
                     .min_h_0()
                     .pt(zpx(space::S6))
                     .when(tree, |list| self.tree_drop_area(list, cx))
-                    // History scrolls itself, drawing only what is on screen.
+                    // These scroll themselves, drawing only what is on screen.
                     .map(|list| match view {
-                        FilesView::History => list.children(rows),
+                        FilesView::History | FilesView::Pulls => list.children(rows),
                         _ if !tree => list.child(
                             div()
                                 .relative()
@@ -303,6 +306,9 @@ impl Shell {
                     }),
             )
             .when(!tree && !searching, |body| body.children(self.git_note(cx)))
+            .when(view == FilesView::Pulls, |body| {
+                body.children(self.pulls_note(cx))
+            })
             .when(view == FilesView::Changes, |body| {
                 body.children(self.commit_box(window, cx))
             });
@@ -366,6 +372,10 @@ impl Shell {
             .when(
                 view == FilesView::History && self.history_search,
                 |heading| heading.child(field().child(self.history_box(cx))),
+            )
+            .when(
+                view == FilesView::Pulls && self.pulls.listed_here(),
+                |heading| heading.child(field().child(self.pulls_box(cx))),
             )
     }
 
@@ -435,6 +445,10 @@ impl Shell {
         } else {
             self.git_more_items(cx)
         };
+        let pull_items = match self.files_view {
+            FilesView::Pulls => self.pulls_more_items(cx),
+            _ => Vec::new(),
+        };
         let item =
             |id: &'static str, glyph_path: &'static str, text: &'static str, action: MenuAction| {
                 menu_item(id, glyph_path, text, false).on_click(cx.listener(
@@ -473,6 +487,7 @@ impl Shell {
                         }
                     }),
                 )),
+                FilesView::Pulls => menu.children(pull_items),
                 _ => menu.child(item(
                     "files-menu-reload",
                     icon::REFRESH,
@@ -561,6 +576,13 @@ impl Shell {
                 "History",
                 0,
                 FilesView::History,
+            ),
+            (
+                "pulls-tab",
+                icon::PULL,
+                "PRs",
+                self.pulls.open(),
+                FilesView::Pulls,
             ),
         ];
         let names = tabs.map(|tab| text_width(tab.2, theme::look::font(), TAB_TEXT, window));
@@ -654,13 +676,19 @@ impl Shell {
                         .ml(zpx(TAB_GAP))
                         .font_family(theme::MONO)
                         .text_size(zpx(TAB_COUNT))
-                        .text_color(Tone::Warm.solid())
+                        .text_color(match view {
+                            FilesView::Changes => Tone::Warm.solid(),
+                            _ => token::text_muted(),
+                        })
                         .child(count_text(count)),
                 )
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.files_view = view;
                 this.refresh(cx);
+                if view == FilesView::Pulls {
+                    this.refresh_pulls(false, cx);
+                }
                 cx.notify();
             }));
         let tab = if named { tab } else { tip(tab, text) };

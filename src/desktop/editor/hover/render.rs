@@ -1,9 +1,9 @@
 use super::{Block, CodeLine, Inline, Mark, Problem};
 use crate::desktop::editor::{EditorOptions, EditorTheme, token_font};
 use gpui::{
-    AnyElement, Div, Font, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
-    TextRun, div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, Font, FontStyle, FontWeight, Hsla, InteractiveElement, InteractiveText,
+    IntoElement, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledText, TextRun, div, prelude::FluentBuilder as _, px,
 };
 
 const DESIGN_FONT_SIZE: f32 = 17.;
@@ -171,6 +171,74 @@ pub fn panel(problems: &[Problem], docs: Option<&[Block]>, look: &Look) -> State
         )
 }
 
+/// `text` with its web links opening on a click; `at` tells it from the others.
+fn linked(at: usize, inline: &Inline, text: StyledText) -> AnyElement {
+    let links = inline.links.iter();
+    let (ranges, urls): (Vec<_>, Vec<_>) = links
+        .filter(|(_, url)| url.starts_with("https://") || url.starts_with("http://"))
+        .cloned()
+        .unzip();
+    if urls.is_empty() {
+        return text.into_any_element();
+    }
+    InteractiveText::new(("prose", at), text)
+        .on_click(ranges, move |link, _, cx| cx.open_url(&urls[link]))
+        .into_any_element()
+}
+
+/// Blocks as running text on a page, without the hover's bands and padding.
+/// Its parent needs an id, so links in two texts are not taken for one.
+pub fn prose(blocks: &[Block], look: &Look) -> Div {
+    let mut after_item = false;
+    let parts: Vec<AnyElement> = blocks
+        .iter()
+        .enumerate()
+        .map(|(at, block)| {
+            let previous = std::mem::replace(&mut after_item, matches!(block, Block::Item { .. }));
+            match block {
+                Block::Code(lines) => div()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .px(look.space(12.))
+                    .py(look.space(9.))
+                    .rounded(look.space(8. * crate::desktop::ui::theme::look::corners()))
+                    .bg(look.theme.code_background)
+                    .line_height(look.text_size() * CODE_LINE_HEIGHT)
+                    .children(lines.iter().map(|line| look.code_line(line)))
+                    .into_any_element(),
+                Block::Rule => look.rule(),
+                Block::Heading(text) => div()
+                    .child(linked(
+                        at,
+                        text,
+                        look.prose(text, look.theme.foreground, true),
+                    ))
+                    .into_any_element(),
+                Block::Paragraph(text) => div()
+                    .child(linked(
+                        at,
+                        text,
+                        look.prose(text, look.theme.popup_text, false),
+                    ))
+                    .into_any_element(),
+                Block::Item { marker, text } => {
+                    let styled = look.prose(text, look.theme.popup_text, false);
+                    item(marker, linked(at, text, styled), previous, look)
+                }
+            }
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(look.space(10.))
+        .font_family(look.theme.popup_font.clone())
+        .text_size(look.text_size())
+        .line_height(look.text_size() * PROSE_LINE_HEIGHT)
+        .children(parts)
+}
+
 fn sections(blocks: &[Block], look: &Look) -> Vec<AnyElement> {
     let mut sections = Sections {
         look,
@@ -195,7 +263,10 @@ fn sections(blocks: &[Block], look: &Look) -> Vec<AnyElement> {
                     .into_any_element(),
             ),
             Block::Item { marker, text } => {
-                sections.prose.push(item(marker, text, after_item, look))
+                let text = look.prose(text, look.theme.popup_text, false);
+                sections
+                    .prose
+                    .push(item(marker, text.into_any_element(), after_item, look))
             }
         }
     }
@@ -249,7 +320,7 @@ impl Sections<'_, '_> {
     }
 }
 
-fn item(marker: &str, text: &Inline, after_item: bool, look: &Look) -> AnyElement {
+fn item(marker: &str, text: AnyElement, after_item: bool, look: &Look) -> AnyElement {
     div()
         .flex()
         .gap(look.space(8.))
@@ -260,12 +331,7 @@ fn item(marker: &str, text: &Inline, after_item: bool, look: &Look) -> AnyElemen
                 .text_color(look.theme.muted)
                 .child(marker.to_owned()),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(look.prose(text, look.theme.popup_text, false)),
-        )
+        .child(div().flex_1().min_w_0().child(text))
         .into_any_element()
 }
 

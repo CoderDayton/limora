@@ -22,6 +22,8 @@ pub enum Source {
     Uncommitted,
     /// A commit against its first parent, by full id.
     Commit(String),
+    /// One commit against another, by full ids.
+    Range { base: String, head: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,6 +136,19 @@ pub fn read(cwd: &Path, source: &Source, ignore_whitespace: bool) -> Result<Chan
             let mut deltas = delta::join(&old, &new, false);
             delta::pair(&mut deltas, &pairs);
             (deltas, Some(info))
+        }
+        Source::Range { base, head } => {
+            let tree = |id: &str| {
+                let oid = ObjectId::from_hex(id.as_bytes()).map_err(text)?;
+                repo.find_commit(oid).map_err(text)?.tree().map_err(text)
+            };
+            let (base, head) = (tree(base)?, tree(head)?);
+            let pairs = delta::tree_renames(&repo, Some(&base), head.id);
+            let old = delta::tree(&repo, Some(base.id))?;
+            let new = delta::tree(&repo, Some(head.id))?;
+            let mut deltas = delta::join(&old, &new, false);
+            delta::pair(&mut deltas, &pairs);
+            (deltas, None)
         }
     };
     let count = deltas.len();

@@ -60,6 +60,7 @@ pub(crate) enum Dialog {
     RemoveWorktree,
     DeleteFile(PathBuf),
     Git(git::panel::GitAsk),
+    Pull(git::pulls::PullAsk),
 }
 
 /// What an inline rename edits.
@@ -202,6 +203,7 @@ pub(super) struct Shell {
     pub(crate) _history_changes: Subscription,
     pub(crate) history_search: bool,
     pub(crate) git_panel: git::panel::GitPanel,
+    pub(crate) pulls: git::pulls::PullPanel,
     /// The tab whose right-click menu is open.
     pub(crate) tab_menu: Option<tabs::menu::TabMenu>,
     /// The session whose right-click menu is open.
@@ -440,6 +442,7 @@ impl Shell {
             _history_changes: history_changes,
             history_search: false,
             git_panel: git::panel::GitPanel::new(window, cx),
+            pulls: git::pulls::PullPanel::new(window, cx),
             tab_menu: None,
             session_menu: None,
             worktree_menu: None,
@@ -451,6 +454,7 @@ impl Shell {
             files_view: match settings.text("files.tab").as_str() {
                 "changes" => files::FilesView::Changes,
                 "history" => files::FilesView::History,
+                "pulls" => files::FilesView::Pulls,
                 _ => files::FilesView::default(),
             },
             find: files::search::Find::default(),
@@ -519,6 +523,7 @@ impl Shell {
         }
         shell.listen(window, cx);
         shell.listen_for_changes(cx);
+        shell.watch_pulls(cx);
         shell.poll_usage(cx);
         // Closed on a file or diff of this space: open there, not on the session.
         if let Some(pane) = document {

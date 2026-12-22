@@ -550,6 +550,21 @@ pub mod icon {
     pub const KEYBOARD: &str = "lucide/keyboard.svg";
     pub const GLOBE: &str = "lucide/globe.svg";
     pub const CODE: &str = "lucide/code.svg";
+    pub const PULL: &str = "lucide/git-pull-request.svg";
+    pub const PULL_DRAFT: &str = "lucide/git-pull-request-draft.svg";
+    pub const PULL_CLOSED: &str = "lucide/git-pull-request-closed.svg";
+    pub const PULL_NEW: &str = "lucide/git-pull-request-create.svg";
+    pub const MERGE: &str = "lucide/git-merge.svg";
+    pub const CHECK: &str = "lucide/check.svg";
+    pub const PASSED: &str = "lucide/circle-check.svg";
+    pub const FAILED: &str = "lucide/circle-x.svg";
+    pub const RUNNING: &str = "lucide/circle-dot.svg";
+    pub const SKIPPED: &str = "lucide/circle-slash.svg";
+    pub const WAITING: &str = "lucide/clock.svg";
+    pub const CHECKS: &str = "lucide/list-checks.svg";
+    pub const DIFF: &str = "lucide/file-diff.svg";
+    pub const COMMENT: &str = "lucide/message-square.svg";
+    pub const PERSON: &str = "lucide/user-round.svg";
 }
 
 #[cfg(test)]
@@ -598,6 +613,21 @@ mod tests {
             icon::FILE_ADD,
             icon::FOLDER_ADD,
             icon::DUPLICATE,
+            icon::PULL,
+            icon::PULL_DRAFT,
+            icon::PULL_CLOSED,
+            icon::PULL_NEW,
+            icon::MERGE,
+            icon::CHECK,
+            icon::PASSED,
+            icon::FAILED,
+            icon::RUNNING,
+            icon::SKIPPED,
+            icon::WAITING,
+            icon::CHECKS,
+            icon::DIFF,
+            icon::COMMENT,
+            icon::PERSON,
         ];
         for path in named {
             let found = crate::desktop::ui::icons::Assets

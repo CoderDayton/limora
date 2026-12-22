@@ -3,7 +3,10 @@
 //! the tab belongs to the space being shown.
 use super::open;
 use crate::desktop::{
-    git::diff::Source,
+    git::{
+        diff::Source,
+        pulls::{PullAsk, Target},
+    },
     settings::Settings,
     shell::{Dialog, Shell},
     tabs::Mode,
@@ -17,6 +20,7 @@ use crate::desktop::{
         diff::{self, DiffView},
         file::{Dirtied, FileView, Place},
         image::{ImageView, is_image},
+        pull::{self, PullEvent, PullView},
     },
 };
 use gpui::{
@@ -49,9 +53,9 @@ fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Whether a pane key names a file or a diff rather than a session.
+/// Whether a pane key names a file, diff or pull request, not a session.
 pub(crate) fn is_document(key: &str) -> bool {
-    file_path(key).is_some() || diff::parse_key(key).is_some()
+    file_path(key).is_some() || diff::parse_key(key).is_some() || pull::parse_key(key).is_some()
 }
 
 /// Whether a pane is one a space reopens on: a session. A window starts on
@@ -72,6 +76,7 @@ pub(crate) enum Doc {
     File(Entity<FileView>),
     Diff(Entity<DiffView>),
     Image(Entity<ImageView>),
+    Pull(Entity<PullView>),
 }
 
 impl Doc {
@@ -80,13 +85,14 @@ impl Doc {
             Doc::File(view) => view.clone().into(),
             Doc::Diff(view) => view.clone().into(),
             Doc::Image(view) => view.clone().into(),
+            Doc::Pull(view) => view.clone().into(),
         }
     }
 
     pub(crate) fn file(&self) -> Option<&Entity<FileView>> {
         match self {
             Doc::File(view) => Some(view),
-            Doc::Diff(_) | Doc::Image(_) => None,
+            Doc::Diff(_) | Doc::Image(_) | Doc::Pull(_) => None,
         }
     }
 
@@ -94,16 +100,16 @@ impl Doc {
         match self {
             Doc::File(view) => view.read(cx).editor()?.read(cx).picture(),
             Doc::Diff(view) => view.read(cx).picture(),
-            Doc::Image(_) => None,
+            Doc::Image(_) | Doc::Pull(_) => None,
         }
     }
 
-    /// Where the tab is now: caret and scroll. An image has none.
+    /// Where the tab is now: caret and scroll, if it keeps one.
     pub(crate) fn place(&self, cx: &App) -> Option<Place> {
         match self {
             Doc::File(view) => view.read(cx).place(cx),
             Doc::Diff(view) => Some(view.read(cx).place()),
-            Doc::Image(_) => None,
+            Doc::Image(_) | Doc::Pull(_) => None,
         }
     }
 
@@ -117,6 +123,7 @@ impl Doc {
             Doc::File(view) => view.read(cx).focused(window, cx),
             Doc::Diff(view) => view.read(cx).focused(window, cx),
             Doc::Image(view) => view.read(cx).focused(window, cx),
+            Doc::Pull(view) => view.read(cx).focused(window, cx),
         }
     }
 
@@ -128,6 +135,7 @@ impl Doc {
                 window.focus(&focus, cx);
             }
             Doc::Image(view) => view.update(cx, |view, cx| view.focus(window, cx)),
+            Doc::Pull(view) => view.update(cx, |view, cx| view.focus(window, cx)),
         }
     }
 
@@ -136,6 +144,7 @@ impl Doc {
             Doc::File(view) => view.update(cx, |view, cx| view.restyle(settings, window, cx)),
             Doc::Diff(view) => view.update(cx, |view, cx| view.restyle(settings, cx)),
             Doc::Image(_) => {}
+            Doc::Pull(view) => view.update(cx, |view, cx| view.restyle(settings, cx)),
         }
     }
 }
@@ -186,6 +195,15 @@ impl Shell {
             });
             let commands = self.follow_commands(key, &view, window, cx);
             (Doc::File(view), vec![commands, dirtied, opens])
+        } else if let Some((cwd, number)) = pull::parse_key(key) {
+            let (cwd, client) = (cwd.to_owned(), self.pulls.client.clone());
+            let view = cx.new(|cx| PullView::new(cwd, number, client, &self.settings, cx));
+            let opens = cx.subscribe_in(&view, window, |this, _, link: &OpenFile, window, cx| {
+                this.edit_file(link.clone(), window, cx)
+            });
+            let asks = cx.subscribe_in(&view, window, Self::pull_event);
+            let commands = self.follow_commands(key, &view, window, cx);
+            (Doc::Pull(view), vec![commands, opens, asks])
         } else {
             let (cwd, source) = diff::parse_key(key)?;
             let cwd = cwd.to_owned();
@@ -292,6 +310,73 @@ impl Shell {
                     view.reveal(path, cx);
                 }
             });
+        }
+    }
+
+    /// Open a pull request of the folder shown in a tab, or the tab that has
+    /// it, read again.
+    pub(crate) fn open_pull(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cwd) = self.cwd() else {
+            return;
+        };
+        let key = pull::key(&cwd, number);
+        let existed = self.editors.contains_key(&key);
+        self.open_document(key.clone(), window, cx);
+        if existed && let Some(Doc::Pull(view)) = self.editors.get(&key).map(|tab| &tab.view) {
+            view.update(cx, |view, cx| view.reload(cx));
+        }
+    }
+
+    /// Do what a pull request's tab asks for.
+    fn pull_event(
+        &mut self,
+        view: &Entity<PullView>,
+        event: &PullEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slug = view.read(cx).slug().cloned();
+        let target = |pull: &crate::desktop::git::pulls::data::Pull| {
+            let pull = pull.clone();
+            slug.clone().map(|slug| Target { slug, pull })
+        };
+        match event {
+            PullEvent::Run(pull, op) => {
+                if let Some(target) = target(pull) {
+                    self.run_pull(target, op.clone(), cx);
+                }
+            }
+            PullEvent::Merge(pull, repo) => {
+                if let Some(target) = target(pull) {
+                    let ask = PullAsk::Merge(Box::new((target, repo.clone())));
+                    self.ask_pull(ask, window, cx);
+                }
+            }
+            PullEvent::Close(pull) => {
+                if let Some(target) = target(pull) {
+                    self.ask_pull(PullAsk::Close(Box::new(target)), window, cx);
+                }
+            }
+            PullEvent::Checkout(pull) => {
+                let cwd = view.read(cx).folder().to_owned();
+                self.checkout_pull(&cwd, pull, cx);
+            }
+            PullEvent::Commit(id) => {
+                let key = diff::key(view.read(cx).folder(), &Source::Commit(id.clone()));
+                self.open_document(key, window, cx);
+            }
+            PullEvent::Named => {
+                let (key, title) = (view.read(cx).key(), view.read(cx).title().to_string());
+                self.titles.insert(key, title);
+                cx.notify();
+            }
+            PullEvent::SignIn => {
+                self.files = true;
+                self.files_view = super::FilesView::Pulls;
+                self.refresh_pulls(false, cx);
+                cx.notify();
+            }
+            PullEvent::SignedOut => self.find_login(cx),
         }
     }
 

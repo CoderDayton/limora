@@ -228,7 +228,7 @@ impl Shell {
         out
     }
 
-    fn refs_for(&self, cwd: &Path) -> Option<u64> {
+    pub(crate) fn refs_for(&self, cwd: &Path) -> Option<u64> {
         self.reads
             .watches
             .values()
@@ -281,6 +281,7 @@ impl Shell {
                 }
                 this.apply_read(snapshot);
                 this.watch_roots(roots, cx);
+                this.follow_pulls(cx);
                 cx.notify();
                 if std::mem::take(&mut this.reads.again) {
                     this.read_soon(cx);

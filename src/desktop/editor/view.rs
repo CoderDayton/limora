@@ -65,6 +65,8 @@ pub struct EditorOptions {
     pub minimap: bool,
     /// Wrap long lines at the editor's width.
     pub word_wrap: bool,
+    /// Line numbers beside the text; without them it is a plain text box.
+    pub gutter: bool,
     pub assist: Assist,
 }
 
@@ -105,6 +107,7 @@ impl Default for EditorOptions {
             blink: false,
             minimap: true,
             word_wrap: false,
+            gutter: true,
             assist: Assist::default(),
         }
     }

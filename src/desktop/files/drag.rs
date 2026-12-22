@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 /// A file or folder picked up from the Files panel. A changed file in the
 /// Changes list carries the pane key of its diff, which a drop beside a
-/// pane opens instead of the file.
+/// pane opens instead of the file. A commit or pull request also carries the
+/// text it types, its id or address, and its title.
 #[derive(Clone)]
 pub(crate) struct DraggedFile {
     pub(crate) path: PathBuf,
@@ -56,13 +57,21 @@ impl Render for DraggedFile {
             .font_family(theme::look::font())
             .text_size(zpx(size::BODY))
             .text_color(token::text())
-            .child(if self.commit.is_some() {
-                glyph(icon::HISTORY, size::ICON, Tone::Accent.solid())
-            } else if self.directory {
-                glyph(icon::FOLDER, size::ICON, token::text_muted())
-            } else {
-                crate::desktop::ui::components::file_glyph(&self.path, size::ICON, false)
-            })
+            .child(
+                if self
+                    .diff
+                    .as_deref()
+                    .is_some_and(|key| crate::desktop::views::pull::parse_key(key).is_some())
+                {
+                    glyph(icon::PULL, size::ICON, Tone::Accent.solid())
+                } else if self.commit.is_some() {
+                    glyph(icon::HISTORY, size::ICON, Tone::Accent.solid())
+                } else if self.directory {
+                    glyph(icon::FOLDER, size::ICON, token::text_muted())
+                } else {
+                    crate::desktop::ui::components::file_glyph(&self.path, size::ICON, false)
+                },
+            )
             .child(div().min_w_0().truncate().child(name))
     }
 }

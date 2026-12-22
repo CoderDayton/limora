@@ -212,6 +212,7 @@ pub(crate) fn prune(state: &mut State, root: &Path, keep: &str) {
             || recorded(root, pane)
             || crate::desktop::files::tabs::file_path(pane).is_some_and(Path::is_file)
             || crate::desktop::views::diff::parse_key(pane).is_some_and(|(cwd, _)| cwd.is_dir())
+            || crate::desktop::views::pull::parse_key(pane).is_some_and(|(cwd, _)| cwd.is_dir())
     };
     state.tabs.retain(Tab::sound);
     state.tabs.retain_mut(|tab| tab.retain(exists));

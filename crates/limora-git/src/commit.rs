@@ -2,7 +2,7 @@
 use crate::{Error, cli, worktree::check_branch};
 use std::path::Path;
 
-fn checked(id: &str) -> Result<&str, Error> {
+pub(crate) fn checked(id: &str) -> Result<&str, Error> {
     if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(id)
     } else {
