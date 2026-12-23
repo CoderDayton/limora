@@ -1,17 +1,16 @@
 //! The Pull requests tab: this branch's own on a card, then the list.
 use super::{
-    Access, PullAsk, PullMenu, Target, can_merge, checks_text,
+    PullAsk, PullMenu, Target, can_merge, checks_text,
     data::{Checks, Decision, Filter, Listing, Op, Outcome, Pull, Status},
-    github::Origin,
 };
 use crate::desktop::{
     files::{drag::DraggedFile, line_totals, scrollbar::Scroller},
+    github::{Access, Origin},
     shell::{Shell, format::short_age},
     ui::{
         components::{
-            Input, SearchBox, Tooltip, empty, glyph, group_header, icon_button, key, keyed, line,
-            menu, menu_item, menu_separator, modal_button, modal_notice, outlined, pill, segmented,
-            skeleton, zpx,
+            SearchBox, Tooltip, empty, glyph, group_header, icon_button, key, keyed, line, menu,
+            menu_item, menu_separator, modal_notice, outlined, pill, segmented, skeleton, zpx,
         },
         theme::{
             icon, radius, size, space,
@@ -29,7 +28,6 @@ use std::time::SystemTime;
 const MENU_WIDTH: f32 = 268.;
 /// How wide the panel is before a row has room for its line counts.
 const ROOMY: f32 = 380.;
-const NEW_TOKEN: &str = "https://github.com/settings/tokens/new?scopes=repo&description=limora";
 
 /// One row of the list; only those on screen are built.
 #[derive(Clone, Debug, PartialEq)]
@@ -269,8 +267,13 @@ impl Shell {
             )
             .into_any_element();
         }
-        if state.access == Access::Out {
-            return self.sign_in_card(cx).into_any_element();
+        if self.github.access() == Access::Out {
+            return self
+                .sign_in_card(cx)
+                .size_full()
+                .px(zpx(space::S16))
+                .pt(zpx(space::S24))
+                .into_any_element();
         }
         let failed = state.error.as_ref().map(ToString::to_string);
         let Some(loaded) = state.shown() else {
@@ -960,7 +963,7 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        if self.pulls.client.origin() == Some(Origin::Keyring) {
+        if self.github.client.origin() == Some(Origin::Keyring) {
             items.push(
                 menu_item("pulls-menu-out", icon::PERSON, "Sign out of GitHub", false)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -971,80 +974,6 @@ impl Shell {
             );
         }
         items
-    }
-
-    fn sign_in_card(&self, cx: &mut Context<Self>) -> Div {
-        let state = &self.pulls;
-        let ready = !state.token.read(cx).is_empty() && !state.checking;
-        div()
-            .size_full()
-            .px(zpx(space::S16))
-            .pt(zpx(space::S24))
-            .flex()
-            .flex_col()
-            .gap(zpx(space::S12))
-            .child(glyph(icon::PULL, 28., token::text_muted()))
-            .child(
-                div()
-                    .text_color(token::text())
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Sign in to GitHub"),
-            )
-            .child(
-                div()
-                    .text_size(zpx(size::META))
-                    .line_height(zpx(size::META_LINE))
-                    .text_color(token::text_muted())
-                    .child(
-                        "Create a token, then paste it here. It is kept in your system \
-                         keyring. If you use GitHub's gh command, its login works too.",
-                    ),
-            )
-            .child(
-                div().flex().child(
-                    action("token-new", icon::GLOBE, "Create a token", true)
-                        .on_click(|_, _, cx| cx.open_url(NEW_TOKEN)),
-                ),
-            )
-            .child(
-                Input::new(&state.token)
-                    .mono()
-                    .invalid(state.token_error.is_some())
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "enter" {
-                            this.submit_token(window, cx);
-                            cx.stop_propagation();
-                        }
-                    })),
-            )
-            .children(
-                state
-                    .token_error
-                    .clone()
-                    .map(|error| modal_notice(icon::PULL, error).text_size(zpx(size::META))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button(
-                            "token-use",
-                            if state.checking {
-                                "Checking…"
-                            } else {
-                                "Sign in"
-                            },
-                            Some(Tone::Accent),
-                        )
-                        .when(!ready, |button| button.opacity(0.45))
-                        .on_click(cx.listener(|this, _, window, cx| this.submit_token(window, cx))),
-                    )
-                    .child(
-                        modal_button("token-look", "Look again", None)
-                            .on_click(cx.listener(|this, _, _, cx| this.find_login(cx))),
-                    ),
-            )
     }
 
     /// What is being done to a pull request, under the list.

@@ -118,10 +118,12 @@ impl Shell {
         modal_panel("new-project", WIDTH)
             .track_focus(&self.dialog_focus)
             .on_key_down(cx.listener(Self::new_project_key))
-            .child(back_link().on_click(cx.listener(|this, _, window, cx| {
-                this.project_draft = None;
-                this.show_dialog(Dialog::AddSpace, window, cx);
-            })))
+            .child(
+                back_link("project-back").on_click(cx.listener(|this, _, window, cx| {
+                    this.project_draft = None;
+                    this.show_dialog(Dialog::AddSpace, window, cx);
+                })),
+            )
             .child(self.dialog_header("Create a new project", cx))
             .child(modal_note(
                 "Name it and Limora makes the folder and starts a git repository in it.",
@@ -377,9 +379,9 @@ fn chosen<E>(picked: Result<Result<Option<Vec<PathBuf>>>, E>) -> Result<Option<P
     }
 }
 
-fn back_link() -> gpui::Stateful<Div> {
+pub(super) fn back_link(id: &'static str) -> gpui::Stateful<Div> {
     div()
-        .id("project-back")
+        .id(id)
         .flex()
         .items_center()
         .gap(zpx(space::S6))

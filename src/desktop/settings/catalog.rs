@@ -1140,7 +1140,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     text(
                         "projects.folder",
                         "New projects folder",
-                        "Create new project makes its folder here and starts a git repository in it.",
+                        "Create new project makes its folder here, and Clone from URL starts here.",
                         "~/projects",
                         "~/projects",
                     ),

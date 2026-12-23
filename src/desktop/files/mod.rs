@@ -373,10 +373,9 @@ impl Shell {
                 view == FilesView::History && self.history_search,
                 |heading| heading.child(field().child(self.history_box(cx))),
             )
-            .when(
-                view == FilesView::Pulls && self.pulls.listed_here(),
-                |heading| heading.child(field().child(self.pulls_box(cx))),
-            )
+            .when(view == FilesView::Pulls && self.pulls_listed(), |heading| {
+                heading.child(field().child(self.pulls_box(cx)))
+            })
     }
 
     fn history_box(&self, cx: &mut Context<Self>) -> SearchBox {

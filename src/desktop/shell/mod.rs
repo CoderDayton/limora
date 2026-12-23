@@ -12,6 +12,7 @@ use crate::{
     desktop::{
         agents, files,
         git::{self, history},
+        github,
         platform::monitors::Probe,
         sessions,
         settings::{self, Settings},
@@ -47,6 +48,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 pub(crate) enum Dialog {
     AddSpace,
     NewProject,
+    Clone,
     /// Confirm removing the space at this folder.
     RemoveSpace(PathBuf),
     Settings,
@@ -187,6 +189,7 @@ pub(super) struct Shell {
     pub(crate) space_edit: Option<spaces::edit::SpaceEdit>,
     pub(crate) worktree_draft: Option<git::worktrees::Draft>,
     pub(crate) project_draft: Option<crate::desktop::spaces::project::Draft>,
+    pub(crate) clones: spaces::clone::Clones,
     pub(crate) worktree_removal: Option<git::worktrees::Removal>,
     pub(crate) new_tab_menu: bool,
     pub(crate) agents_probing: bool,
@@ -203,6 +206,7 @@ pub(super) struct Shell {
     pub(crate) _history_changes: Subscription,
     pub(crate) history_search: bool,
     pub(crate) git_panel: git::panel::GitPanel,
+    pub(crate) github: github::Account,
     pub(crate) pulls: git::pulls::PullPanel,
     /// The tab whose right-click menu is open.
     pub(crate) tab_menu: Option<tabs::menu::TabMenu>,
@@ -445,6 +449,7 @@ impl Shell {
             _history_changes: history_changes,
             history_search: false,
             git_panel: git::panel::GitPanel::new(window, cx),
+            github: github::Account::new(window, cx),
             pulls: git::pulls::PullPanel::new(window, cx),
             tab_menu: None,
             session_menu: None,
@@ -517,6 +522,7 @@ impl Shell {
             space_edit: None,
             worktree_draft: None,
             project_draft: None,
+            clones: Default::default(),
             worktree_removal: None,
             new_tab_menu: false,
             agents_probing: false,
@@ -533,6 +539,7 @@ impl Shell {
         shell.listen(window, cx);
         shell.listen_for_changes(cx);
         shell.watch_pulls(cx);
+        shell.resume_clones(cx);
         shell.poll_usage(cx);
         // Closed on a file or diff of this space: open there, not on the session.
         if let Some(pane) = document {

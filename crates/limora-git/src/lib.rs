@@ -1,6 +1,7 @@
 pub mod branch;
 pub mod changes;
 mod cli;
+pub mod clone;
 pub mod commit;
 mod delta;
 pub mod diff;

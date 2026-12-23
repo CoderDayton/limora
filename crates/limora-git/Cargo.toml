@@ -4,11 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
-description = "Limora's git reads: status, branch summary, diffs and history."
+description = "Limora's git: status, branch summary, diffs, history and clones."
 
 [dependencies]
 gix = { version = "0.90", default-features = false, features = ["status", "sha1", "parallel"] }
 notify-debouncer-mini = "0.7.0"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
 
 [dev-dependencies]
 tempfile = "3"

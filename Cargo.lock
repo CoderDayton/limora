@@ -4564,6 +4564,7 @@ name = "limora-git"
 version = "0.1.0"
 dependencies = [
  "gix",
+ "nix 0.31.3",
  "notify-debouncer-mini",
  "tempfile",
 ]

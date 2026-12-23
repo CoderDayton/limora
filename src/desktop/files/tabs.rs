@@ -196,7 +196,7 @@ impl Shell {
             let commands = self.follow_commands(key, &view, window, cx);
             (Doc::File(view), vec![commands, dirtied, opens])
         } else if let Some((cwd, number)) = pull::parse_key(key) {
-            let (cwd, client) = (cwd.to_owned(), self.pulls.client.clone());
+            let (cwd, client) = (cwd.to_owned(), self.github.client.clone());
             let view = cx.new(|cx| PullView::new(cwd, number, client, &self.settings, cx));
             let opens = cx.subscribe_in(&view, window, |this, _, link: &OpenFile, window, cx| {
                 this.edit_file(link.clone(), window, cx)

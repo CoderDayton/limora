@@ -7,6 +7,7 @@
 //! per-space settings survive an older one; the first format, a bare list of
 //! paths, still loads.
 mod add;
+pub(crate) mod clone;
 pub(crate) mod drag;
 pub(crate) mod edit;
 mod menu;

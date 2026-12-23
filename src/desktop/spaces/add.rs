@@ -13,7 +13,7 @@ use crate::desktop::{
 };
 use gpui::{
     Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 use std::path::PathBuf;
 
@@ -122,6 +122,7 @@ impl Shell {
         let panel = match self.dialog.as_ref()? {
             Dialog::AddSpace => self.add_space_dialog(cx).into_any_element(),
             Dialog::NewProject => self.new_project_dialog(cx).into_any_element(),
+            Dialog::Clone => self.clone_dialog(cx),
             Dialog::RemoveSpace(path) => self.remove_space_dialog(path, cx).into_any_element(),
             Dialog::Settings => self.settings_window(cx).into_any_element(),
             Dialog::EditSpace(_) => self.edit_space_dialog(cx).into_any_element(),
@@ -157,7 +158,6 @@ impl Shell {
                     icon::FOLDER,
                     "Browse folder",
                     "A project, a git repo, or any folder",
-                    true,
                 )
                 .bg(token::raised())
                 .border_color(token::border())
@@ -170,20 +170,21 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(zpx(space::S4))
-                    .child(option(
-                        "add-clone",
-                        icon::BRANCH,
-                        "Clone from URL",
-                        "Coming soon",
-                        false,
-                    ))
+                    .child(
+                        option(
+                            "add-clone",
+                            icon::BRANCH,
+                            "Clone from URL",
+                            "From GitHub, or any git server",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.show_clone(window, cx))),
+                    )
                     .child(
                         option(
                             "add-new",
                             icon::PLUS,
                             "Create new project",
                             "Start from an empty folder",
-                            true,
                         )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.show_new_project(window, cx)),
@@ -235,13 +236,7 @@ fn option(
     glyph_icon: &'static str,
     name: &'static str,
     hint: &'static str,
-    enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let tint = if enabled {
-        token::text()
-    } else {
-        token::text_faint()
-    };
     div()
         .id(id)
         .px(zpx(space::S14))
@@ -252,9 +247,8 @@ fn option(
         .rounded(zpx(radius::LG))
         .border(line())
         .border_color(token::border().opacity(0.))
-        .when(enabled, |row| {
-            row.cursor_pointer().hover(|row| row.bg(token::hover()))
-        })
+        .cursor_pointer()
+        .hover(|row| row.bg(token::hover()))
         .child(
             div()
                 .size(zpx(40.))
@@ -264,7 +258,7 @@ fn option(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(glyph(glyph_icon, size::ICON, tint)),
+                .child(glyph(glyph_icon, size::ICON, token::text())),
         )
         .child(
             div()
@@ -272,7 +266,11 @@ fn option(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_color(tint).child(SharedString::from(name)))
+                .child(
+                    div()
+                        .text_color(token::text())
+                        .child(SharedString::from(name)),
+                )
                 .child(meta(hint)),
         )
 }

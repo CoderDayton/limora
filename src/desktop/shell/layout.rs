@@ -228,6 +228,7 @@ impl Render for Shell {
                     || self.new_tab_menu
                     || self.usage_open
                     || self.server_open
+                    || self.clones.open
                     || self.branch_menu.is_some()
                     || self.changes_menu.is_some()
                     || self.help_menu
@@ -280,6 +281,11 @@ impl Render for Shell {
             .when(self.server_open, |shell| {
                 shell.children(self.server_menu_popup(cx).map(|popup| {
                     deferred(status_bar::above(&self.server_at, popup, window)).with_priority(2)
+                }))
+            })
+            .when(self.clones.open, |shell| {
+                shell.children(self.clone_menu_popup(cx).map(|popup| {
+                    deferred(status_bar::above(&self.clones.at, popup, window)).with_priority(2)
                 }))
             })
             .children(

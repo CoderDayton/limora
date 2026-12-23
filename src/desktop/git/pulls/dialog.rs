@@ -153,7 +153,7 @@ impl Shell {
 
     /// Push the branch, then open the pull request and show it.
     fn send_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.pulls.client.clone();
+        let client = self.github.client.clone();
         let Some(form) = self.pulls.form.as_mut().filter(|form| !form.sending) else {
             return;
         };

@@ -2,18 +2,17 @@
 //! what is done to one.
 pub(crate) mod data;
 mod dialog;
-pub(crate) mod github;
 mod panel;
 
 use crate::desktop::{
     files::{FilesView, tabs::Doc},
+    github::{Access, Error},
     shell::Shell,
     ui::components::{Changed, InputState},
     views::pull::PullView,
 };
 use data::{Ask, Checks, Filter, Listing, Method, Op, Pull, Repo, Reviews, Status, Verdict};
 pub(crate) use dialog::PullAsk;
-use github::{Client, Error, KEYRING};
 use gpui::{AppContext, Context, Entity, Pixels, Point, Subscription, Window};
 use limora_git::pull::{self, Place, Slug};
 pub(crate) use panel::{action, age, checks_bar, outcome_look, overall, status_look};
@@ -38,15 +37,6 @@ pub(crate) fn stale_after(running: bool) -> Duration {
     Duration::from_secs(if running { 30 } else { 90 })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Access {
-    /// Not looked for yet.
-    Unknown,
-    Looking,
-    In,
-    Out,
-}
-
 struct Loaded {
     ask: Ask,
     listing: Listing,
@@ -67,8 +57,6 @@ pub(crate) struct PullMenu {
 }
 
 pub(crate) struct PullPanel {
-    pub(crate) client: Client,
-    access: Access,
     /// The folder last looked at, and its place on GitHub if it has one.
     here: Option<(PathBuf, Option<Place>)>,
     /// The folder and its refs when `here` was read.
@@ -86,10 +74,7 @@ pub(crate) struct PullPanel {
     find: Entity<InputState>,
     list: gpui::ListState,
     rows: RefCell<Vec<panel::Row>>,
-    token: Entity<InputState>,
-    checking: bool,
-    token_error: Option<String>,
-    _changes: [Subscription; 2],
+    _change: Subscription,
     method: Option<Method>,
     delete_branch: bool,
     form: Option<dialog::Form>,
@@ -98,17 +83,8 @@ pub(crate) struct PullPanel {
 impl PullPanel {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let find = cx.new(|cx| InputState::new("Find pull requests", window, cx));
-        let token = cx.new(|cx| InputState::new("Paste a token", window, cx));
-        let changes = [
-            cx.subscribe_in(&find, window, |_, _, _: &Changed, _, cx| cx.notify()),
-            cx.subscribe_in(&token, window, |this: &mut Shell, _, _: &Changed, _, cx| {
-                this.pulls.token_error = None;
-                cx.notify()
-            }),
-        ];
+        let change = cx.subscribe_in(&find, window, |_, _, _: &Changed, _, cx| cx.notify());
         Self {
-            client: Client::default(),
-            access: Access::Unknown,
             here: None,
             seen: None,
             ahead: Vec::new(),
@@ -122,10 +98,7 @@ impl PullPanel {
             find,
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)).measure_all(),
             rows: RefCell::default(),
-            token,
-            checking: false,
-            token_error: None,
-            _changes: changes,
+            _change: change,
             method: None,
             delete_branch: false,
             form: None,
@@ -146,11 +119,6 @@ impl PullPanel {
         let slug = &self.place()?.slug;
         let mut loaded = self.loaded.iter().filter(|((of, _), _)| of == slug);
         loaded.next().map(|(_, loaded)| &loaded.listing.repo)
-    }
-
-    /// Whether the panel has a list to search.
-    pub(crate) fn listed_here(&self) -> bool {
-        self.access == Access::In && self.place().is_some()
     }
 
     /// How many are open, once known.
@@ -249,6 +217,11 @@ impl Shell {
         self.files && self.files_view == FilesView::Pulls
     }
 
+    /// Whether the panel has a list to search.
+    pub(crate) fn pulls_listed(&self) -> bool {
+        self.github.access() == Access::In && self.pulls.place().is_some()
+    }
+
     /// Read the folder's place on GitHub again, then its pull requests:
     /// always when `force`, else only when they are old or it moved.
     pub(crate) fn refresh_pulls(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -311,7 +284,7 @@ impl Shell {
             first: self.pulls.first,
             branch: place.branch.clone(),
         };
-        match self.pulls.access {
+        match self.github.access() {
             Access::Unknown => return self.find_login(cx),
             Access::Looking | Access::Out => return,
             Access::In => {}
@@ -326,7 +299,7 @@ impl Shell {
             return;
         }
         self.pulls.loading = Some(ask.clone());
-        let ask_client = |ask: &Ask| (self.pulls.client.clone(), ask.clone());
+        let ask_client = |ask: &Ask| (self.github.client.clone(), ask.clone());
         let (list, reviews) = (ask_client(&ask), ask_client(&ask));
         let list = cx
             .background_executor()
@@ -405,31 +378,8 @@ impl Shell {
         .detach();
     }
 
-    /// Look for a login on this machine, then in the keyring.
-    pub(crate) fn find_login(&mut self, cx: &mut Context<Self>) {
-        if self.pulls.access == Access::Looking {
-            return;
-        }
-        self.pulls.access = Access::Looking;
-        cx.notify();
-        let client = self.pulls.client.clone();
-        cx.spawn(async move |this, cx| {
-            let finder = client.clone();
-            let mut found = cx
-                .background_executor()
-                .spawn(async move { finder.find() })
-                .await;
-            if !found && let Ok(saved) = this.update(cx, |_, cx| cx.read_credentials(KEYRING)) {
-                // No keyring reads as no login: the panel asks for one.
-                found = matches!(saved.await, Ok(Some((_, token))) if client.restore(&token));
-            }
-            let _ = this.update(cx, |this, cx| this.signed(found, cx));
-        })
-        .detach();
-    }
-
-    fn signed(&mut self, found: bool, cx: &mut Context<Self>) {
-        self.pulls.access = if found { Access::In } else { Access::Out };
+    /// The app looked for its GitHub login.
+    pub(crate) fn pulls_signed(&mut self, found: bool, cx: &mut Context<Self>) {
         self.pulls.error = None;
         if found {
             self.load_pulls(true, cx);
@@ -439,71 +389,10 @@ impl Shell {
                 view.update(cx, |view, cx| view.signed(found, cx));
             }
         }
-        cx.notify();
     }
 
-    /// Check the pasted token, then keep it in the system keyring.
-    fn submit_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let token = self.pulls.token.read(cx).text().trim().to_owned();
-        if token.is_empty() || self.pulls.checking {
-            return;
-        }
-        self.pulls.checking = true;
-        self.pulls.token_error = None;
-        cx.notify();
-        let client = self.pulls.client.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let (check, given) = (client.clone(), token.clone());
-            let checked = cx
-                .background_executor()
-                .spawn(async move { check.try_token(&given) })
-                .await;
-            let name = match checked {
-                Ok(name) => name,
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.pulls.checking = false;
-                        this.pulls.token_error = Some(error.to_string());
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            let Ok(saving) = this.update_in(cx, |this, window, cx| {
-                this.pulls.checking = false;
-                let input = this.pulls.token.clone();
-                input.update(cx, |input, cx| input.clear(cx));
-                this.focus_pane(window, cx);
-                this.signed(true, cx);
-                cx.write_credentials(KEYRING, &name, token.as_bytes())
-            }) else {
-                return;
-            };
-            if saving.await.is_err() {
-                let _ = this.update(cx, |this, cx| {
-                    let text = "Signed in until limora closes: no system keyring to keep it in";
-                    this.git_failed(text.into(), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Forget the token limora keeps; other programs' logins stay.
-    fn sign_out(&mut self, cx: &mut Context<Self>) {
-        self.pulls.client.forget();
-        self.pulls.access = Access::Out;
+    pub(crate) fn pulls_signed_out(&mut self) {
         self.pulls.loaded.clear();
-        let deleting = cx.delete_credentials(KEYRING);
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = deleting.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.git_failed(format!("The token is still in the keyring: {error}"), cx);
-                });
-            }
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Read again what is on screen once it is old, while limora is in front.
@@ -564,7 +453,7 @@ impl Shell {
             view.started(busy_text(&op), cx)
         });
         cx.notify();
-        let client = self.pulls.client.clone();
+        let client = self.github.client.clone();
         cx.spawn(async move |this, cx| {
             let (at, job) = (target.clone(), op.clone());
             let done = cx

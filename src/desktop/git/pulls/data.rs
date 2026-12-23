@@ -1,6 +1,6 @@
 //! Pull requests as GitHub describes them. Its answers are read field by
 //! field, and what is missing or unknown reads as empty.
-use super::github::{Client, Error};
+use crate::desktop::github::{Client, Error};
 use limora_git::pull::{Ends, Slug};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};

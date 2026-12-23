@@ -130,6 +130,7 @@ impl Shell {
     pub(super) fn close_status_menus(&mut self) {
         self.usage_open = false;
         self.server_open = false;
+        self.clones.open = false;
         self.branch_menu = None;
         self.changes_menu = None;
     }
@@ -316,6 +317,7 @@ impl Shell {
                     .text_color(token::text_secondary())
                     .children(notice),
             )
+            .children(self.clone_item(cx))
             .children(self.update_item(cx))
             .children(self.server_item(cx))
             .when(show("status.usage"), |bar| {

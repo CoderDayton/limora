@@ -4,6 +4,7 @@ mod bench;
 pub mod editor;
 mod files;
 mod git;
+mod github;
 mod logger;
 mod platform;
 mod sessions;

@@ -15,10 +15,10 @@ use crate::desktop::{
         diff::Source,
         pulls::{
             data::{self, Detail, Entry, Op, Pull, Repo, Verdict},
-            github::{Client, Error},
             stale_after,
         },
     },
+    github::{Client, Error},
     settings::Settings,
     terminal::{OpenFile, PaneCommand},
     ui::components::Spinners,
