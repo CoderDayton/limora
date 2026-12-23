@@ -466,7 +466,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     stepper(
                         ZOOM_KEY,
                         "UI zoom",
-                        "Scales all chrome. Ctrl+= and Ctrl+- outside a terminal.",
+                        "Scales the whole window, terminal text included. Ctrl+= and Ctrl+-.",
                         100.,
                         50.,
                         250.,
