@@ -221,7 +221,7 @@ impl Shell {
             FilesView::Changes => self.change_rows(cx),
             FilesView::History => vec![self.commit_list(cx)],
             FilesView::Pulls => vec![self.pull_panel(cx)],
-            FilesView::Files if searching => self.find_results(cx),
+            FilesView::Files if searching => self.find_results(window, cx),
             FilesView::Files => Vec::new(),
         };
         let shown = if tree { self.shown_files() } else { Vec::new() };

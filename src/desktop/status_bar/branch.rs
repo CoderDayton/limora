@@ -4,7 +4,10 @@ use super::{chip_above, measure};
 use crate::desktop::{
     shell::{Shell, format::short_age},
     ui::{
-        components::{Changed, InputState, SearchBox, glyph, line, menu, status_chip, zpx},
+        components::{
+            Changed, InputState, SearchBox, Tip, Tooltip, clipped, glyph, line, menu, status_chip,
+            zpx,
+        },
         theme::{
             self, icon, radius, size, space,
             token::{self, Tone},
@@ -13,8 +16,8 @@ use crate::desktop::{
 };
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, EntityId, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Stateful, StatefulInteractiveElement, Styled, Subscription,
-    Window, div, prelude::FluentBuilder,
+    KeyDownEvent, ParentElement, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, prelude::FluentBuilder,
 };
 use limora_git::branch::{self, Branch};
 use std::{
@@ -23,12 +26,15 @@ use std::{
 };
 
 const MENU_WIDTH: f32 = 360.;
+/// The menu's tallest; a short window lowers it.
+const MENU_HEIGHT: f32 = 480.;
 
 pub(crate) struct BranchMenu {
     dir: PathBuf,
     input: Entity<InputState>,
     branches: Option<Vec<Branch>>,
     selected: usize,
+    scroll: ScrollHandle,
     error: Option<String>,
     _typed: Subscription,
 }
@@ -56,11 +62,13 @@ impl Shell {
             .child(glyph(icon::BRANCH, size::ICON_SMALL, token::text_muted()))
             .child(
                 div()
+                    .id("git-branch-name")
                     .max_w(zpx(220.))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
-                    .child(name),
+                    .child(name.clone())
+                    .tip(Tooltip::new(name).if_cut_off()),
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 let open = this.branch_menu.is_none();
@@ -80,6 +88,7 @@ impl Shell {
         let typed = cx.subscribe(&input, |this, _, _: &Changed, cx| {
             if let Some(open) = this.branch_menu.as_mut() {
                 open.selected = 0;
+                open.scroll.scroll_to_item(0);
             }
             cx.notify();
         });
@@ -90,6 +99,7 @@ impl Shell {
             input,
             branches: None,
             selected: 0,
+            scroll: ScrollHandle::new(),
             error: None,
             _typed: typed,
         });
@@ -173,8 +183,11 @@ impl Shell {
             .map_or(0, |branches| others(branches, &filter).len());
         match event.keystroke.key.as_str() {
             "escape" => self.close_branch_menu(window, cx),
-            "down" if shown > 0 => open.selected = (open.selected + 1) % shown,
-            "up" if shown > 0 => open.selected = (open.selected + shown - 1) % shown,
+            key @ ("down" | "up") if shown > 0 => {
+                let by = if key == "down" { 1 } else { shown - 1 };
+                open.selected = (open.selected + by) % shown;
+                open.scroll.scroll_to_item(open.selected);
+            }
             "enter" => {
                 let pick = open.branches.as_deref().and_then(|branches| {
                     others(branches, &filter)
@@ -207,7 +220,7 @@ impl Shell {
         let rows = others(branches, &filter)
             .into_iter()
             .enumerate()
-            .map(|(index, branch)| self.branch_row(open, index, branch, cx))
+            .map(|(index, branch)| self.branch_row(open, index, branch, cx).into_any_element())
             .collect::<Vec<_>>();
         let note = match (&open.branches, rows.is_empty()) {
             (None, _) if open.error.is_some() => None,
@@ -216,14 +229,20 @@ impl Shell {
             (Some(_), true) => Some("No branches match"),
             _ => None,
         };
+        let room = window.viewport_size().height
+            - zpx(size::FOOTER + space::S12).to_pixels(window.rem_size());
+        let tallest = zpx(MENU_HEIGHT).to_pixels(window.rem_size());
         let popup = menu("branch-menu", MENU_WIDTH)
             .font_family(theme::SANS)
-            .label(search)
+            .max_h(room.min(tallest))
+            .label(div().flex_none().child(search))
             .label(self.current_branch(current))
             .when_some(open.error.clone(), |menu, error| {
-                menu.label(error_note(error))
+                menu.label(error_note(error).flex_none())
             })
-            .children(rows)
+            .when(!rows.is_empty(), |menu| {
+                menu.scrolling("branch-rows", rows, &open.scroll)
+            })
             .when_some(note, |menu, note| {
                 menu.child(
                     div()
@@ -255,6 +274,7 @@ impl Shell {
         .collect::<Vec<_>>()
         .join(" ");
         div()
+            .flex_none()
             .px(zpx(space::S12))
             .py(zpx(space::S10))
             .flex()
@@ -271,7 +291,11 @@ impl Shell {
                     .text_size(zpx(size::SMALL))
                     .text_color(token::text())
                     .child(glyph(icon::BRANCH, size::ICON_SMALL, Tone::Ok.solid()))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(clipped(
+                        "current-branch-name",
+                        div().flex_1().min_w_0().truncate(),
+                        name,
+                    ))
                     .child(
                         div()
                             .text_size(zpx(size::LABEL))
@@ -323,6 +347,7 @@ impl Shell {
         let selected = index == open.selected;
         div()
             .id(("branch-row", index))
+            .flex_none()
             .h(zpx(theme::look::row()))
             .px(zpx(space::S10))
             .flex()
@@ -340,13 +365,11 @@ impl Shell {
             .when(selected, |row| row.bg(token::menu_hover()))
             .hover(|row| row.bg(token::menu_hover()).text_color(token::text()))
             .active(|row| row.bg(token::menu_press()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(branch.name.clone()),
-            )
+            .child(clipped(
+                ("branch-name", index),
+                div().flex_1().min_w_0().truncate(),
+                branch.name.clone(),
+            ))
             .child(
                 div()
                     .text_size(zpx(size::LABEL))

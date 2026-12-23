@@ -58,14 +58,16 @@ impl Shell {
         }
         let rows = self.history_rows(cx);
         if rows.is_empty() {
-            let empty = if self.snapshot.commits.is_empty() {
-                "no commits"
-            } else {
-                "no matching commits"
+            let loaded = self.snapshot.commits.len();
+            let older = self.more_commits();
+            let empty = match (loaded, older) {
+                (0, _) => "no commits".to_owned(),
+                (_, false) => "no matching commits".to_owned(),
+                (_, true) => format!("none in the newest {loaded}"),
             };
             return div()
-                .px(zpx(theme::space::S16))
-                .child(meta(empty))
+                .child(div().px(zpx(theme::space::S16)).child(meta(empty)))
+                .children(older.then(|| self.older_row(cx)))
                 .into_any_element();
         }
         self.sync_history(rows);
@@ -81,6 +83,11 @@ impl Shell {
             )
             .children(self.scrollbar(Scroller::History, cx))
             .into_any_element()
+    }
+
+    /// Older commits may be left to load.
+    fn more_commits(&self) -> bool {
+        self.snapshot.commits.len() >= self.git_panel.limit
     }
 
     /// Every row of the list, without building any of them.
@@ -128,7 +135,7 @@ impl Shell {
             }
             rows.push(HistoryRow::Commit(index, commit.id.clone()));
         }
-        if self.snapshot.commits.len() >= self.git_panel.limit {
+        if self.more_commits() {
             rows.push(HistoryRow::More);
         }
         rows

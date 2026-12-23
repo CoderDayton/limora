@@ -52,6 +52,24 @@ impl Menu {
         self
     }
 
+    /// A card of rows that scrolls once the menu reaches its `max_h`. The
+    /// other parts must not shrink.
+    pub(crate) fn scrolling(
+        mut self,
+        id: impl Into<ElementId>,
+        rows: Vec<AnyElement>,
+        scroll: &gpui::ScrollHandle,
+    ) -> Self {
+        self.close_card();
+        let list = card(rows)
+            .id(id)
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(scroll);
+        self.parts.push(list.into_any_element());
+        self
+    }
+
     fn close_card(&mut self) {
         if !self.open.is_empty() {
             let items = std::mem::take(&mut self.open);

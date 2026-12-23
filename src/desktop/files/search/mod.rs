@@ -20,9 +20,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Window, div, prelude::FluentBuilder,
+    AnyElement, AnyWindowHandle, AppContext, Context, Div, Entity, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, prelude::FluentBuilder,
 };
 use index::{Hit, MAX_HITS, Mode, Query};
 use std::{collections::HashSet, path::PathBuf};
@@ -48,6 +48,11 @@ pub(crate) struct Find {
     hits: Vec<Hit>,
     /// Files whose matches are folded away.
     folded: HashSet<PathBuf>,
+    /// The match the arrow keys are on, by its place in `hits`.
+    picked: usize,
+    searching: bool,
+    /// Enter came before the matches did: the window to open the first in.
+    open_next: Option<AnyWindowHandle>,
     /// Counts searches, so a slow one cannot replace a newer one's matches.
     seq: u64,
     /// The searched files as the last search saw them; see [`index::stamp`].
@@ -67,6 +72,60 @@ impl Find {
             Field::Include => &mut self.query.include,
             Field::Exclude => &mut self.query.exclude,
         }
+    }
+
+    /// The matches on screen, each with its row in the results list.
+    fn listed(&self) -> Vec<(usize, usize)> {
+        // The summary is the first row.
+        let mut row = 0;
+        let mut listed = Vec::new();
+        for (at, hit) in self.hits.iter().enumerate() {
+            if self.query.mode == Mode::Contents {
+                if at == 0 || self.hits[at - 1].path != hit.path {
+                    row += 1;
+                }
+                if self.folded.contains(&hit.path) {
+                    continue;
+                }
+            }
+            row += 1;
+            listed.push((row, at));
+        }
+        listed
+    }
+
+    /// The picked match's place in `listed`, or the next one's when its file
+    /// is folded.
+    fn current(&self, listed: &[(usize, usize)]) -> Option<usize> {
+        let last = listed.len().checked_sub(1)?;
+        let at = listed.iter().position(|(_, hit)| *hit >= self.picked);
+        Some(at.unwrap_or(last))
+    }
+
+    fn picked_hit(&self) -> Option<usize> {
+        let listed = self.listed();
+        self.current(&listed).map(|at| listed[at].1)
+    }
+
+    /// Moves to the next match on screen, or the one before, around the
+    /// ends. Returns its row.
+    fn step(&mut self, down: bool) -> Option<usize> {
+        let listed = self.listed();
+        let by = if down { 1 } else { listed.len().max(1) - 1 };
+        let (row, hit) = listed[(self.current(&listed)? + by) % listed.len()];
+        self.picked = hit;
+        Some(row)
+    }
+
+    /// Takes a finished search's matches, staying on the picked one if it is
+    /// still there.
+    fn show(&mut self, hits: Vec<Hit>) {
+        let picked = self.hits.get(self.picked).filter(|_| self.picked > 0);
+        self.picked = picked
+            .and_then(|picked| hits.iter().position(|hit| hit == picked))
+            .unwrap_or(0);
+        self.hits = hits;
+        self.searching = false;
     }
 
     /// The text compiled for highlighting matches.
@@ -120,8 +179,16 @@ impl Shell {
         self.run_find(cx);
     }
 
-    /// Search for the query in the background and show the matches.
+    /// Search for a changed query, starting again from the first match.
     pub(crate) fn run_find(&mut self, cx: &mut Context<Self>) {
+        self.find.picked = 0;
+        self.find.open_next = None;
+        self.list_scroll.scroll_to_item(0);
+        self.search_files(cx);
+    }
+
+    /// Search for the query in the background and show the matches.
+    fn search_files(&mut self, cx: &mut Context<Self>) {
         self.find.error = index::matcher(&self.find.query).err();
         self.find.seq += 1;
         // The old stamp is another query's; no recheck until this one lands.
@@ -130,9 +197,11 @@ impl Shell {
         let query = self.find.query.clone();
         let Some(root) = self.cwd().filter(|_| self.find.active()) else {
             self.find.hits.clear();
+            self.find.searching = false;
             cx.notify();
             return;
         };
+        self.find.searching = true;
         cx.spawn(async move |this, cx| {
             let (hits, stamp) = cx
                 .background_executor()
@@ -143,13 +212,20 @@ impl Shell {
                     (index::search(&root, &query), stamp)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.find.seq == seq {
-                    this.find.hits = hits;
-                    this.find.stamp = Some(stamp);
-                    cx.notify();
+            let open = this.update(cx, |this, cx| {
+                if this.find.seq != seq {
+                    return None;
                 }
+                this.find.show(hits);
+                this.find.stamp = Some(stamp);
+                cx.notify();
+                this.find.open_next.take()
             });
+            if let Ok(Some(window)) = open {
+                let _ = window.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.open_picked(window, cx))
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -176,7 +252,7 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 this.find.checking = false;
                 if this.find.seq == seq && now != seen {
-                    this.run_find(cx);
+                    this.search_files(cx);
                 }
             });
         })
@@ -187,7 +263,20 @@ impl Shell {
         self.focus_pane(window, cx);
     }
 
-    /// The keys the boxes leave alone: Escape and the switches.
+    /// Open the picked match, once the search under way has found it.
+    fn open_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.searching {
+            self.find.open_next = Some(window.window_handle());
+            return;
+        }
+        let hit = self.find.picked_hit().filter(|_| self.find.error.is_none());
+        if let Some(link) = hit.map(|at| hit_link(&self.find.hits[at])) {
+            self.edit_file(link, window, cx);
+        }
+    }
+
+    /// The keys the boxes leave alone: Escape, the switches, and the ones
+    /// that pick a match.
     fn find_key(
         &mut self,
         field: Field,
@@ -206,8 +295,19 @@ impl Shell {
             } else {
                 input.update(cx, |input, cx| input.clear(cx));
             }
-        } else {
+        } else if keystroke.modifiers.modified() {
             return;
+        } else {
+            match keystroke.key.as_str() {
+                key @ ("down" | "up") => {
+                    if let Some(row) = self.find.step(key == "down") {
+                        self.list_scroll.scroll_to_item(row);
+                    }
+                    cx.notify();
+                }
+                "enter" => self.open_picked(window, cx),
+                _ => return,
+            }
         }
         cx.stop_propagation();
     }
@@ -329,7 +429,7 @@ impl Shell {
     }
 
     /// The matches that replace the tree while text is typed.
-    pub(crate) fn find_results(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn find_results(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hits = &self.find.hits;
         if let Some(error) = &self.find.error {
             return vec![
@@ -338,8 +438,16 @@ impl Shell {
             ];
         }
         if hits.is_empty() {
-            return vec![note(meta("no matches")).into_any_element()];
+            let text = if self.find.searching {
+                "Searching…"
+            } else {
+                "no matches"
+            };
+            return vec![note(meta(text)).into_any_element()];
         }
+        // Marked only while the keys that move it work.
+        let typing = (self.find_inputs.0.iter()).any(|input| input.read(cx).focused(window));
+        let picked = self.find.picked_hit().filter(|_| typing);
         let matcher = self.find.matcher();
         let text = matcher.as_ref();
         let mut files: Vec<&[Hit]> = Vec::new();
@@ -362,10 +470,13 @@ impl Shell {
             ),
         };
         let mut rows = vec![group_header(summary, None, None).into_any_element()];
+        let mut first = 0;
         for (index, group) in files.into_iter().enumerate() {
+            let picked = picked.and_then(|at| at.checked_sub(first));
+            first += group.len();
             match self.find.query.mode {
-                Mode::Names => rows.push(self.name_hit(index, &group[0], text, cx)),
-                Mode::Contents => rows.extend(self.content_hits(index, group, text, cx)),
+                Mode::Names => rows.push(self.name_hit(index, &group[0], text, picked, cx)),
+                Mode::Contents => rows.extend(self.content_hits(index, group, text, picked, cx)),
             }
         }
         rows
@@ -376,10 +487,12 @@ impl Shell {
         index: usize,
         hit: &Hit,
         text: Option<&Matcher>,
+        picked: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let link = hit_link(hit);
         list_row(("name-hit", index))
+            .when(picked == Some(0), |row| row.bg(token::raised()))
             .mx(zpx(space::S8))
             .px(zpx(space::S8))
             .h(zpx(theme::look::row() - 2.))
@@ -402,12 +515,14 @@ impl Shell {
             .into_any_element()
     }
 
-    /// A file's header, with its match count, and its matching lines.
+    /// A file's header, with its match count, and its matching lines; `picked`
+    /// is a place in `group`.
     fn content_hits(
         &self,
         index: usize,
         group: &[Hit],
         text: Option<&Matcher>,
+        picked: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let first = &group[0];
@@ -457,6 +572,7 @@ impl Shell {
             let link = hit_link(hit);
             Some(
                 list_row(SharedString::from(format!("line-hit-{index}-{at}")))
+                    .when(picked == Some(at), |row| row.bg(token::raised()))
                     .mx(zpx(space::S8))
                     .px(zpx(space::S8))
                     .h(zpx(24.))
@@ -541,5 +657,54 @@ fn hit_link(hit: &Hit) -> OpenFile {
         line: hit.line.as_ref().map(|(number, _)| *number as u32),
         column: hit.columns.as_ref().map(|columns| columns.start),
         end_column: hit.columns.as_ref().map(|columns| columns.end),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(mode: Mode, paths: &[&str]) -> Find {
+        let mut find = Find::default();
+        find.query.mode = mode;
+        find.show(hits(paths));
+        find
+    }
+
+    fn hits(paths: &[&str]) -> Vec<Hit> {
+        let line = |(at, path): (usize, &&str)| Hit {
+            path: path.into(),
+            name: path.to_string(),
+            folder: String::new(),
+            line: Some((at, String::new())),
+            columns: None,
+        };
+        paths.iter().enumerate().map(line).collect()
+    }
+
+    #[test]
+    fn the_arrows_walk_the_matches_past_headers_and_folded_files() {
+        let mut find = found(Mode::Contents, &["a", "a", "b", "c"]);
+        // Rows: summary, a, 1, 2, b, 3, c, 4.
+        assert_eq!(find.step(true), Some(3));
+        assert_eq!(find.step(true), Some(5));
+        find.folded.insert("b".into());
+        assert_eq!(find.picked_hit(), Some(3), "the next one shown");
+        assert_eq!(find.step(true), Some(2), "around the end");
+        assert_eq!(find.step(false), Some(6), "a folded file keeps its header");
+        assert_eq!(found(Mode::Names, &["a", "b"]).step(true), Some(2));
+        assert_eq!(found(Mode::Names, &[]).step(false), None);
+    }
+
+    #[test]
+    fn a_search_that_runs_again_stays_on_the_picked_match() {
+        let mut find = found(Mode::Contents, &["a", "b"]);
+        find.step(true);
+        let mut more = hits(&["a", "b"]);
+        more.insert(0, hits(&["0"]).remove(0));
+        find.show(more);
+        assert_eq!(find.picked_hit(), Some(2));
+        find.show(hits(&["a"]));
+        assert_eq!(find.picked_hit(), Some(0));
     }
 }
