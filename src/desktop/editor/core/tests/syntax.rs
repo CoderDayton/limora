@@ -144,6 +144,9 @@ fn markup_and_structure_get_their_own_tokens() {
     assert_eq!(token_at("html", html, 0, "div"), Token::Tag);
     assert_eq!(token_at("html", html, 0, "class"), Token::Attribute);
     assert_eq!(token_at("yaml", "name: x\n", 0, "name"), Token::Tag);
+    let jsonc = "// note\n{\"a\": \"b\"}\n";
+    assert_eq!(token_at("jsonc", jsonc, 0, "note"), Token::Comment);
+    assert_eq!(token_at("jsonc", jsonc, 1, "b"), Token::String);
     let toml = "[package]\nname = 1\n";
     assert_eq!(token_at("toml", toml, 1, "name"), Token::Tag);
     assert_eq!(token_at("toml", toml, 0, "package"), Token::Type);

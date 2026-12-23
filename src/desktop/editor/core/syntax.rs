@@ -214,8 +214,13 @@ impl SyntaxCache {
                 .collect());
         }
         let set = syntaxes();
+        // The set has no grammar of its own for JSON with comments.
+        let language = match self.language.as_str() {
+            "jsonc" => "json",
+            language => language,
+        };
         let syntax = set
-            .find_syntax_by_token(&self.language)
+            .find_syntax_by_token(language)
             .unwrap_or_else(|| set.find_syntax_plain_text());
         let (first, mut parser, mut stack) = self
             .checkpoints

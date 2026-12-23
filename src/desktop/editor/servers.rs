@@ -80,11 +80,9 @@ static LANGUAGES: &[(&[&str], &str, Servers)] = &[
         "shellscript",
         &[installed("bash-language-server", &["start"])],
     ),
-    (
-        &["json", "jsonc"],
-        "json",
-        &[installed("vscode-json-language-server", &["--stdio"])],
-    ),
+    (&["json"], "json", JSON_SERVERS),
+    // Under this name the server allows comments.
+    (&["jsonc"], "jsonc", JSON_SERVERS),
     (
         &["css", "scss", "less"],
         "css",
@@ -108,6 +106,7 @@ static LANGUAGES: &[(&[&str], &str, Servers)] = &[
         &[installed("nil", &[]), installed("nixd", &[])],
     ),
 ];
+const JSON_SERVERS: Servers = &[installed("vscode-json-language-server", &["--stdio"])];
 const TYPESCRIPT_SERVERS: Servers = &[
     installed("typescript-language-server", &["--stdio"]),
     downloaded(&["--lsp", "--stdio"], &TYPESCRIPT),
