@@ -171,7 +171,9 @@ impl Shell {
             .child(
                 icon_button("new-tab", icon::PLUS)
                     .toggled(open)
-                    .when(!open, |button| button.tooltip("New tab"))
+                    .when(!open, |button| {
+                        button.tooltip(self.key_tip("New tab", "keys.new_tab"))
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_new_tab_menu(cx))),
             )
             .when(open, |anchor| {

@@ -1,4 +1,4 @@
-use super::{Tooltip, glyph, status_item, zpx};
+use super::{Tip, Tooltip, glyph, status_item, zpx};
 use crate::desktop::ui::theme::{self, radius, size, space};
 use gpui::{
     ClipboardItem, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
@@ -18,7 +18,11 @@ pub(crate) fn copy_chip(
     status_chip(id, false)
         .child(glyph(icon, size::ICON_SMALL, theme::token::text_muted()))
         .child(text.into())
-        .tooltip(Tooltip::build(full, Some("Click to copy".into())))
+        .tip(
+            Tooltip::new(full)
+                .mono()
+                .hint(SharedString::from("Click to copy")),
+        )
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
         })

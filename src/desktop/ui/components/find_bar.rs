@@ -1,4 +1,4 @@
-use super::{Input, InputState, icon_button, zpx};
+use super::{Input, InputState, Tooltip, icon_button, zpx};
 use crate::desktop::ui::theme::{
     icon, size, space,
     token::{self, Tone},
@@ -28,10 +28,10 @@ pub(crate) fn find_field(state: &Entity<InputState>) -> Input {
 pub(crate) fn find_controls(
     id: &'static str,
     (status, bad): (String, bool),
-    [(up, on_up), (down, on_down)]: [(&'static str, Click); 2],
+    [(up, on_up), (down, on_down)]: [(Tooltip, Click); 2],
     on_close: Click,
 ) -> Div {
-    let button = |which: usize, glyph: &'static str, tip: &'static str, click: Click| {
+    let button = |which: usize, glyph: &'static str, tip: Tooltip, click: Click| {
         icon_button((id, which), glyph)
             .compact()
             .tooltip(tip)
@@ -59,7 +59,12 @@ pub(crate) fn find_controls(
         })
         .child(button(0, icon::CHEVRON_UP, up, on_up))
         .child(button(1, icon::CHEVRON_DOWN, down, on_down))
-        .child(button(2, icon::CLOSE, "Close (Escape)", on_close))
+        .child(button(
+            2,
+            icon::CLOSE,
+            Tooltip::new("Close").keys("Escape"),
+            on_close,
+        ))
 }
 
 #[cfg(test)]

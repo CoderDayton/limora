@@ -5,7 +5,7 @@ use crate::desktop::{
     tabs,
     terminal::PaneCommand,
     ui::{
-        components::{Menu, Tooltip, glyph, menu, menu_item, menu_separator, zpx},
+        components::{Menu, Tip, glyph, menu, menu_item, menu_separator, zpx},
         theme::{hue, icon, size, space, token},
     },
 };
@@ -225,5 +225,5 @@ fn swatch(
                 .child(glyph(icon::CLOSE, SWATCH - 8., token::text_muted()))
                 .into_any_element(),
         })
-        .tooltip(Tooltip::build(name.into(), None))
+        .tip(name)
 }

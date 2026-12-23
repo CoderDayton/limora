@@ -4,8 +4,8 @@ use crate::{
         editor::core::search::{Matcher, SearchOptions},
         ui::{
             components::{
-                Changed, InputState, divider, find_controls, find_field, glyph, match_count,
-                search_option_key, search_toggles, zpx,
+                Changed, InputState, Tooltip, divider, find_controls, find_field, glyph,
+                match_count, search_option_key, search_toggles, zpx,
             },
             theme::{icon, radius, size, space, token},
         },
@@ -153,11 +153,11 @@ impl TerminalView {
             status,
             [
                 (
-                    "Older (Enter)",
+                    Tooltip::new("Older").keys("Enter"),
                     Box::new(cx.listener(|this, _, _, _| this.find_step(true))),
                 ),
                 (
-                    "Newer (Shift+Enter)",
+                    Tooltip::new("Newer").keys("Shift+Enter"),
                     Box::new(cx.listener(|this, _, _, _| this.find_step(false))),
                 ),
             ],

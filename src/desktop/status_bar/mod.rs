@@ -10,7 +10,7 @@ use super::agents::AgentSummary;
 use crate::desktop::{
     shell::{Shell, format::age_text},
     ui::{
-        components::{Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
+        components::{Tip, Tooltip, copy_chip, divider, dot, glyph, line, status_item, zpx},
         paths::{shorten, tilde},
         theme::{
             self, icon, radius, size, space,
@@ -253,7 +253,7 @@ impl Shell {
             .flex_none()
             .rounded(zpx(radius::SM))
             .hover(|item| item.bg(token::raised()))
-            .tooltip(Tooltip::build(summary.describe().into(), hint))
+            .tip(Tooltip::new(summary.describe()).hint(hint))
             .child(mark)
             .when_some(target, |item, target| {
                 item.cursor_pointer().on_click(

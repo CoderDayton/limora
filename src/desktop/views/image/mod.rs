@@ -8,7 +8,7 @@ use crate::desktop::{
     terminal::{PaneCommand, input::pane_shortcut},
     ui::{
         components::{
-            Spinner, Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item,
+            Spinner, Tip, Tooltip, dismiss_layer, empty, icon_button, line, menu, menu_item,
             menu_separator, meta, modal_button, toggle_pill, toolbar, zpx,
         },
         theme::{
@@ -366,7 +366,7 @@ impl ImageView {
             )
             .child(
                 icon_button("image-zoom-out", icon::MINIMIZE)
-                    .tooltip("Zoom out (-)")
+                    .tooltip(Tooltip::new("Zoom out").keys("-"))
                     .on_click(act(|this, cx| this.zoom(-1., (0., 0.), cx))),
             )
             .child(
@@ -380,16 +380,13 @@ impl ImageView {
             )
             .child(
                 icon_button("image-zoom-in", icon::ZOOM_IN)
-                    .tooltip("Zoom in (+)")
+                    .tooltip(Tooltip::new("Zoom in").keys("+"))
                     .on_click(act(|this, cx| this.zoom(1., (0., 0.), cx))),
             )
             .child(div().flex_1())
             .child(
                 toggle_pill("image-backdrop", self.backdrop.label(), false)
-                    .tooltip(Tooltip::build(
-                        "Background behind transparent areas (B)".into(),
-                        None,
-                    ))
+                    .tip(Tooltip::new("Background behind transparent areas").keys("B"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.backdrop = this.backdrop.next();
                         cx.notify();

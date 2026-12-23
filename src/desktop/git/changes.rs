@@ -9,8 +9,8 @@ use crate::desktop::{
     shell::Shell,
     ui::{
         components::{
-            Input, InputState, file_glyph, group_header, hover_button, line, menu, menu_item,
-            menu_separator, meta, tip, toggle_pill, zpx,
+            Input, InputState, Tip, file_glyph, group_header, hover_button, line, menu, menu_item,
+            menu_separator, meta, toggle_pill, zpx,
         },
         theme::{
             self, icon, radius, size, space,
@@ -88,7 +88,7 @@ impl Shell {
                 "Staged",
                 staged.len(),
                 (added, removed),
-                vec![tip(unstage, "Unstage all").into_any_element()],
+                vec![unstage.tip("Unstage all").into_any_element()],
             ));
             rows.extend(staged.iter().enumerate().map(|(index, (path, badge))| {
                 self.change_row(("staged", index), path.clone(), *badge, true, cx)
@@ -109,8 +109,8 @@ impl Shell {
                 unstaged.len(),
                 (added, removed),
                 vec![
-                    tip(discard, "Discard all unstaged changes").into_any_element(),
-                    tip(stage, "Stage all").into_any_element(),
+                    discard.tip("Discard all unstaged changes").into_any_element(),
+                    stage.tip("Stage all").into_any_element(),
                 ],
             ));
             rows.extend(unstaged.iter().enumerate().map(|(index, (path, badge))| {
@@ -260,7 +260,7 @@ impl Shell {
                     cx.stop_propagation();
                     this.run_git(GitOp::Unstage(paths.clone()), window, cx)
                 }));
-            return vec![tip(unstage, "Unstage").into_any_element()];
+            return vec![unstage.tip("Unstage").into_any_element()];
         }
         let base = self.cwd().unwrap_or_default();
         let ask = discard_ask(&[(path.to_owned(), badge)], &base);
@@ -277,8 +277,8 @@ impl Shell {
             }),
         );
         vec![
-            tip(discard, "Discard changes").into_any_element(),
-            tip(stage, "Stage").into_any_element(),
+            discard.tip("Discard changes").into_any_element(),
+            stage.tip("Stage").into_any_element(),
         ]
     }
 
@@ -366,7 +366,7 @@ impl Shell {
                         .items_center()
                         .justify_between()
                         .text_size(zpx(size::META))
-                        .child(tip(amend_pill, "Rewrite the last commit"))
+                        .child(amend_pill.tip("Rewrite the last commit"))
                         .child(button),
                 ),
         )

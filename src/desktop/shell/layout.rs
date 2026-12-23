@@ -7,7 +7,7 @@ use crate::desktop::{
     sidebar::help,
     status_bar,
     ui::{
-        components::{dismiss_layer, icon_button, line, menu_at, zpx},
+        components::{Tooltip, dismiss_layer, icon_button, line, menu_at, zpx},
         theme::{self, size, token},
     },
 };
@@ -30,12 +30,17 @@ impl Render for DraggedEdge {
 }
 
 impl Shell {
+    /// `text` with the shortcut set under `key` in Settings.
+    pub(crate) fn key_tip(&self, text: &'static str, key: &str) -> Tooltip {
+        Tooltip::new(text).keys(self.settings.text(key))
+    }
+
     /// An [`icon_button`] that runs `action` on the shell when clicked.
     pub(crate) fn action_button(
         &self,
         id: &'static str,
         icon: &'static str,
-        tooltip: &'static str,
+        tooltip: impl Into<Tooltip>,
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {

@@ -4,7 +4,7 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     ui::{
         components::{
-            Changed, Input, InputState, key, label, modal_button, modal_note, modal_notice,
+            Changed, Input, InputState, Tip, key, label, modal_button, modal_note, modal_notice,
             modal_panel, switch, zpx,
         },
         theme::{
@@ -368,7 +368,7 @@ impl Shell {
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.run_git(op.clone(), window, cx)),
                 );
-            buttons.push(crate::desktop::ui::components::tip(pill, hint).into_any_element());
+            buttons.push(pill.tip(hint).into_any_element());
         }
         buttons
     }

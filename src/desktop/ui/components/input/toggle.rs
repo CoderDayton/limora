@@ -3,7 +3,7 @@
 use crate::desktop::{
     editor::core::search::SearchOptions,
     ui::{
-        components::{SNAPPY, lit, mix, tip, zpx},
+        components::{SNAPPY, Tip, Tooltip, lit, mix, zpx},
         theme::{self, size, space},
     },
 };
@@ -14,46 +14,44 @@ use std::rc::Rc;
 pub(crate) fn input_toggle(
     id: impl Into<ElementId>,
     label: &'static str,
-    tooltip: &'static str,
+    tooltip: Tooltip,
     on: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let id = id.into();
-    tip(
-        div()
-            .id(id.clone())
-            .h(zpx(size::ROW - 10.))
-            .min_w(zpx(size::ROW - 10.))
-            .px(zpx(space::S4))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(zpx(theme::radius::XS))
-            .border(px(1.))
-            .cursor_pointer()
-            .font_family(theme::MONO)
-            .text_size(zpx(size::META))
-            .hover(|toggle| toggle.bg(lit()))
-            .child(label),
-        tooltip,
-    )
-    .on_click(on_click)
-    .with_spring(
-        (id, "on"),
-        SpringAnimation::new(SNAPPY).to(on),
-        |toggle, phase| {
-            let lit = phase.0.clamp(0., 1.);
-            let accent = theme::token::Tone::Accent.solid();
-            toggle
-                .border_color(accent.opacity(0.8 * lit))
-                .bg(accent.opacity(0.22 * lit))
-                .text_color(mix(
-                    theme::token::text_muted(),
-                    theme::token::text(),
-                    phase.0,
-                ))
-        },
-    )
+    div()
+        .id(id.clone())
+        .h(zpx(size::ROW - 10.))
+        .min_w(zpx(size::ROW - 10.))
+        .px(zpx(space::S4))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(zpx(theme::radius::XS))
+        .border(px(1.))
+        .cursor_pointer()
+        .font_family(theme::MONO)
+        .text_size(zpx(size::META))
+        .hover(|toggle| toggle.bg(lit()))
+        .child(label)
+        .tip(tooltip)
+        .on_click(on_click)
+        .with_spring(
+            (id, "on"),
+            SpringAnimation::new(SNAPPY).to(on),
+            |toggle, phase| {
+                let lit = phase.0.clamp(0., 1.);
+                let accent = theme::token::Tone::Accent.solid();
+                toggle
+                    .border_color(accent.opacity(0.8 * lit))
+                    .bg(accent.opacity(0.22 * lit))
+                    .text_color(mix(
+                        theme::token::text_muted(),
+                        theme::token::text(),
+                        phase.0,
+                    ))
+            },
+        )
 }
 
 /// The three search switches, each calling `set` with the options it makes.
@@ -73,9 +71,24 @@ pub(crate) fn search_toggles(
         .flex()
         .items_center()
         .gap(zpx(space::S2))
-        .child(toggle(0, "Aa", "Match case (Alt+C)", options.case))
-        .child(toggle(1, "ab", "Whole word (Alt+W)", options.word))
-        .child(toggle(2, ".*", "Regular expression (Alt+R)", options.regex))
+        .child(toggle(
+            0,
+            "Aa",
+            Tooltip::new("Match case").keys("Alt+C"),
+            options.case,
+        ))
+        .child(toggle(
+            1,
+            "ab",
+            Tooltip::new("Whole word").keys("Alt+W"),
+            options.word,
+        ))
+        .child(toggle(
+            2,
+            ".*",
+            Tooltip::new("Regular expression").keys("Alt+R"),
+            options.regex,
+        ))
 }
 
 /// The options with Alt+C, Alt+W or Alt+R applied; `None` for other keys.

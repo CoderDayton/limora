@@ -15,7 +15,7 @@ use crate::{
         shell::Shell,
         terminal::TerminalView,
         ui::{
-            components::{Mood, Tooltip, glyph},
+            components::{Mood, Tip, glyph},
             theme::{icon, size, token, token::Tone},
         },
         workspace::Session,
@@ -24,7 +24,7 @@ use crate::{
 };
 use gpui::{
     App, Context, Div, Entity, Hsla, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div,
+    Styled, Window, div,
 };
 use std::time::Instant;
 
@@ -368,7 +368,7 @@ impl Shell {
                 .id(SharedString::from(format!("approve-{selector}")))
                 .flex_none()
                 .child(glyph(path, size::ICON_SMALL, tint))
-                .tooltip(Tooltip::build(tip.into(), None)),
+                .tip(tip),
         )
     }
 

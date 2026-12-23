@@ -2,7 +2,7 @@
 use crate::desktop::{
     shell::Shell,
     ui::{
-        components::{Tooltip, menu, menu_item, menu_separator},
+        components::{Tip, Tooltip, menu, menu_item, menu_separator},
         theme::icon,
     },
     workspace::State,
@@ -49,11 +49,12 @@ impl Shell {
                 let selector = selector.clone();
                 menu.child(
                     item("session-detach", icon::DETACH, "Detach", false)
-                        .tooltip(Tooltip::build(
-                            "Close this pane and keep the session running in the background."
-                                .into(),
-                            None,
-                        ))
+                        .tip(
+                            Tooltip::new(
+                                "Close this pane and keep the session running in the background.",
+                            )
+                            .beside(),
+                        )
                         .on_click(cx.listener(move |this, _, window: &mut Window, cx| {
                             this.session_menu = None;
                             this.close_pane(&selector, window, cx);

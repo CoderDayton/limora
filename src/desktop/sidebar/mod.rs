@@ -317,7 +317,7 @@ impl Shell {
             .child(self.action_button(
                 "hide-sidebar",
                 icon::SIDEBAR,
-                "Hide sidebar",
+                self.key_tip("Hide sidebar", "keys.sidebar"),
                 cx,
                 |this, _, cx| {
                     this.sidebar = false;

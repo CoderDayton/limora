@@ -7,7 +7,7 @@ use super::{
 use crate::desktop::{
     shell::Shell,
     ui::{
-        components::{Tooltip, glyph, keep_focus, line, meta, zpx},
+        components::{Tip, Tooltip, clipped, glyph, keep_focus, keyed, line, meta, zpx},
         theme::{icon, radius, size, space, token},
     },
 };
@@ -173,7 +173,7 @@ impl Shell {
                     .border(zpx(2.))
                     .border_color(token::chrome())
             }))
-            .tooltip(Tooltip::build(label, None))
+            .tip(Tooltip::new(label).beside())
             .on_click(self.click(SidebarAction::EnterSpace(space.path.clone()), cx));
         let tile = if row.selected {
             self.space_menu_trigger(tile, space, cx)
@@ -199,7 +199,7 @@ impl Shell {
             .cursor_pointer()
             .hover(|tile| tile.bg(token::hover()))
             .child(glyph(icon::PLUS, size::ICON_SMALL, token::text_muted()))
-            .tooltip(Tooltip::build("Add a space".into(), None))
+            .tip(Tooltip::new("Add a space").beside())
             .on_click(cx.listener(|this, _, window, cx| this.show_add_space(window, cx)))
     }
 
@@ -223,15 +223,16 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(zpx(space::S6))
-                    .child(
+                    .child(clipped(
+                        keyed("space-name", &space.path),
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_size(zpx(size::BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(space.name.clone()),
-                    )
+                            .font_weight(FontWeight::SEMIBOLD),
+                        space.name.clone(),
+                    ))
                     .child(self.space_more_on_hover(space, group, cx))
                     .children(self.space_new_worktree(space, cx)),
             )

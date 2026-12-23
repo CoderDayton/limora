@@ -123,7 +123,7 @@ impl Shell {
                 bar.child(control(self.action_button(
                     "show-sidebar",
                     icon::SIDEBAR,
-                    "Show sidebar",
+                    self.key_tip("Show sidebar", "keys.sidebar"),
                     cx,
                     |this, _, cx| {
                         this.sidebar = true;
@@ -153,7 +153,7 @@ impl Shell {
                 bar.child(control(self.action_button(
                     "show-files",
                     icon::PANEL,
-                    "Show files",
+                    self.key_tip("Show files", "keys.files"),
                     cx,
                     |this, _, cx| {
                         this.files = true;

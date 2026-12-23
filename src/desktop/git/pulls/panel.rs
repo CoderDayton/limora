@@ -9,8 +9,9 @@ use crate::desktop::{
     shell::{Shell, format::short_age},
     ui::{
         components::{
-            SearchBox, Tooltip, empty, glyph, group_header, icon_button, key, keyed, line, menu,
-            menu_item, menu_separator, modal_notice, outlined, pill, segmented, skeleton, zpx,
+            SearchBox, Tip, Tooltip, empty, glyph, group_header, icon_button, key, keyed, line,
+            menu, menu_item, menu_separator, modal_notice, outlined, pill, segmented, skeleton,
+            zpx,
         },
         theme::{
             icon, radius, size, space,
@@ -784,10 +785,11 @@ impl Shell {
                 gpui::AppContext::new(cx, |_| pull.clone())
             })
             .when(!quiet, |row| {
-                row.tooltip(Tooltip::build(
-                    pull.title.clone().into(),
-                    Some(pull_hint(pull, decision).into()),
-                ))
+                row.tip(
+                    Tooltip::new(pull.title.clone())
+                        .hint(SharedString::from(pull_hint(pull, decision)))
+                        .beside(),
+                )
             })
             .on_click(cx.listener(move |this, _, window, cx| this.open_pull(number, window, cx)))
             .on_mouse_down(

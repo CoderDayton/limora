@@ -75,5 +75,5 @@ pub(crate) use slider::{Steps, slider};
 pub(crate) use status_item::status_item;
 pub(crate) use switch::switch;
 pub(crate) use toolbar::toolbar;
-pub(crate) use tooltip::{Tooltip, tip};
+pub(crate) use tooltip::{Tip, Tooltip, tooltip_at};
 pub(crate) use units::{line, pane_zpx, zpx};

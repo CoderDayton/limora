@@ -28,7 +28,7 @@ impl Shell {
             .border_color(token::border())
             .child(
                 icon_button("open-settings", icon::SETTINGS)
-                    .tooltip("Settings")
+                    .tooltip(self.key_tip("Settings", "keys.settings"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_dialog(Dialog::Settings, window, cx)
                     })),

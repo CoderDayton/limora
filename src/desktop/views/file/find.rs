@@ -7,8 +7,8 @@ use crate::desktop::{
     editor::core::search::SearchOptions,
     ui::{
         components::{
-            Changed, Input, InputState, divider, find_controls, find_field, glyph, icon_button,
-            input_toggle, line, match_count, search_option_key, search_toggles, zpx,
+            Changed, Input, InputState, Tooltip, divider, find_controls, find_field, glyph,
+            icon_button, input_toggle, line, match_count, search_option_key, search_toggles, zpx,
         },
         theme::{icon, size, space, token},
     },
@@ -228,7 +228,7 @@ impl FileView {
         }
         let status = self.find_status(cx);
         let replace = self.find.replace;
-        let button = |id: &'static str, glyph: &'static str, tip: &'static str| {
+        let button = |id: &'static str, glyph: &'static str, tip: Tooltip| {
             icon_button(id, glyph).compact().tooltip(tip)
         };
         let view = cx.entity().downgrade();
@@ -251,7 +251,7 @@ impl FileView {
                     } else {
                         icon::CHEVRON_RIGHT
                     },
-                    "Replace (Ctrl+H)",
+                    Tooltip::new("Replace").keys("Ctrl+H"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.find.replace = !this.find.replace;
@@ -271,13 +271,13 @@ impl FileView {
                                 status,
                                 [
                                     (
-                                        "Previous (Shift+Enter)",
+                                        Tooltip::new("Previous").keys("Shift+Enter"),
                                         Box::new(cx.listener(|this, _, window, cx| {
                                             this.find_again(false, window, cx)
                                         })),
                                     ),
                                     (
-                                        "Next (Enter)",
+                                        Tooltip::new("Next").keys("Enter"),
                                         Box::new(cx.listener(|this, _, window, cx| {
                                             this.find_again(true, window, cx)
                                         })),
@@ -317,14 +317,14 @@ impl FileView {
                         .child(input_toggle(
                             "replace-one",
                             "Replace",
-                            "Replace (Enter)",
+                            Tooltip::new("Replace").keys("Enter"),
                             false,
                             cx.listener(|this, _, window, cx| this.replace_one(window, cx)),
                         ))
                         .child(input_toggle(
                             "replace-all",
                             "All",
-                            "Replace all (Ctrl+Enter)",
+                            Tooltip::new("Replace all").keys("Ctrl+Enter"),
                             false,
                             cx.listener(|this, _, window, cx| this.replace_all(window, cx)),
                         )),

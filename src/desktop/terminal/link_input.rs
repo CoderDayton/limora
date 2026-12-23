@@ -6,10 +6,10 @@ use super::{
     *,
 };
 use crate::desktop::ui::{
-    components::{menu, menu_item, menu_separator, zpx},
-    theme::{self, icon, radius, size, token},
+    components::{Tooltip, menu, menu_item, menu_separator, tooltip_at},
+    theme::icon,
 };
-use gpui::{AnyElement, anchored, deferred};
+use gpui::{AnyElement, SharedString, anchored, deferred};
 
 impl TerminalView {
     pub(crate) fn set_session(&mut self, cwd: PathBuf, pid: Option<u32>) {
@@ -185,13 +185,9 @@ impl TerminalView {
             );
         } else if let Some((link, position)) = &self.hover {
             overlays.push(
-                deferred(
-                    anchored()
-                        .position(*position + point(px(12.), px(18.)))
-                        .child(link_tip(&link.target)),
-                )
-                .with_priority(3)
-                .into_any_element(),
+                deferred(tooltip_at(link_tip(&link.target), around(*position)))
+                    .with_priority(3)
+                    .into_any_element(),
             );
         }
         overlays
@@ -251,30 +247,17 @@ impl TerminalView {
 }
 
 /// What a hovered link is and how to open it.
-fn link_tip(target: &Target) -> impl IntoElement {
+fn link_tip(target: &Target) -> Tooltip {
     let hint = match target {
         Target::Url(_) => "Ctrl+click to open · click for actions",
         Target::File { .. } => "Ctrl+click to edit · Ctrl+Shift+click for the default app",
     };
-    div()
-        .max_w(zpx(420.))
-        .px(zpx(9.))
-        .py(zpx(5.))
-        .flex()
-        .flex_col()
-        .gap(zpx(1.))
-        .rounded(zpx(radius::MD))
-        .bg(token::raised())
-        .border_1()
-        .border_color(token::border())
-        .shadow_md()
-        .font_family(theme::look::font())
-        .text_size(zpx(size::META))
-        .child(
-            div()
-                .truncate()
-                .text_color(token::text())
-                .child(target.label()),
-        )
-        .child(div().text_color(token::text_muted()).child(hint))
+    Tooltip::new(target.label())
+        .mono()
+        .hint(SharedString::from(hint))
+}
+
+/// The room the pointer takes up.
+fn around(position: Point<Pixels>) -> Bounds<Pixels> {
+    Bounds::centered_at(position, gpui::size(px(8.), px(16.)))
 }

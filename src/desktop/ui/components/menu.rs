@@ -12,7 +12,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-const POP: SpringConfig = SpringConfig::new(620., 50., 1.);
+pub(super) const POP: SpringConfig = SpringConfig::new(620., 50., 1.);
 const POP_RISE: f32 = 6.;
 
 pub(crate) struct Menu {

@@ -13,8 +13,8 @@ use crate::desktop::{
     shell::{Shell, chrome::drag_region, format::folder_name},
     ui::{
         components::{
-            InputState, SNAPPY, SearchBox, card_header, chevron, dot, glyph, keyed, line, menu,
-            menu_item, menu_separator, meta, mix, more_menu, panel, tip, zpx,
+            InputState, SNAPPY, SearchBox, Tip, card_header, chevron, dot, glyph, keyed, line,
+            menu, menu_item, menu_separator, meta, mix, more_menu, panel, zpx,
         },
         theme::{
             self, icon, size, space,
@@ -324,7 +324,7 @@ impl Shell {
             .child(self.action_button(
                 "hide-files",
                 icon::PANEL,
-                "Hide this panel",
+                self.key_tip("Hide this panel", "keys.files"),
                 cx,
                 |this, _, cx| {
                     this.files = false;
@@ -690,7 +690,7 @@ impl Shell {
                 }
                 cx.notify();
             }));
-        let tab = if named { tab } else { tip(tab, text) };
+        let tab = if named { tab } else { tab.tip(text) };
         tab.with_spring(
             keyed(id, "open"),
             SpringAnimation::new(SNAPPY).to(on),

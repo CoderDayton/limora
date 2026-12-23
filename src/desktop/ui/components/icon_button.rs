@@ -1,6 +1,7 @@
 use super::{
+    Tip, Tooltip,
     motion::{SNAPPY, SWING, lit, mix},
-    tip, zpx,
+    zpx,
 };
 use crate::desktop::ui::theme::{self, icon, size};
 use gpui::{
@@ -37,7 +38,7 @@ type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) struct IconButton {
     id: ElementId,
     icon: &'static str,
-    tooltip: Option<&'static str>,
+    tooltip: Option<Tooltip>,
     motion: Motion,
     danger: bool,
     toggled: bool,
@@ -63,8 +64,8 @@ pub(crate) fn icon_button(id: impl Into<ElementId>, glyph: &'static str) -> Icon
 }
 
 impl IconButton {
-    pub(crate) fn tooltip(mut self, text: &'static str) -> Self {
-        self.tooltip = Some(text);
+    pub(crate) fn tooltip(mut self, tooltip: impl Into<Tooltip>) -> Self {
+        self.tooltip = Some(tooltip.into());
         self
     }
 
@@ -201,7 +202,7 @@ impl RenderOnce for IconButton {
             })
             .child(face);
         match self.tooltip {
-            Some(text) => tip(button, text),
+            Some(tooltip) => button.tip(tooltip),
             None => button,
         }
     }
