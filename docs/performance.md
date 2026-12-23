@@ -22,7 +22,7 @@ The test is `crates/limora-core/tests/bench.rs`. It starts `lc serve` on a priva
 - Control latency: a `Status` request through the coordinator every 20 ms during the burst, timed from connect to answer.
 - Attach latency: 32 idle sessions, 64 viewers (2 per session) started together; time from connect to `Ready`.
 - Memory: `VmRSS` from `/proc/PID/status`. The "after burst" coordinator figure was taken with 16 extra viewers on the burst session that never read, on top of the 64 idle-session viewers.
-- Coordinator RSS "5 s after all viewers left" is read after the burst reader, the 16 stalled viewers and the 64 idle-session viewers are all closed. `BENCH_MALLOC_ARENA_MAX=n` in the environment starts the bench's `lc core` with `MALLOC_ARENA_MAX=n`; the diagnosis below used it.
+- Coordinator RSS "5 s after all viewers left" is read after the burst reader, the 16 stalled viewers and the 64 idle-session viewers are all closed. `BENCH_MALLOC_ARENA_MAX=n` in the environment starts the bench's `lc serve` with `MALLOC_ARENA_MAX=n`; the diagnosis below used it.
 - Before is the single-threaded worker: one PTY read, one apply and at most one control connection per 10 ms tick. After is the pipeline described in [Design](design.md#limits).
 
 ## Results

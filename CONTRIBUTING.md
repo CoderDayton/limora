@@ -34,7 +34,16 @@ Run `cgs hooks-install` after cloning to install the Lefthook checks (fmt and cl
 - **Compaction** tests reconstruct state entirely from archives, complete partial Unicode and escape sequences, and kill the process during compaction and schema upgrade. The two ignored crash-fixture tests are launched explicitly by their parent tests; they are not missing recovery checks.
 - **Worker** integration tests cover launcher independence, working directories, input receipt deduplication and ambiguous delivery, live and output-driven resizing, query replies, termination, storage pauses, malformed and slow clients, failed spawn, recovery after killing the worker, and ending a session whose folder is deleted. Regressions cover termination after the original leader exits, retrying each final persistence stage, same-batch geometry queries, and clipboard denial responses.
 - **Coordinator** tests cover duplicate and concurrent starts, coordinator replacement, partial parser restoration, archived update replay, slow viewers, controller handover and immediate detach, directory-selected reconnection with duplicate UUIDs, stopped workers and status deadlines, damaged recordings, private roots, preservation of files at the socket path, and a core stopping once its socket is removed. Replica tests reject sequence gaps, identity changes, corrupt or incomplete snapshots, and invalid stream boundaries.
-- **Git** tests (`crates/limora-git`) run against real temporary repositories: status, staging, discarding, commits, stashes, history, branches, worktrees, pull request diffs and checkouts, and the file watcher.
+- **Git** tests (`crates/limora-git`) run against real temporary repositories: status, staging, discarding, commits, stashes, history, branches, worktrees, pull request diffs and checkouts, clones, and the file watcher.
+- **Theme** tests load every built-in theme, check that its text reads on every surface, and read each format Import takes.
+
+## Adding a built-in theme
+
+1. Put it in `assets/themes/<family>.json`, in the format of [Themes](docs/themes.md#the-file), with its `author`.
+2. For a new file, add its name to `BUNDLED` in `src/desktop/ui/theme/library.rs`; the picker shows them in that order.
+3. If its colours come from a source `assets/themes/SOURCES.md` does not name, add the source and its license there, then run `cgs licenses`.
+4. Add it to the table and the count in `docs/themes.md`, and to the counts in `README.md`, `docs/features.md` and `docs/desktop.md`.
+5. Run `cargo test -p limora theme`.
 
 ## Building
 

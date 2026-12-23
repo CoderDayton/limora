@@ -103,7 +103,7 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 
 - [Features](docs/features.md): everything Limora does, with the number or limit that goes with it
 - [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
-- [Desktop window](docs/desktop.md): spaces, tabs, panes, files, git and pull requests, images, zoom, settings, light and dark mode, coming back after a restart, agent status and plan usage
+- [Desktop window](docs/desktop.md): spaces, tabs, panes, files, git and pull requests, images, zoom, keyboard shortcuts, settings, light and dark mode, coming back after a restart, agent status and plan usage
 - [Themes](docs/themes.md): the built-in themes, making and importing your own, and the file format
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
 - [Performance](docs/performance.md): measured output throughput, latency, memory and window frame cost, and what limits them

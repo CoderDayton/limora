@@ -4,7 +4,7 @@ A theme colours the whole window: the interface, the editor and the terminals. T
 
 ## Picking one
 
-**Settings → Themes** holds one theme for dark mode and one for light mode; **Editing** switches between the two. Any theme can serve either mode. **Apply to** set to Terminals only keeps Limora Dark or Limora Light everywhere but in the terminals.
+**Settings → Themes** holds one theme for dark mode and one for light mode; **Editing** switches between the two. Any theme can serve either mode. The search finds themes by name, author, and `dark` or `light`. **Apply to** set to Terminals only keeps Limora Dark or Limora Light everywhere but in the terminals.
 
 The accent comes from the theme until one is picked in **Settings → Appearance → Accent color**; **From theme** goes back.
 
