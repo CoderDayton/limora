@@ -1,0 +1,45 @@
+{
+  "author": "Ethan Schoonover",
+  "themes": [
+    {
+      "name": "Solarized Dark",
+      "background": "#002b36",
+      "foreground": "#93a1a1",
+      "accent": "#268bd2",
+      "cursor": "#839496",
+      "selection": "#073642",
+      "ansi": [
+        "#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5",
+        "#335e69", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"
+      ],
+      "syntax": {
+        "string": "#2aa198",
+        "number": "#d33682",
+        "keyword": "#859900",
+        "function": "#268bd2",
+        "type": "#b58900",
+        "constant": "#cb4b16"
+      }
+    },
+    {
+      "name": "Solarized Light",
+      "background": "#fdf6e3",
+      "foreground": "#657b83",
+      "accent": "#268bd2",
+      "cursor": "#657b83",
+      "selection": "#eee8d5",
+      "ansi": [
+        "#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#bbb5a2",
+        "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"
+      ],
+      "syntax": {
+        "string": "#218078",
+        "number": "#d33682",
+        "keyword": "#6b7b00",
+        "function": "#268bd2",
+        "type": "#916e00",
+        "constant": "#cb4b16"
+      }
+    }
+  ]
+}

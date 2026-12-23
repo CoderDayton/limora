@@ -31,7 +31,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if dialog == Dialog::Settings {
-            self.reset_settings_ui(cx);
+            self.reset_settings_ui(window, cx);
             self.look_for_agents(cx);
             self.look_for_tools(cx);
         }

@@ -1,0 +1,37 @@
+{
+  "author": "Sven Greb",
+  "themes": [
+    {
+      "name": "Nord",
+      "background": "#2e3440",
+      "foreground": "#d8dee9",
+      "accent": "#88c0d0",
+      "cursor": "#eceff4",
+      "selection": "#eceff4",
+      "ansi": [
+        "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
+        "#596377", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"
+      ],
+      "syntax": {
+        "string": "#a3be8c",
+        "number": "#b48ead",
+        "keyword": "#81a1c1",
+        "function": "#88c0d0",
+        "type": "#8fbcbb",
+        "constant": "#b48ead"
+      }
+    },
+    {
+      "name": "Nord Light",
+      "background": "#e5e9f0",
+      "foreground": "#414858",
+      "accent": "#5e81ac",
+      "cursor": "#7bb3c3",
+      "selection": "#d8dee9",
+      "ansi": [
+        "#3b4252", "#bf616a", "#96b17f", "#c5a565", "#81a1c1", "#b48ead", "#7bb3c3", "#a5abb6",
+        "#4c566a", "#bf616a", "#96b17f", "#c5a565", "#81a1c1", "#b48ead", "#82afae", "#eceff4"
+      ]
+    }
+  ]
+}

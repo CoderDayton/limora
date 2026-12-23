@@ -181,7 +181,7 @@ Ctrl+, opens Settings. A change applies at once and is saved in `$XDG_CONFIG_HOM
 | General | What a launch reopens (every space, the last one, or nothing) and whether running sessions rejoin it, the folder the space picker starts in, the time format, questions before closing, update checks |
 | Appearance | Color mode, accent, interface font, zoom, density, corner radius (panes have their own), animations |
 | Terminal | Font, cursor, minimum contrast, images, padding, scrollback rows, wheel and scrollbar, mouse and clipboard, bell |
-| Color schemes | The terminal's colours for dark and light mode, pane opacity, dimming of inactive panes |
+| Themes | The theme for dark and light mode, your own themes, the terminal's background, pane opacity, dimming of inactive panes |
 | Panes & layout | Default layout, minimum pane size, gap, where a new pane opens, the pane header, and the shell, its arguments and its folder |
 | Sidebar & files | The sidebar's side, layout, rows, sorting and filters, the folders for new projects and worktrees, the Files panel |
 | Editor | How files open, text, wrapping, saving, language servers and tools |
@@ -205,11 +205,10 @@ Each setting is saved under its own key, such as `terminal.cursor`. Three sizes 
 
 **Settings → Appearance → Color mode** is Dark (the default), Light or System, which follows the desktop, also when it changes while the window is open. In light mode, picked colours that are too pale to read (the accent, tab and space colours, file icons) are darkened, keeping their hue.
 
-The terminal has a colour scheme for each mode, picked in **Settings → Color schemes**, where **Editing** switches between the two. The page opens on the mode that is showing.
+Each mode has its own theme, picked in **Settings → Themes**, where **Editing** switches between the two. The page opens on the mode that is showing.
 
-- Limora Dark is the default for dark mode and Limora Light for light mode. Tokyo Night, Gruvbox, Catppuccin Mocha, Solarized Dark, Nord and Dracula are built in too, and any scheme can serve either mode.
-- **Import** reads a Ghostty config, or a Warp theme or other YAML file, and picks it for the mode being edited. Colours the file leaves out come from the default scheme. Imports are kept in `schemes.json` beside `settings.json`; importing the same name again replaces it.
-- **Background** set to Match interface puts the interface's own background behind terminal text instead of the scheme's.
+- Limora Dark is the default for dark mode and Limora Light for light mode. 50 more are built in, and you can make or import your own: see [Themes](themes.md).
+- **Background** set to Match interface puts the interface's own background behind terminal text instead of the theme's.
 - Programs are told these colours, so ones that adapt to light or dark pick the right one: the text and background colours when they ask (OSC 10 and 11), whether the terminal is light or dark (`CSI ? 996 n`), and a notice when that changes if they turned on mode 2031. A program that asks only when it starts keeps its colours until it is restarted. Sessions started by an older build are not told.
 
 ## The terminal

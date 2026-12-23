@@ -1,8 +1,5 @@
 //! The settings window's rows and the control each kind of setting uses.
-use super::{
-    catalog::{self, Control, Item, Range, SCHEMES},
-    import::{Format, Scheme},
-};
+use super::catalog::{self, Control, Item, Range};
 use crate::desktop::{
     shell::Shell,
     ui::{
@@ -19,7 +16,7 @@ use crate::desktop::{
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, deferred, div,
-    prelude::FluentBuilder, px, rgb,
+    prelude::FluentBuilder, px,
 };
 
 const COMBO_FROM: usize = 8;
@@ -379,11 +376,18 @@ impl Shell {
     fn run_settings_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             "advanced.open_file" => self.open_settings_file(cx),
-            "colors.import_ghostty" => {
-                self.import_scheme("colors.import_ghostty", Format::Ghostty, window, cx)
+            "colors.import" => self.import_theme("colors.import", window, cx),
+            "colors.new" => {
+                if let Err(error) = self.new_theme(window, cx) {
+                    let note = format!("Not created: {error:#}");
+                    self.settings_ui.note = Some(("colors.new", note, None));
+                }
             }
-            "colors.import_yaml" => {
-                self.import_scheme("colors.import_yaml", Format::Yaml, window, cx)
+            "colors.folder" => {
+                if let Err(error) = self.show_themes_folder(cx) {
+                    let note = format!("Not opened: {error:#}");
+                    self.settings_ui.note = Some(("colors.folder", note, None));
+                }
             }
             "about.version" => self.check_updates_now("about.version", cx),
             "about.licenses" => match super::licenses::write() {
@@ -405,7 +409,6 @@ impl Shell {
                 self.settings.reset_prefs();
                 self.apply_sizes(window, cx);
                 self.apply_look(window, cx);
-                self.apply_scheme(window, cx);
                 crate::desktop::terminal::input::set_keys(&self.settings, cx);
                 self.restyle_files(window, cx);
                 crate::desktop::logger::set_level(&self.settings.text("advanced.log_level"));
@@ -468,73 +471,6 @@ impl Shell {
                 span("日本語 ✓ ✗", token::text()),
             ]))
             .child(text_line(vec![span("❯", Tone::Accent.solid()), cursor]))
-    }
-
-    /// Cards for each terminal colour scheme, for the mode Editing names.
-    pub(crate) fn scheme_picker(&self, _group: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let slot = match self.settings.text("colors.editing").as_str() {
-            "light" => &catalog::SCHEME_LIGHT,
-            _ => &catalog::SCHEME,
-        };
-        let current = self.settings.pref(slot);
-        band()
-            .py(zpx(theme::space::S16))
-            .flex()
-            .flex_wrap()
-            .gap(zpx(space::S12))
-            .children(
-                SCHEMES
-                    .iter()
-                    .map(|scheme| scheme.card)
-                    .chain(self.imported.iter().map(Scheme::card))
-                    .map(|(name, background, foreground, accent)| {
-                        let chosen = current.as_str() == Some(name);
-                        let name = SharedString::from(name.to_owned());
-                        div()
-                            .id(id("scheme", &name))
-                            .w(zpx(160.))
-                            .overflow_hidden()
-                            .rounded(zpx(radius::MD))
-                            .border_2()
-                            .border_color(if chosen {
-                                Tone::Accent.solid()
-                            } else {
-                                token::border()
-                            })
-                            .cursor_pointer()
-                            .hover(|card| card.border_color(token::text_muted()))
-                            .child(
-                                div()
-                                    .bg(rgb(background))
-                                    .px(zpx(space::S10))
-                                    .py(zpx(space::S8))
-                                    .font_family(theme::MONO)
-                                    .text_size(zpx(size::LABEL))
-                                    .child(div().text_color(rgb(foreground)).child("$ ls"))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap(zpx(space::S8))
-                                            .child(div().text_color(rgb(accent)).child("src/"))
-                                            .child(
-                                                div().text_color(rgb(foreground)).child("README"),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .px(zpx(space::S10))
-                                    .py(zpx(space::S6))
-                                    .bg(token::raised())
-                                    .text_size(zpx(size::META))
-                                    .child(name.clone()),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let name = name.to_string().into();
-                                this.change_pref(slot, Some(name), window, cx);
-                            }))
-                    }),
-            )
     }
 }
 
@@ -638,9 +574,16 @@ fn swatches(
     colors: &'static [u32],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let own = catalog::THEME_ACCENT;
     div()
         .flex()
+        .items_center()
         .gap(zpx(space::S8))
+        .child(
+            pill(id(item.key, own), "From theme", value == own).on_click(cx.listener(
+                move |this, _, window, cx| this.change_pref(item, Some(own.into()), window, cx),
+            )),
+        )
         .children(colors.iter().map(|&accent| {
             let saved = format!("#{accent:06x}");
             let chosen = value.eq_ignore_ascii_case(&saved);

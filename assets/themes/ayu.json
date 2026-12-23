@@ -1,0 +1,57 @@
+{
+  "author": "Ike Ku",
+  "themes": [
+    {
+      "name": "Ayu Dark",
+      "background": "#0b0e14",
+      "foreground": "#bfbdb6",
+      "accent": "#e6b450",
+      "cursor": "#e6b450",
+      "selection": "#1b3a5b",
+      "ansi": [
+        "#11151c", "#ea6c73", "#7fd962", "#f9af4f", "#53bdfa", "#cda1fa", "#90e1c6", "#c7c7c7",
+        "#686868", "#f07178", "#aad94c", "#ffb454", "#59c2ff", "#d2a6ff", "#95e6cb", "#ffffff"
+      ],
+      "syntax": {
+        "string": "#aad94c",
+        "number": "#d2a6ff",
+        "keyword": "#ff8f40",
+        "function": "#ffb454",
+        "type": "#59c2ff",
+        "constant": "#d2a6ff"
+      }
+    },
+    {
+      "name": "Ayu Mirage",
+      "background": "#1f2430",
+      "foreground": "#cccac2",
+      "accent": "#ffcc66",
+      "cursor": "#ffcc66",
+      "selection": "#274364",
+      "ansi": [
+        "#171b24", "#ed8274", "#87d96c", "#facc6e", "#6dcbfa", "#dabafa", "#90e1c6", "#c7c7c7",
+        "#686868", "#f28779", "#d5ff80", "#ffd173", "#73d0ff", "#dfbfff", "#95e6cb", "#ffffff"
+      ],
+      "syntax": {
+        "string": "#d5ff80",
+        "number": "#dfbfff",
+        "keyword": "#ffad66",
+        "function": "#ffd173",
+        "type": "#73d0ff",
+        "constant": "#dfbfff"
+      }
+    },
+    {
+      "name": "Ayu Light",
+      "background": "#f8f9fa",
+      "foreground": "#5c6166",
+      "accent": "#ffaa33",
+      "cursor": "#ffaa33",
+      "selection": "#d3e1f5",
+      "ansi": [
+        "#000000", "#ea6c6d", "#6cbf43", "#eca944", "#3199e1", "#9e75c7", "#46ba94", "#bababa",
+        "#686868", "#f07171", "#86b300", "#f2ae49", "#399ee6", "#a37acc", "#4cbf99", "#d1d1d1"
+      ]
+    }
+  ]
+}

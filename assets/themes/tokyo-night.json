@@ -1,0 +1,57 @@
+{
+  "author": "enkia and folke",
+  "themes": [
+    {
+      "name": "Tokyo Night",
+      "background": "#1a1b26",
+      "foreground": "#c0caf5",
+      "accent": "#7aa2f7",
+      "cursor": "#c0caf5",
+      "selection": "#283457",
+      "ansi": [
+        "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+        "#414868", "#ff899d", "#9fe044", "#faba4a", "#8db0ff", "#c7a9ff", "#a4daff", "#c0caf5"
+      ],
+      "syntax": { "number": "#ff9e64", "type": "#2ac3de", "constant": "#ff9e64" }
+    },
+    {
+      "name": "Tokyo Night Storm",
+      "background": "#24283b",
+      "foreground": "#c0caf5",
+      "accent": "#7aa2f7",
+      "cursor": "#c0caf5",
+      "selection": "#364a82",
+      "ansi": [
+        "#1d202f", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+        "#4e5575", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"
+      ],
+      "syntax": { "number": "#ff9e64", "type": "#2ac3de", "constant": "#ff9e64" }
+    },
+    {
+      "name": "Tokyo Night Moon",
+      "background": "#222436",
+      "foreground": "#c8d3f5",
+      "accent": "#82aaff",
+      "cursor": "#c8d3f5",
+      "selection": "#2d3f76",
+      "ansi": [
+        "#1b1d2b", "#ff757f", "#c3e88d", "#ffc777", "#82aaff", "#c099ff", "#86e1fc", "#828bb8",
+        "#444a73", "#ff757f", "#c3e88d", "#ffc777", "#82aaff", "#c099ff", "#86e1fc", "#c8d3f5"
+      ],
+      "syntax": { "number": "#ff966c", "type": "#65bcff", "constant": "#ff966c" }
+    },
+    {
+      "name": "Tokyo Night Day",
+      "background": "#e1e2e7",
+      "foreground": "#3760bf",
+      "accent": "#2e7de9",
+      "cursor": "#3760bf",
+      "selection": "#99a7df",
+      "ansi": [
+        "#e9e9ed", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#6172b0",
+        "#a1a6c5", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#3760bf"
+      ],
+      "syntax": { "number": "#b15c00", "constant": "#b15c00" }
+    }
+  ]
+}

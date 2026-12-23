@@ -1,0 +1,37 @@
+{
+  "author": "cocopon",
+  "themes": [
+    {
+      "name": "Iceberg Dark",
+      "background": "#161821",
+      "foreground": "#c6c8d1",
+      "accent": "#84a0c6",
+      "cursor": "#c6c8d1",
+      "selection": "#272c42",
+      "ansi": [
+        "#1e2132", "#e27878", "#b4be82", "#e2a478", "#84a0c6", "#a093c7", "#89b8c2", "#c6c8d1",
+        "#6b7089", "#e98989", "#c0ca8e", "#e9b189", "#91acd1", "#ada0d3", "#95c4ce", "#d2d4de"
+      ],
+      "syntax": {
+        "string": "#89b8c2",
+        "number": "#a093c7",
+        "keyword": "#84a0c6",
+        "function": "#b4be82",
+        "type": "#89b8c2",
+        "constant": "#a093c7"
+      }
+    },
+    {
+      "name": "Iceberg Light",
+      "background": "#e8e9ec",
+      "foreground": "#33374c",
+      "accent": "#2d539e",
+      "cursor": "#33374c",
+      "selection": "#c9cdd7",
+      "ansi": [
+        "#dcdfe7", "#cc517a", "#668e3d", "#c57339", "#2d539e", "#7759b4", "#3f83a6", "#33374c",
+        "#8389a3", "#cc3768", "#598030", "#b6662d", "#22478e", "#6845ad", "#327698", "#262a3f"
+      ]
+    }
+  ]
+}

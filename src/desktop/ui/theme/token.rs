@@ -1,43 +1,40 @@
-use super::{
-    ACCENT, APP, BACKDROP, BORDER, CHROME, DANGER, FAINT, MENU_CARD, MENU_GROUND, MENU_HOVER,
-    MENU_PRESS, MUTED, OK, PANE, RAISED, RECOVERED, SELECTION, SUBTLE, TEXT, WARM, WARN, color,
-};
+use super::{Slot, color};
 use gpui::Hsla;
 
 pub fn chrome() -> Hsla {
-    color(CHROME)
+    color(Slot::Chrome)
 }
 
 pub fn app() -> Hsla {
-    color(APP)
+    color(Slot::App)
 }
 
 pub fn pane() -> Hsla {
-    color(PANE)
+    color(Slot::Pane)
 }
 
 pub fn backdrop() -> Hsla {
-    color(BACKDROP)
+    color(Slot::Backdrop)
 }
 
 pub fn raised() -> Hsla {
-    color(RAISED)
+    color(Slot::Raised)
 }
 
 pub fn menu_ground() -> Hsla {
-    color(MENU_GROUND)
+    color(Slot::MenuGround)
 }
 
 pub fn menu_card() -> Hsla {
-    color(MENU_CARD)
+    color(Slot::MenuCard)
 }
 
 pub fn menu_hover() -> Hsla {
-    color(MENU_HOVER)
+    color(Slot::MenuHover)
 }
 
 pub fn menu_press() -> Hsla {
-    color(MENU_PRESS)
+    color(Slot::MenuPress)
 }
 
 pub fn scrim() -> Hsla {
@@ -45,15 +42,15 @@ pub fn scrim() -> Hsla {
 }
 
 pub fn raised_soft() -> Hsla {
-    color(RAISED).opacity(0.6)
+    color(Slot::Raised).opacity(0.6)
 }
 
 pub fn raised_faint() -> Hsla {
-    color(RAISED).opacity(0.35)
+    color(Slot::Raised).opacity(0.35)
 }
 
 pub fn row_glow() -> Hsla {
-    color(RAISED).blend(color(BORDER).opacity(0.5))
+    color(Slot::Raised).blend(color(Slot::Border).opacity(0.5))
 }
 
 pub fn wash(c: Hsla) -> Hsla {
@@ -61,15 +58,15 @@ pub fn wash(c: Hsla) -> Hsla {
 }
 
 pub fn hover() -> Hsla {
-    color(TEXT).opacity(0.06)
+    color(Slot::Text).opacity(0.06)
 }
 
 pub fn hover_raised() -> Hsla {
-    color(TEXT).opacity(0.08)
+    color(Slot::Text).opacity(0.08)
 }
 
 pub fn selected() -> Hsla {
-    color(SELECTION)
+    color(Slot::Selection)
 }
 
 pub fn tint(solid: Hsla) -> Hsla {
@@ -81,23 +78,23 @@ pub fn edge(solid: Hsla) -> Hsla {
 }
 
 pub fn track() -> Hsla {
-    color(TEXT).opacity(0.1)
+    color(Slot::Text).opacity(0.1)
 }
 
 pub fn text() -> Hsla {
-    color(TEXT)
+    color(Slot::Text)
 }
 
 pub fn text_secondary() -> Hsla {
-    color(SUBTLE)
+    color(Slot::Subtle)
 }
 
 pub fn text_muted() -> Hsla {
-    color(MUTED)
+    color(Slot::Muted)
 }
 
 pub fn text_faint() -> Hsla {
-    color(FAINT)
+    color(Slot::Faint)
 }
 
 pub fn dimmed(tint: Hsla) -> Hsla {
@@ -105,39 +102,39 @@ pub fn dimmed(tint: Hsla) -> Hsla {
 }
 
 pub fn border() -> Hsla {
-    color(BORDER)
+    color(Slot::Border)
 }
 
 pub fn border_faint() -> Hsla {
-    color(RAISED).blend(color(BORDER).opacity(0.25))
+    color(Slot::Raised).blend(color(Slot::Border).opacity(0.25))
 }
 
 pub fn border_subtle() -> Hsla {
-    color(BORDER).opacity(0.6)
+    color(Slot::Border).opacity(0.6)
 }
 
 pub fn focus() -> Hsla {
-    color(ACCENT)
+    color(Slot::Accent)
 }
 
 pub fn focus_ring() -> Hsla {
-    color(ACCENT).opacity(0.7)
+    color(Slot::Accent).opacity(0.7)
 }
 
 pub fn highlight() -> Hsla {
-    color(WARM).opacity(0.25)
+    color(Slot::Warm).opacity(0.25)
 }
 
 pub fn thumb() -> Hsla {
-    color(TEXT).opacity(0.2)
+    color(Slot::Text).opacity(0.2)
 }
 
 pub fn thumb_hover() -> Hsla {
-    color(TEXT).opacity(0.32)
+    color(Slot::Text).opacity(0.32)
 }
 
 pub fn thumb_drag() -> Hsla {
-    color(TEXT).opacity(0.38)
+    color(Slot::Text).opacity(0.38)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,13 +151,13 @@ pub enum Tone {
 impl Tone {
     pub fn solid(self) -> Hsla {
         color(match self {
-            Tone::Neutral => MUTED,
-            Tone::Accent => ACCENT,
-            Tone::Ok => OK,
-            Tone::Warn => WARN,
-            Tone::Warm => WARM,
-            Tone::Danger => DANGER,
-            Tone::Recovered => RECOVERED,
+            Tone::Neutral => Slot::Muted,
+            Tone::Accent => Slot::Accent,
+            Tone::Ok => Slot::Ok,
+            Tone::Warn => Slot::Warn,
+            Tone::Warm => Slot::Warm,
+            Tone::Danger => Slot::Danger,
+            Tone::Recovered => Slot::Recovered,
         })
     }
 

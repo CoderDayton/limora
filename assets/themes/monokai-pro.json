@@ -1,0 +1,22 @@
+{
+  "name": "Monokai Pro",
+  "author": "Wimer Hazenberg",
+  "background": "#2d2a2e",
+  "foreground": "#fcfcfa",
+  "accent": "#ffd866",
+  "cursor": "#c1c0c0",
+  "selection": "#5b595c",
+  "ansi": [
+    "#2d2a2e", "#ff6188", "#a9dc76", "#ffd866", "#fc9867", "#ab9df2", "#78dce8", "#fcfcfa",
+    "#727072", "#ff6188", "#a9dc76", "#ffd866", "#fc9867", "#ab9df2", "#78dce8", "#fcfcfa"
+  ],
+  "ui": { "warning": "#fc9867", "info": "#78dce8" },
+  "syntax": {
+    "string": "#ffd866",
+    "number": "#ab9df2",
+    "keyword": "#ff6188",
+    "function": "#a9dc76",
+    "type": "#78dce8",
+    "constant": "#ab9df2"
+  }
+}

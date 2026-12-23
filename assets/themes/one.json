@@ -1,0 +1,38 @@
+{
+  "author": "Atom",
+  "themes": [
+    {
+      "name": "One Dark",
+      "background": "#282c34",
+      "foreground": "#abb2bf",
+      "accent": "#61afef",
+      "cursor": "#528bff",
+      "selection": "#3e4451",
+      "ansi": [
+        "#21252b", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf",
+        "#767676", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf"
+      ],
+      "syntax": {
+        "string": "#98c379",
+        "number": "#d19a66",
+        "keyword": "#c678dd",
+        "function": "#61afef",
+        "type": "#e5c07b",
+        "constant": "#d19a66"
+      }
+    },
+    {
+      "name": "One Light",
+      "background": "#fafafa",
+      "foreground": "#383a42",
+      "accent": "#4078f2",
+      "cursor": "#526fff",
+      "selection": "#e5e5e6",
+      "ansi": [
+        "#383a42", "#e45649", "#50a14f", "#c18401", "#4078f2", "#a626a4", "#0184bc", "#a0a1a7",
+        "#696c77", "#e45649", "#50a14f", "#c18401", "#4078f2", "#a626a4", "#0184bc", "#fafafa"
+      ],
+      "syntax": { "number": "#986801", "constant": "#986801" }
+    }
+  ]
+}

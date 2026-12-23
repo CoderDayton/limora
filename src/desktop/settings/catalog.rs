@@ -34,7 +34,6 @@ pub(crate) enum Initial {
     Bool(bool),
     Num(f32),
     Text(&'static str),
-    Color(u32),
     /// Actions hold nothing.
     Nothing,
 }
@@ -55,7 +54,6 @@ impl Initial {
             Self::Bool(on) => on.into(),
             Self::Num(number) => number.into(),
             Self::Text(text) => text.into(),
-            Self::Color(rgb) => format!("#{rgb:06x}").into(),
             Self::Nothing => serde_json::Value::Null,
         }
     }
@@ -66,7 +64,9 @@ impl Initial {
 pub(crate) enum Extra {
     None,
     TerminalPreview,
-    SchemePicker,
+    ThemePicker,
+    /// Theme files that did not load.
+    ThemeProblems,
     LanguageTools,
 }
 
@@ -281,115 +281,20 @@ const EDITOR_SIZES: &[&str] = &[
 pub(crate) const ACCENTS: &[u32] = &[
     0xb3a4f7, 0x8fb4f2, 0x8fd9d0, 0xa6dba0, 0xf2d48f, 0xe8834f, 0xf28fad, 0xc9cce0,
 ];
-/// A built-in terminal colour scheme.
-pub(crate) struct BuiltIn {
-    /// Name, background, foreground, accent.
-    pub card: (&'static str, u32, u32, u32),
-    /// `None` paints the terminal's defaults.
-    pub palette: Option<Palette>,
-}
-
-pub(crate) struct Palette {
-    pub cursor: u32,
-    pub selection: u32,
-    pub ansi: [u32; 16],
-}
-
-pub(crate) const SCHEMES: &[BuiltIn] = &[
-    BuiltIn {
-        card: ("Limora Dark", 0x1d1e22, 0xe2e3e8, 0xb3a4f7),
-        palette: None,
-    },
-    BuiltIn {
-        card: ("Limora Light", 0xfbfbfd, 0x23242b, 0x6b54e6),
-        palette: Some(Palette {
-            cursor: 0x6b54e6,
-            selection: 0xd9d2fb,
-            ansi: [
-                0x23242b, 0xc2335f, 0x2f7d3a, 0x8a6a00, 0x2f63b8, 0x7a3fc2, 0x1f7f75, 0x666975,
-                0x6f727e, 0xcc3563, 0x26803c, 0x8a6900, 0x3569c8, 0x8a4fd6, 0x197a70, 0x7a7d89,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Tokyo Night", 0x1a1b26, 0xc0caf5, 0x7aa2f7),
-        palette: Some(Palette {
-            cursor: 0xc0caf5,
-            selection: 0x283457,
-            ansi: [
-                0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
-                0x414868, 0xff899d, 0x9fe044, 0xfaba4a, 0x8db0ff, 0xc7a9ff, 0xa4daff, 0xc0caf5,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Gruvbox", 0x282828, 0xebdbb2, 0xfabd2f),
-        palette: Some(Palette {
-            cursor: 0xebdbb2,
-            selection: 0x665c54,
-            ansi: [
-                0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
-                0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Catppuccin Mocha", 0x1e1e2e, 0xcdd6f4, 0xcba6f7),
-        palette: Some(Palette {
-            cursor: 0xf5e0dc,
-            selection: 0xf5e0dc,
-            ansi: [
-                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
-                0x585b70, 0xf7aec2, 0xc2ecbf, 0xfcd682, 0xaeccfc, 0xf398da, 0xb1eae1, 0xa6adc8,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Solarized Dark", 0x002b36, 0x93a1a1, 0x268bd2),
-        palette: Some(Palette {
-            cursor: 0x839496,
-            selection: 0x073642,
-            ansi: [
-                0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
-                0x335e69, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Nord", 0x2e3440, 0xd8dee9, 0x88c0d0),
-        palette: Some(Palette {
-            cursor: 0xeceff4,
-            selection: 0xeceff4,
-            ansi: [
-                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
-                0x596377, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-            ],
-        }),
-    },
-    BuiltIn {
-        card: ("Dracula", 0x282a36, 0xf8f8f2, 0xbd93f9),
-        palette: Some(Palette {
-            cursor: 0xf8f8f2,
-            selection: 0x44475a,
-            ansi: [
-                0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
-                0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
-            ],
-        }),
-    },
-];
-/// What the scheme picker saves; it is drawn as cards, not as a row.
+/// What the accent setting says to use the theme's own.
+pub(crate) const THEME_ACCENT: &str = "theme";
+/// What the theme picker saves; it is drawn as cards, not as a row.
 pub(crate) const SCHEME: Item = Item {
     key: "colors.scheme",
-    label: "Color scheme",
+    label: "Theme",
     hint: "",
     control: Control::Shortcut,
     default: Initial::Text("Limora Dark"),
 };
-/// The scheme for light mode, picked while Editing is on Light mode.
+/// The theme for light mode, picked while Editing is on Light mode.
 pub(crate) const SCHEME_LIGHT: Item = Item {
     key: "colors.scheme_light",
-    label: "Light color scheme",
+    label: "Light theme",
     hint: "",
     control: Control::Shortcut,
     default: Initial::Text("Limora Light"),
@@ -510,7 +415,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         label: "Accent color",
                         hint: "Focus rings, selection and the active session.",
                         control: Control::Swatches(ACCENTS),
-                        default: Initial::Color(0xb3a4f7),
+                        default: Initial::Text(THEME_ACCENT),
                     },
                 ],
             ),
@@ -893,14 +798,14 @@ pub(crate) const CATEGORIES: &[Category] = &[
         ],
     },
     Category {
-        name: "Color schemes",
-        blurb: "The terminal palette, with imports from other terminals.",
+        name: "Themes",
+        blurb: "The colors of the interface, the editor and terminals.",
         icon: icon::STAR,
         groups: &[
             Group {
-                title: "Scheme",
+                title: "Theme",
                 hint: "Pick one for dark mode and one for light mode.",
-                extra: Extra::SchemePicker,
+                extra: Extra::ThemePicker,
                 items: &[
                     choice(
                         "colors.editing",
@@ -909,17 +814,37 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         "dark",
                         &[("dark", "Dark mode"), ("light", "Light mode")],
                     ),
+                    choice(
+                        "colors.apply_to",
+                        "Apply to",
+                        "Terminals only keeps Limora's own colors everywhere else.",
+                        "everything",
+                        &[("everything", "Everything"), ("terminal", "Terminals only")],
+                    ),
+                ],
+            },
+            Group {
+                title: "Your themes",
+                hint: "A theme is one file. Saving it repaints Limora right away.",
+                extra: Extra::ThemeProblems,
+                items: &[
                     action(
-                        "colors.import_ghostty",
-                        "Import from Ghostty",
-                        "Reads a Ghostty config file.",
+                        "colors.new",
+                        "New theme",
+                        "Starts from the theme picked above and opens in the editor.",
+                        "Create",
+                    ),
+                    action(
+                        "colors.import",
+                        "Import a theme",
+                        "From VS Code, Ghostty, kitty, Alacritty, Windows Terminal, Warp or base16.",
                         "Import",
                     ),
                     action(
-                        "colors.import_yaml",
-                        "Import from Warp or YAML",
-                        "Reads a Warp theme or YAML file.",
-                        "Import",
+                        "colors.folder",
+                        "Themes folder",
+                        "Theme files put here show up above.",
+                        "Open",
                     ),
                 ],
             },
@@ -931,8 +856,8 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         "colors.background",
                         "Background",
                         "Behind terminal text.",
-                        "Scheme",
-                        &["Scheme", "Match interface"],
+                        "Theme",
+                        &["Theme", "Match interface"],
                     ),
                     slider(
                         "colors.opacity",
@@ -1743,8 +1668,8 @@ mod tests {
                     assert!((range.min..=range.max).contains(&value), "{}", item.key);
                 }
                 (Control::Text { .. } | Control::Shortcut, Initial::Text(_)) => {}
-                (Control::Swatches(colors), Initial::Color(value)) => {
-                    assert!(colors.contains(&value), "{}", item.key);
+                (Control::Swatches(_), Initial::Text(value)) => {
+                    assert_eq!(value, THEME_ACCENT, "{}", item.key);
                 }
                 (Control::Action(_), Initial::Nothing) => {}
                 _ => panic!("{} has a default its control cannot show", item.key),

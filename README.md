@@ -23,7 +23,7 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 - **Agent status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab.
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes.
 - **Git and pull requests.** Stage, commit, browse history and switch branches beside the terminal, and open, review and merge GitHub pull requests in a tab. See [Files and the status bar](docs/desktop.md#files-and-the-status-bar).
-- **Light and dark.** Follow the desktop or pick one, each with its own terminal colour scheme. See [Light and dark mode](docs/desktop.md#light-and-dark-mode).
+- **Themes.** 52 built in, for the interface, the editor and the terminals, with one each for light and dark mode. Make your own in a file that repaints the window as you save, or import one from VS Code, Ghostty, kitty and others. See [Themes](docs/themes.md).
 
 Everything else, with its limits, is in [Features](docs/features.md); the full behavior of the window is in the [desktop guide](docs/desktop.md).
 
@@ -104,6 +104,7 @@ The first build downloads and builds pinned dependencies, so it needs network ac
 - [Features](docs/features.md): everything Limora does, with the number or limit that goes with it
 - [CLI](docs/cli.md): every `lc` command, the coordinator, worker controls, recordings and compaction
 - [Desktop window](docs/desktop.md): spaces, tabs, panes, files, git and pull requests, images, zoom, settings, light and dark mode, coming back after a restart, agent status and plan usage
+- [Themes](docs/themes.md): the built-in themes, making and importing your own, and the file format
 - [Design](docs/design.md): how the core keeps state durable, its invariants and limits
 - [Performance](docs/performance.md): measured output throughput, latency, memory and window frame cost, and what limits them
 

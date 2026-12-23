@@ -1,12 +1,18 @@
 //! The settings window: categories on the left, their settings on the right.
 //! Rows come from `catalog`; their controls are in `controls`.
-use super::catalog::{self, CATEGORIES, Category, Control, Extra, Group, Item};
+use super::{
+    catalog::{self, CATEGORIES, Category, Control, Extra, Group, Item},
+    gallery, themes,
+};
 use crate::desktop::{
     settings,
     shell::Shell,
     terminal::input::{self, shortcut_text},
     ui::{
-        components::{Changed, Input, InputState, dismiss_layer, glyph, icon_button, line, zpx},
+        components::{
+            Changed, Input, InputState, clear_glyph_cache, dismiss_layer, glyph, icon_button, line,
+            zpx,
+        },
         theme::{
             self, icon, radius, size, space,
             token::{self, Tone},
@@ -36,6 +42,8 @@ pub(crate) struct SettingsUi {
     /// The dropdown that is open.
     pub(crate) open_select: Option<&'static str>,
     pub(crate) scroll: ScrollHandle,
+    /// The gallery shows every theme, not the first few.
+    pub(crate) all_themes: bool,
     pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
     pub(crate) tools_task: Option<gpui::Task<()>>,
     /// What an action button last reported: its key, text and a link to open.
@@ -64,6 +72,7 @@ impl SettingsUi {
             recording: None,
             open_select: None,
             scroll: ScrollHandle::new(),
+            all_themes: false,
             tools: Vec::new(),
             tools_task: None,
             note: None,
@@ -106,16 +115,15 @@ impl Shell {
         if item.key == "files.minimap" || item.key.starts_with("editor.") {
             self.restyle_files(window, cx);
         }
-        if item.key.starts_with("appearance.") || item.key.starts_with("colors.") {
-            self.apply_look(window, cx);
-            // Light and dark mode each have their own terminal scheme.
-            self.apply_scheme(window, cx);
+        let appearance = item.key.starts_with("appearance.");
+        if appearance || item.key.starts_with("colors.") {
+            let painted = self.apply_look(window, cx);
+            if painted || appearance {
+                self.restyle_files(window, cx);
+            }
         }
         if item.key == "appearance.theme" {
-            self.edit_shown_scheme();
-        }
-        if item.key.starts_with("appearance.") {
-            self.restyle_files(window, cx);
+            self.edit_shown_scheme(window);
         }
         self.save_settings();
         cx.notify();
@@ -132,12 +140,23 @@ impl Shell {
         self.restyle_files(window, cx);
     }
 
-    /// Theme, accent and interface font from the settings, repainted.
-    pub(crate) fn apply_look(&self, window: &mut Window, cx: &mut gpui::App) {
-        theme::look::set(self.settings.look(system_light(window)));
+    /// Theme, accent and interface font from the settings, repainted;
+    /// whether any colour changed.
+    pub(crate) fn apply_look(&self, window: &mut Window, cx: &mut gpui::App) -> bool {
+        theme::look::set(self.settings.look());
         theme::look::apply(window, cx);
+        let changed = themes::paint(&self.settings, &self.themes.library, system_light(window));
+        if changed {
+            // File icons are tinted for the theme.
+            clear_glyph_cache();
+        }
+        themes::save_ground(&self.root);
+        for pane in self.panes.values() {
+            pane.view.read(cx).apply_screen_settings();
+        }
         // Every view paints with the new look, terminals included.
         window.refresh();
+        changed
     }
 
     pub(crate) fn save_settings(&mut self) {
@@ -146,9 +165,9 @@ impl Shell {
         }
     }
 
-    /// Point the scheme picker at the mode that is showing, so a pick shows.
-    fn edit_shown_scheme(&mut self) {
-        let mode = if theme::look::light() {
+    /// Point the theme picker at the mode that is showing, so a pick shows.
+    fn edit_shown_scheme(&mut self, window: &Window) {
+        let mode = if self.settings.light(system_light(window)) {
             "light"
         } else {
             "dark"
@@ -159,13 +178,14 @@ impl Shell {
     }
 
     /// Opens on its last category with nothing half-edited.
-    pub(crate) fn reset_settings_ui(&mut self, cx: &mut Context<Self>) {
-        self.edit_shown_scheme();
+    pub(crate) fn reset_settings_ui(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.edit_shown_scheme(window);
         let ui = &mut self.settings_ui;
         ui.query.update(cx, |query, cx| query.set_text("", cx));
         ui.editing = None;
         ui.recording = None;
         ui.open_select = None;
+        ui.all_themes = false;
     }
 
     /// Start typing into `key`'s field, holding `text`. A text setting
@@ -377,20 +397,20 @@ impl Shell {
                     category
                         .groups
                         .iter()
-                        .enumerate()
-                        .map(|(index, group)| self.settings_group(index, group, cx))
+                        .map(|group| self.settings_group(group, cx))
                         .collect(),
                 )
             } else {
                 let query = ui.query.read(cx).text();
                 let found = search(&query);
+                let themes = gallery::search(&self.themes.library, &query);
+                let results = found.len() + themes.len();
                 let count = format!(
-                    "{} result{} for “{}”",
-                    found.len(),
-                    if found.len() == 1 { "" } else { "s" },
+                    "{results} result{} for “{}”",
+                    if results == 1 { "" } else { "s" },
                     query
                 );
-                let body = if found.is_empty() {
+                let body = if results == 0 {
                     vec![
                         div()
                             .py(zpx(40.))
@@ -401,7 +421,13 @@ impl Shell {
                             .into_any_element(),
                     ]
                 } else {
-                    vec![self.search_results(&found, cx)]
+                    let settings = (!found.is_empty()).then(|| self.search_results(&found, cx));
+                    let themes = (!themes.is_empty()).then(|| {
+                        group_card()
+                            .child(self.theme_cards(Some("Themes"), &themes, cx))
+                            .into_any_element()
+                    });
+                    settings.into_iter().chain(themes).collect()
                 };
                 ("Search".into(), count.into(), body)
             };
@@ -460,12 +486,7 @@ impl Shell {
             )
     }
 
-    fn settings_group(
-        &self,
-        index: usize,
-        group: &'static Group,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn settings_group(&self, group: &'static Group, cx: &mut Context<Self>) -> AnyElement {
         group_card()
             .child(
                 div()
@@ -484,9 +505,8 @@ impl Shell {
                     }),
             )
             .map(|card| match group.extra {
-                Extra::None | Extra::LanguageTools => card,
                 Extra::TerminalPreview => card.child(self.terminal_preview()),
-                Extra::SchemePicker => card.child(self.scheme_picker(index, cx)),
+                _ => card,
             })
             .children(
                 group
@@ -495,8 +515,11 @@ impl Shell {
                     .filter(|item| self.shows_setting(item))
                     .map(|item| self.setting_row(item, None, cx)),
             )
-            .when(group.extra == Extra::LanguageTools, |card| {
-                card.child(self.language_tools(cx))
+            .map(|card| match group.extra {
+                Extra::LanguageTools => card.child(self.language_tools(cx)),
+                Extra::ThemePicker => card.child(self.theme_picker(cx)),
+                Extra::ThemeProblems => card.children(self.theme_problems(cx)),
+                Extra::None | Extra::TerminalPreview => card,
             })
             .into_any_element()
     }

@@ -1,0 +1,81 @@
+{
+  "author": "Catppuccin",
+  "themes": [
+    {
+      "name": "Catppuccin Mocha",
+      "background": "#1e1e2e",
+      "foreground": "#cdd6f4",
+      "accent": "#cba6f7",
+      "cursor": "#f5e0dc",
+      "selection": "#f5e0dc",
+      "ansi": [
+        "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+        "#585b70", "#f7aec2", "#c2ecbf", "#fcd682", "#aeccfc", "#f398da", "#b1eae1", "#a6adc8"
+      ],
+      "syntax": {
+        "comment": "#9399b2",
+        "string": "#a6e3a1",
+        "number": "#fab387",
+        "keyword": "#cba6f7",
+        "function": "#89b4fa",
+        "type": "#f9e2af",
+        "constant": "#fab387"
+      }
+    },
+    {
+      "name": "Catppuccin Macchiato",
+      "background": "#24273a",
+      "foreground": "#cad3f5",
+      "accent": "#c6a0f6",
+      "cursor": "#f4dbd6",
+      "selection": "#f4dbd6",
+      "ansi": [
+        "#494d64", "#ed8796", "#a6da95", "#eed49f", "#8aadf4", "#f5bde6", "#8bd5ca", "#b8c0e0",
+        "#5b6078", "#f2a7b2", "#bde3b0", "#f4e3c1", "#adc5f7", "#f493da", "#a5ded6", "#a5adcb"
+      ],
+      "syntax": {
+        "comment": "#939ab7",
+        "string": "#a6da95",
+        "number": "#f5a97f",
+        "keyword": "#c6a0f6",
+        "function": "#8aadf4",
+        "type": "#eed49f",
+        "constant": "#f5a97f"
+      }
+    },
+    {
+      "name": "Catppuccin Frappé",
+      "background": "#303446",
+      "foreground": "#c6d0f5",
+      "accent": "#ca9ee6",
+      "cursor": "#f2d5cf",
+      "selection": "#f2d5cf",
+      "ansi": [
+        "#51576d", "#e78284", "#a6d189", "#e5c890", "#8caaee", "#f4b8e4", "#81c8be", "#b5bfe2",
+        "#626880", "#eda0a2", "#b9dba2", "#ecd7ae", "#adc2f3", "#f38ed8", "#98d2ca", "#a5adce"
+      ],
+      "syntax": {
+        "comment": "#949cbb",
+        "string": "#a6d189",
+        "number": "#ef9f76",
+        "keyword": "#ca9ee6",
+        "function": "#8caaee",
+        "type": "#e5c890",
+        "constant": "#ef9f76"
+      }
+    },
+    {
+      "name": "Catppuccin Latte",
+      "background": "#eff1f5",
+      "foreground": "#4c4f69",
+      "accent": "#8839ef",
+      "cursor": "#dc8a78",
+      "selection": "#dc8a78",
+      "ansi": [
+        "#bcc0cc", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#5c5f77",
+        "#acb0be", "#e7103f", "#46b02f", "#e49931", "#3878f6", "#ef95d7", "#19a1a8", "#6c6f85"
+      ],
+      "syntax": { "keyword": "#8839ef", "function": "#1e66f5", "constant": "#d20f39" }
+    }
+  ]
+}

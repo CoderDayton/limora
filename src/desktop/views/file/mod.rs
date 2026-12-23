@@ -19,7 +19,7 @@ use crate::desktop::{
     ui::{
         components::{empty, icon_button, line, modal_button, toolbar, zpx},
         theme::{
-            self, color, icon, size, space,
+            self, Slot, color, icon, size, space,
             token::{self, Tone},
         },
     },
@@ -884,10 +884,8 @@ impl Render for FileView {
     }
 }
 
-/// The editor's colours from the app's theme, in dark or light.
+/// The editor's colours from the app's theme.
 pub(crate) fn editor_theme() -> EditorTheme {
-    let light = theme::look::light();
-    let hue = |dark: u32, bright: u32| color(if light { bright } else { dark });
     EditorTheme {
         background: token::pane(),
         foreground: token::text(),
@@ -906,15 +904,15 @@ pub(crate) fn editor_theme() -> EditorTheme {
         link: Tone::Accent.solid(),
         error: Tone::Danger.solid(),
         warning: Tone::Warn.solid(),
-        info: hue(0x8fb4f2, 0x2f63b8),
+        info: color(Slot::Function),
         hint: token::text_muted(),
-        comment: token::text_muted(),
-        string: hue(0xa6dba0, 0x2f7d3a),
-        number: hue(0xf2d48f, 0x8a6a00),
-        keyword: hue(0xc6a5f2, 0x7a3fc2),
-        function: hue(0x8fb4f2, 0x2f63b8),
-        type_name: hue(0x8fd9d0, 0x1f7f75),
-        constant: hue(0xf7a8c0, 0xb3305a),
+        comment: color(Slot::Comment),
+        string: color(Slot::Str),
+        number: color(Slot::Number),
+        keyword: color(Slot::Keyword),
+        function: color(Slot::Function),
+        type_name: color(Slot::TypeName),
+        constant: color(Slot::Constant),
     }
 }
 

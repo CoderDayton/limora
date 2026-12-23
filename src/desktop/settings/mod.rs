@@ -3,8 +3,9 @@
 //! Unset sizes follow the screen, so the default suits each display.
 pub(crate) mod catalog;
 pub(crate) mod controls;
-pub(crate) mod import;
+mod gallery;
 mod licenses;
+pub(crate) mod themes;
 mod tools;
 pub(crate) mod view;
 
@@ -338,26 +339,27 @@ impl Settings {
             .unwrap_or(false)
     }
 
-    /// Theme mode, accent and interface font, for `theme::look`.
-    /// `system_light` is whether the desktop is in light mode.
-    pub fn look(&self, system_light: bool) -> crate::desktop::ui::theme::look::Look {
-        let light = match self.text("appearance.theme").as_str() {
+    /// Whether light mode is on. `system_light` is the desktop's own mode.
+    pub fn light(&self, system_light: bool) -> bool {
+        match self.text("appearance.theme").as_str() {
             "light" => true,
             "system" => system_light,
             _ => false,
-        };
-        let accent = self
-            .text("appearance.accent")
-            .strip_prefix('#')
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .unwrap_or(crate::desktop::ui::theme::ACCENT);
+        }
+    }
+
+    /// The accent picked over the theme's own.
+    pub fn accent(&self) -> Option<u32> {
+        crate::desktop::ui::theme::foreign::hex(&self.text("appearance.accent"))
+    }
+
+    /// The interface's font, sizes and shapes, for `theme::look`.
+    pub fn look(&self) -> crate::desktop::ui::theme::look::Look {
         let font = match self.text("appearance.font").as_str() {
             "" | "System" => crate::desktop::ui::theme::SANS.to_owned(),
             font => font.to_owned(),
         };
         crate::desktop::ui::theme::look::Look {
-            light,
-            accent,
             font,
             weight: self.number("appearance.font_weight", 500.),
             corners: corner_scale(&self.text("appearance.radius")),
@@ -839,7 +841,7 @@ mod tests {
 
     #[test]
     fn appearance_defaults_match_the_fixed_sizes() {
-        let look = Settings::default().look(false);
+        let look = Settings::default().look();
         assert_eq!(look.body, size::BODY);
         assert_eq!(look.row, size::ROW);
         assert_eq!(look.opacity, 1.);
@@ -847,6 +849,17 @@ mod tests {
         assert_eq!(look.motion, None);
         assert!(!look.match_interface);
         assert!(!look.tabular);
+    }
+
+    #[test]
+    fn the_accent_is_the_themes_until_one_is_picked() {
+        let accent = catalog::item("appearance.accent").unwrap();
+        let mut settings = Settings::default();
+        assert_eq!(settings.accent(), None);
+        settings.set_pref(accent, Some("#b3a4f7".into()));
+        assert_eq!(settings.accent(), Some(0xb3a4f7));
+        settings.set_pref(accent, Some(catalog::THEME_ACCENT.into()));
+        assert!(!settings.pref_changed(accent));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! the program in front on a terminal. The icons are SVGs under
 //! `assets/programs`, drawn on a 16-unit grid at 64px so they stay sharp
 //! when GPUI rasterises them at their own size and scales down.
+use super::theme::look;
 use gpui::{Image, ImageFormat};
 use std::sync::{Arc, OnceLock};
 
@@ -41,6 +42,9 @@ const PROGRAMS: &[(&[&str], &[u8])] = &[
     (&["pwsh", "powershell"], icon!("pwsh.svg")),
 ];
 
+/// The grays that only show on a dark theme.
+const PALE: [&str; 4] = ["#E6E6EA", "#EEEEEE", "#DCDCE2", "#C0C1C8"];
+
 /// The icon for anything not listed: other shells and programs.
 const TERMINAL: &[u8] = icon!("terminal.svg");
 
@@ -58,18 +62,37 @@ pub(crate) fn logo() -> Arc<Image> {
 }
 
 /// The icon for the program called `name`, or the terminal icon. Each icon
-/// is decoded once and shared.
+/// is decoded once per theme lightness and shared.
 pub(crate) fn icon(name: &str) -> Arc<Image> {
-    static ICONS: OnceLock<Vec<Arc<Image>>> = OnceLock::new();
-    let icons = ICONS.get_or_init(|| {
+    static ICONS: [OnceLock<Vec<Arc<Image>>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let light = look::light();
+    let icons = ICONS[usize::from(light)].get_or_init(|| {
         PROGRAMS
             .iter()
             .map(|(_, svg)| *svg)
             .chain([TERMINAL])
-            .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())))
+            .map(|svg| {
+                let svg = if light { inked(svg) } else { svg.to_vec() };
+                Arc::new(Image::from_bytes(ImageFormat::Svg, svg))
+            })
             .collect()
     });
     icons[index(name)].clone()
+}
+
+/// An icon drawn in pale gray, in dark gray for a light theme. The terminal
+/// brings its own dark ground.
+fn inked(svg: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(svg);
+    if svg == TERMINAL || !PALE.iter().any(|pale| text.contains(pale)) {
+        return svg.to_vec();
+    }
+    // Details cut out of the pale shape trade places with it.
+    let mut text = text.replace("#1B1B1F", "#F0F1F5");
+    for pale in PALE {
+        text = text.replace(pale, "#4A4C58");
+    }
+    text.into_bytes()
 }
 
 /// `name`'s place in [`PROGRAMS`], or one past the end for the terminal.
@@ -101,5 +124,14 @@ mod tests {
             }
         }
         assert!(TERMINAL.starts_with(b"<svg"));
+    }
+
+    #[test]
+    fn pale_icons_turn_dark_and_colored_ones_stay() {
+        let zsh = String::from_utf8(inked(PROGRAMS[index("zsh")].1)).unwrap();
+        assert!(zsh.contains("#4A4C58") && !zsh.contains("#C0C1C8"));
+        let claude = PROGRAMS[index("claude")].1;
+        assert_eq!(inked(claude), claude);
+        assert_eq!(inked(TERMINAL), TERMINAL);
     }
 }

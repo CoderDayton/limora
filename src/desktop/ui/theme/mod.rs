@@ -1,10 +1,16 @@
 //! Design tokens for the desktop. See `docs/plans/06-design-direction.md`:
 //! Herdr's blue-gray and lavender base, the teaching session's type and one warm
-//! accent, and Orca's file-panel badges.
-use crate::terminal::surface::Colors;
-use crate::terminal::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Ground};
+//! accent, and Orca's file-panel badges. Every colour comes from the theme
+//! showing: `palette` holds its slots, `library` the themes there are.
+use crate::terminal::{Ground, surface::Colors};
 use ghostty_vt::style::RgbColor;
 use gpui::{Hsla, rgb};
+pub(crate) use palette::{Slot, Theme};
+
+pub(crate) mod file;
+pub(crate) mod foreign;
+pub(crate) mod library;
+pub(crate) mod palette;
 
 /// Interface text.
 pub const SANS: &str = "Geist";
@@ -16,37 +22,9 @@ pub const TERMINAL: &str = "JetBrains Mono";
 /// Interface and terminal icons. All fonts here are bundled (`fonts.rs`).
 pub const ICONS: &str = "Symbols Nerd Font";
 
-// Neutral charcoal surfaces with a trace of Herdr's blue, darkest to lightest:
-// CHROME (left sidebar) < APP (window) < PANE (Files, bars) < BACKDROP
-// (behind the terminals) < RAISED (cards, menus, hover).
-pub const CHROME: u32 = 0x111215;
-pub const APP: u32 = 0x131417;
-pub const PANE: u32 = 0x18191c;
-pub const BACKDROP: u32 = DEFAULT_BACKGROUND;
-pub const RAISED: u32 = 0x232429;
-pub const MENU_GROUND: u32 = 0x0e0f12;
-pub const MENU_CARD: u32 = 0x17181c;
-pub const MENU_HOVER: u32 = 0x25262d;
-pub const MENU_PRESS: u32 = 0x2d2e36;
-/// A notch brighter than it would be at 1.5px, since borders are now 1px.
-pub const BORDER: u32 = 0x34353c;
-pub const TEXT: u32 = 0xeaeaec;
-pub const SUBTLE: u32 = 0xc0c1c8;
-pub const MUTED: u32 = 0x8a8b93;
-pub const FAINT: u32 = 0x5a5b63;
-/// Herdr's lavender, kept for focus.
-pub const ACCENT: u32 = 0xb3a4f7;
-/// What light mode shows for it; the lavender is too pale on white.
-const LIGHT_ACCENT: u32 = 0x654ee2;
-/// The teaching session's yellow, used sparingly for emphasis.
-pub const WARM: u32 = 0xe8c15a;
-pub const OK: u32 = 0x9fd7a0;
-pub const WARN: u32 = 0xe0b070;
-/// A session whose worker is gone but whose recording survives; blue so
-/// amber stays "needs you".
-pub const RECOVERED: u32 = 0x7fa8d9;
-pub const DANGER: u32 = 0xf28fad;
-pub const SELECTION: u32 = 0x3b3760;
+/// Herdr's lavender, and what light themes show for it when it is picked.
+const LAVENDER: u32 = 0xb3a4f7;
+const DEEP_LAVENDER: u32 = 0x654ee2;
 
 pub mod token;
 
@@ -146,14 +124,32 @@ const BADGES: [u32; 7] = [
     0x5fbf8f, 0x3fb6a8, 0xe8834f, 0x5b8def, 0x9b7bf2, 0xe0679b, 0xd9a441,
 ];
 
-/// A token as it shows now: the accent and light mode from Appearance swap
-/// tokens here, so every caller follows without knowing about either.
-pub fn color(value: u32) -> Hsla {
-    rgb(look::shade(value)).into()
+/// A slot of the theme that is showing.
+pub fn color(slot: Slot) -> Hsla {
+    rgb(palette::painted(slot)).into()
 }
 
-/// A picked tint (a tab's, a space's, an accent) as it shows now: light mode
-/// darkens a pale one until it reads.
+/// Paint the interface and editor with one theme and terminals with another,
+/// usually the same. `accent` is the user's own pick. Whether anything changed.
+pub fn show(interface: &Theme, terminal: &Theme, accent: Option<u32>) -> bool {
+    let mut slots = interface.slots;
+    if let Some(accent) = accent {
+        slots[Slot::Accent as usize] = if interface.light {
+            deepen_on(accent, interface.get(Slot::Chrome))
+        } else {
+            accent
+        };
+    }
+    let mut changed = palette::paint(&slots);
+    changed |= look::set_light(interface.light);
+    if let Ok(mut painted) = SCREEN.write() {
+        changed |= painted.replace(terminal.terminal) != Some(terminal.terminal);
+    }
+    changed
+}
+
+/// A picked tint (a tab's, a space's, an accent) as it shows now: a light
+/// theme darkens a pale one until it reads.
 pub fn hue(value: u32) -> Hsla {
     rgb(if look::light() { deepen(value) } else { value }).into()
 }
@@ -161,19 +157,34 @@ pub fn hue(value: u32) -> Hsla {
 /// The contrast body text needs, per WCAG.
 const READS: f32 = 4.5;
 
-/// `value`, its hue kept, dark enough to read on light mode's panels.
+/// `value`, its hue kept, dark enough to read on the light theme showing.
 pub(crate) fn deepen(value: u32) -> u32 {
-    if value == ACCENT {
-        return LIGHT_ACCENT;
-    }
-    let ground = rgb8(look::on_light(CHROME));
+    deepen_on(value, palette::painted(Slot::Chrome))
+}
+
+fn deepen_on(value: u32, ground: u32) -> u32 {
+    let value = if value == LAVENDER {
+        DEEP_LAVENDER
+    } else {
+        value
+    };
+    readable(value, ground, READS, true)
+}
+
+/// `value`, its hue kept, moved away from `ground` until its contrast is
+/// `least`: darker on a light theme, lighter on a dark one.
+fn readable(value: u32, ground: u32, least: f32, light: bool) -> u32 {
+    let ground = rgb8(ground);
     let mut tint: Hsla = rgb(value).into();
-    let mut deep = value;
-    while tint.l > 0. && contrast(rgb8(deep), ground) < READS {
-        tint.l -= 0.01;
-        deep = u32::from(gpui::Rgba::from(tint)) >> 8;
+    let mut moved = value;
+    while contrast(rgb8(moved), ground) < least {
+        tint.l += if light { -0.01 } else { 0.01 };
+        if !(0. ..=1.).contains(&tint.l) {
+            return if light { 0 } else { 0xffffff };
+        }
+        moved = u32::from(gpui::Rgba::from(tint)) >> 8;
     }
-    deep
+    moved
 }
 
 /// Relative luminance, per WCAG.
@@ -204,7 +215,6 @@ pub mod look {
     };
 
     static LIGHT: AtomicBool = AtomicBool::new(false);
-    static ACCENT_RGB: AtomicU32 = AtomicU32::new(ACCENT);
     static WEIGHT: AtomicU32 = AtomicU32::new(500);
     /// Percent of the Round radii.
     static CORNERS: AtomicU32 = AtomicU32::new(50);
@@ -220,34 +230,7 @@ pub mod look {
     static MATCH_INTERFACE: AtomicBool = AtomicBool::new(false);
     static TABULAR: AtomicBool = AtomicBool::new(false);
 
-    /// Dark tokens and what light mode shows for each. The surfaces keep the
-    /// dark theme's order, darkest to lightest, up to the terminals.
-    const LIGHT_TOKENS: &[(u32, u32)] = &[
-        (CHROME, 0xeceef2),
-        (APP, 0xf0f1f5),
-        (PANE, 0xf6f7f9),
-        (BACKDROP, 0xfbfbfd),
-        (RAISED, 0xe5e7ee),
-        (MENU_GROUND, 0xeceef2),
-        (MENU_CARD, 0xfdfdfe),
-        (MENU_HOVER, 0xebedf3),
-        (MENU_PRESS, 0xdfe2ea),
-        (BORDER, 0xd3d6df),
-        (TEXT, 0x16171c),
-        (SUBTLE, 0x383a45),
-        (MUTED, 0x5f626e),
-        (FAINT, 0x81848f),
-        (WARM, 0x806307),
-        (OK, 0x24763e),
-        (WARN, 0x945810),
-        (RECOVERED, 0x2b67a5),
-        (DANGER, 0xb92e59),
-        (SELECTION, 0xd9d2fb),
-    ];
-
     pub struct Look {
-        pub light: bool,
-        pub accent: u32,
         pub font: String,
         pub weight: f32,
         /// 0 is square, 1 the full radius scale.
@@ -270,19 +253,16 @@ pub mod look {
         pub tabular: bool,
     }
 
-    /// Whether the light theme is showing.
+    /// Whether the interface's theme is a light one.
     pub fn light() -> bool {
         LIGHT.load(Relaxed)
     }
 
+    pub(super) fn set_light(light: bool) -> bool {
+        LIGHT.swap(light, Relaxed) != light
+    }
+
     pub fn set(look: Look) {
-        LIGHT.store(look.light, Relaxed);
-        let accent = if look.light {
-            deepen(look.accent)
-        } else {
-            look.accent
-        };
-        ACCENT_RGB.store(accent, Relaxed);
         WEIGHT.store(look.weight.round() as u32, Relaxed);
         CORNERS.store((look.corners * 100.).round() as u32, Relaxed);
         PANE_CORNERS.store((look.pane_corners * 100.).round() as u32, Relaxed);
@@ -390,21 +370,6 @@ pub mod look {
         }
     }
 
-    pub(in crate::desktop) fn shade(value: u32) -> u32 {
-        if value == ACCENT {
-            return ACCENT_RGB.load(Relaxed);
-        }
-        if light() { on_light(value) } else { value }
-    }
-
-    /// What light mode shows for a token.
-    pub(super) fn on_light(value: u32) -> u32 {
-        LIGHT_TOKENS
-            .iter()
-            .find(|(dark, _)| *dark == value)
-            .map_or(value, |(_, light)| *light)
-    }
-
     /// The interface font family.
     pub fn font() -> SharedString {
         FONT.read()
@@ -476,31 +441,26 @@ pub(crate) const fn rgb8(value: u32) -> RgbColor {
     }
 }
 
-/// The chosen scheme's colours and selection; `None` paints the defaults.
-static SCHEME: std::sync::RwLock<Option<(Colors, Option<u32>)>> = std::sync::RwLock::new(None);
+/// The colours terminals paint with, once a theme is chosen.
+static SCREEN: std::sync::RwLock<Option<palette::Terminal>> = std::sync::RwLock::new(None);
 
-/// Use these terminal colours, or the defaults again for `None`.
-pub fn set_terminal_scheme(scheme: Option<(Colors, Option<u32>)>) {
-    if let Ok(mut current) = SCHEME.write() {
-        *current = scheme;
-    }
-}
-
-/// The fill behind selected terminal text, the scheme's if it has one, and
-/// the text on it.
-pub fn terminal_selection() -> (Hsla, Hsla) {
-    let fill = SCHEME
+fn terminal() -> palette::Terminal {
+    SCREEN
         .read()
         .ok()
-        .and_then(|scheme| *scheme)
-        .and_then(|(_, selection)| selection)
-        .unwrap_or_else(|| look::shade(SELECTION));
+        .and_then(|terminal| *terminal)
+        .unwrap_or_else(|| library::default_theme().terminal)
+}
+
+/// The fill behind selected terminal text, and the text on it.
+pub fn terminal_selection() -> (Hsla, Hsla) {
+    let fill = terminal().selection;
     (rgb(fill).into(), rgb(text_on(fill)).into())
 }
 
 /// Near-white or near-black, whichever reads better on `fill`.
 fn text_on(fill: u32) -> u32 {
-    let [light, dark] = [0xf0f5fa, look::on_light(TEXT)];
+    let [light, dark] = [0xf0f5fa, 0x16171c];
     let reads = |text| contrast(rgb8(text), rgb8(fill));
     if reads(light) >= reads(dark) {
         light
@@ -516,55 +476,20 @@ pub fn terminal_background() -> Hsla {
 
 /// The terminal's text and background as painted, which programs are told.
 pub fn ground() -> Ground {
-    let pack = |color: RgbColor| {
-        (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)
-    };
-    let colors = terminal_colors();
+    let terminal = terminal();
     Ground {
-        foreground: pack(colors.foreground),
+        foreground: terminal.foreground,
         background: if look::match_interface() {
-            look::shade(PANE)
+            palette::painted(Slot::Pane)
         } else {
-            pack(colors.background)
+            terminal.background
         },
     }
 }
 
-/// The chosen scheme's colours, else the defaults. Programs that set their
-/// own colours still win.
+/// The theme's terminal colours. Programs that set their own still win.
 pub fn terminal_colors() -> Colors {
-    SCHEME
-        .read()
-        .ok()
-        .and_then(|scheme| *scheme)
-        .map_or_else(default_terminal_colors, |(colors, _)| colors)
-}
-
-/// Soft pastel defaults.
-pub fn default_terminal_colors() -> Colors {
-    Colors {
-        foreground: rgb8(DEFAULT_FOREGROUND),
-        background: rgb8(DEFAULT_BACKGROUND),
-        cursor: rgb8(0xc7bbff),
-        ansi: [
-            rgb8(0x2a2b30),
-            rgb8(0xf28fad),
-            rgb8(0xa6dba0),
-            rgb8(0xf2d48f),
-            rgb8(0x8fb4f2),
-            rgb8(0xc6a5f2),
-            rgb8(0x8fd9d0),
-            rgb8(0xc9cce0),
-            rgb8(0x5c5d66),
-            rgb8(0xf7a8c0),
-            rgb8(0xbce8b6),
-            rgb8(0xf7e0a8),
-            rgb8(0xa8c6f7),
-            rgb8(0xd6bdf7),
-            rgb8(0xa8e6de),
-            rgb8(0xeef0fa),
-        ],
-    }
+    terminal().colors()
 }
 
 /// Line icons, as asset paths (see `icons.rs`).
@@ -660,47 +585,23 @@ mod tests {
     use gpui::AssetSource;
 
     #[test]
-    fn light_mode_text_reads_on_every_surface() {
-        let reads = |text: u32, surface: u32| {
-            contrast(rgb8(look::on_light(text)), rgb8(look::on_light(surface)))
-        };
-        let surfaces = [
-            CHROME,
-            APP,
-            PANE,
-            BACKDROP,
-            MENU_GROUND,
-            MENU_CARD,
-            MENU_HOVER,
-        ];
-        for surface in surfaces {
-            for text in [TEXT, SUBTLE, MUTED, WARM, OK, WARN, RECOVERED, DANGER] {
-                let ratio = reads(text, surface);
-                assert!(ratio >= READS, "{text:06x} on {surface:06x}: {ratio:.2}");
+    fn light_themes_darken_pale_tints_only() {
+        for theme in library::built_in().iter().filter(|theme| theme.light) {
+            let ground = theme.get(Slot::Chrome);
+            for tint in BADGES.into_iter().chain([LAVENDER, 0xf2d48f, 0xc9cce0]) {
+                let ratio = contrast(rgb8(deepen_on(tint, ground)), rgb8(ground));
+                assert!(ratio >= READS, "{}: {tint:06x} {ratio:.2}", theme.name);
             }
-            let ratio = reads(FAINT, surface);
-            assert!(ratio >= 3., "faint on {surface:06x}: {ratio:.2}");
         }
-        // Pressed and raised rows still carry the main text.
-        for surface in [RAISED, MENU_PRESS, SELECTION] {
-            assert!(reads(TEXT, surface) >= READS && reads(SUBTLE, surface) >= READS);
-        }
+        assert_eq!(deepen_on(0x2b67a5, 0xeceef2), 0x2b67a5);
     }
 
     #[test]
-    fn light_mode_darkens_pale_tints_only() {
-        let ground = rgb8(look::on_light(CHROME));
-        for tint in BADGES.into_iter().chain([ACCENT, 0xf2d48f, 0xc9cce0]) {
-            assert!(contrast(rgb8(deepen(tint)), ground) >= READS, "{tint:06x}");
-        }
-        assert_eq!(deepen(0x2b67a5), 0x2b67a5);
-    }
-
-    #[test]
-    fn selected_text_reads_on_a_dark_or_pale_selection() {
-        for fill in [SELECTION, look::on_light(SELECTION), 0xf5e0dc, 0x283457] {
+    fn selected_terminal_text_reads_in_every_theme() {
+        for theme in library::built_in() {
+            let fill = theme.terminal.selection;
             let ratio = contrast(rgb8(text_on(fill)), rgb8(fill));
-            assert!(ratio >= READS, "{fill:06x}: {ratio:.2}");
+            assert!(ratio >= READS, "{}: {ratio:.2}", theme.name);
         }
     }
 

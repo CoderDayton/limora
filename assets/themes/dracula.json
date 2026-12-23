@@ -1,0 +1,23 @@
+{
+  "name": "Dracula",
+  "author": "Dracula Theme",
+  "background": "#282a36",
+  "foreground": "#f8f8f2",
+  "accent": "#bd93f9",
+  "cursor": "#f8f8f2",
+  "selection": "#44475a",
+  "ansi": [
+    "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
+    "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d6acff", "#ff92df", "#a4ffff", "#ffffff"
+  ],
+  "ui": { "warning": "#ffb86c", "info": "#8be9fd" },
+  "syntax": {
+    "comment": "#6272a4",
+    "string": "#f1fa8c",
+    "number": "#bd93f9",
+    "keyword": "#ff79c6",
+    "function": "#50fa7b",
+    "type": "#8be9fd",
+    "constant": "#bd93f9"
+  }
+}

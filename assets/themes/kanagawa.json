@@ -1,0 +1,58 @@
+{
+  "author": "Tommaso Laurenzi",
+  "themes": [
+    {
+      "name": "Kanagawa Wave",
+      "background": "#1f1f28",
+      "foreground": "#dcd7ba",
+      "accent": "#7e9cd8",
+      "cursor": "#dcd7ba",
+      "selection": "#2d4f67",
+      "ansi": [
+        "#090618", "#c34043", "#76946a", "#c0a36e", "#7e9cd8", "#957fb8", "#6a9589", "#c8c093",
+        "#727169", "#e82424", "#98bb6c", "#e6c384", "#7fb4ca", "#938aa9", "#7aa89f", "#dcd7ba"
+      ],
+      "syntax": {
+        "string": "#98bb6c",
+        "number": "#d27e99",
+        "keyword": "#957fb8",
+        "function": "#7e9cd8",
+        "type": "#7aa89f",
+        "constant": "#ffa066"
+      }
+    },
+    {
+      "name": "Kanagawa Dragon",
+      "background": "#181616",
+      "foreground": "#c5c9c5",
+      "accent": "#8ba4b0",
+      "cursor": "#c8c093",
+      "selection": "#2d4f67",
+      "ansi": [
+        "#0d0c0c", "#c4746e", "#8a9a7b", "#c4b28a", "#8ba4b0", "#a292a3", "#8ea4a2", "#c8c093",
+        "#a6a69c", "#e46876", "#87a987", "#e6c384", "#7fb4ca", "#938aa9", "#7aa89f", "#c5c9c5"
+      ],
+      "syntax": {
+        "string": "#87a987",
+        "number": "#a292a3",
+        "keyword": "#8992a7",
+        "function": "#8ba4b0",
+        "type": "#8ea4a2",
+        "constant": "#b6927b"
+      }
+    },
+    {
+      "name": "Kanagawa Lotus",
+      "background": "#f2ecbc",
+      "foreground": "#545464",
+      "accent": "#4d699b",
+      "cursor": "#43436c",
+      "selection": "#c9cbd1",
+      "ansi": [
+        "#1f1f28", "#c84053", "#6f894e", "#77713f", "#4d699b", "#b35b79", "#597b75", "#545464",
+        "#8a8980", "#d7474b", "#6e915f", "#836f4a", "#6693bf", "#624c83", "#5e857a", "#43436c"
+      ],
+      "syntax": { "keyword": "#624c83", "number": "#b35b79" }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "author": "Sarah Drasner",
+  "themes": [
+    {
+      "name": "Night Owl",
+      "background": "#011627",
+      "foreground": "#d6deeb",
+      "accent": "#82aaff",
+      "cursor": "#7e57c2",
+      "selection": "#1d3b53",
+      "ansi": [
+        "#011627", "#ef5350", "#22da6e", "#addb67", "#82aaff", "#c792ea", "#21c7a8", "#ffffff",
+        "#575656", "#ef5350", "#22da6e", "#ffeb95", "#82aaff", "#c792ea", "#7fdbca", "#ffffff"
+      ],
+      "ui": { "highlight": "#ecc48d", "warning": "#f78c6c" },
+      "syntax": {
+        "string": "#ecc48d",
+        "number": "#f78c6c",
+        "keyword": "#c792ea",
+        "function": "#82aaff",
+        "type": "#c5e478",
+        "constant": "#ff5874"
+      }
+    },
+    {
+      "name": "Light Owl",
+      "background": "#fbfbfb",
+      "foreground": "#403f53",
+      "accent": "#4876d6",
+      "cursor": "#403f53",
+      "selection": "#e0e0e0",
+      "ansi": [
+        "#403f53", "#de3d3b", "#08916a", "#e0af02", "#288ed7", "#d6438a", "#2aa298", "#bdbdbd",
+        "#989fb1", "#de3d3b", "#08916a", "#daaa01", "#288ed7", "#d6438a", "#2aa298", "#f0f0f0"
+      ],
+      "syntax": {
+        "string": "#c96765",
+        "number": "#aa0982",
+        "keyword": "#994cc3",
+        "function": "#4876d6",
+        "type": "#0c969b",
+        "constant": "#bc5454"
+      }
+    }
+  ]
+}

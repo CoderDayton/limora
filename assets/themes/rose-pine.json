@@ -1,0 +1,58 @@
+{
+  "author": "Rosé Pine",
+  "themes": [
+    {
+      "name": "Rosé Pine",
+      "background": "#191724",
+      "foreground": "#e0def4",
+      "accent": "#c4a7e7",
+      "cursor": "#e0def4",
+      "selection": "#403d52",
+      "ansi": [
+        "#26233a", "#eb6f92", "#31748f", "#f6c177", "#9ccfd8", "#c4a7e7", "#ebbcba", "#e0def4",
+        "#6e6a86", "#eb6f92", "#31748f", "#f6c177", "#9ccfd8", "#c4a7e7", "#ebbcba", "#e0def4"
+      ],
+      "syntax": {
+        "string": "#f6c177",
+        "number": "#ebbcba",
+        "function": "#ebbcba",
+        "keyword": "#3e8fb0",
+        "type": "#9ccfd8",
+        "constant": "#c4a7e7"
+      }
+    },
+    {
+      "name": "Rosé Pine Moon",
+      "background": "#232136",
+      "foreground": "#e0def4",
+      "accent": "#c4a7e7",
+      "cursor": "#e0def4",
+      "selection": "#44415a",
+      "ansi": [
+        "#393552", "#eb6f92", "#3e8fb0", "#f6c177", "#9ccfd8", "#c4a7e7", "#ea9a97", "#e0def4",
+        "#6e6a86", "#eb6f92", "#3e8fb0", "#f6c177", "#9ccfd8", "#c4a7e7", "#ea9a97", "#e0def4"
+      ],
+      "syntax": {
+        "string": "#f6c177",
+        "number": "#ea9a97",
+        "function": "#ea9a97",
+        "keyword": "#3e8fb0",
+        "type": "#9ccfd8",
+        "constant": "#c4a7e7"
+      }
+    },
+    {
+      "name": "Rosé Pine Dawn",
+      "background": "#faf4ed",
+      "foreground": "#575279",
+      "accent": "#907aa9",
+      "cursor": "#575279",
+      "selection": "#dfdad9",
+      "ansi": [
+        "#f2e9e1", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
+        "#9893a5", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279"
+      ],
+      "syntax": { "string": "#a3660f", "keyword": "#286983", "constant": "#7d6596" }
+    }
+  ]
+}

@@ -271,8 +271,8 @@ pub(super) struct Shell {
     pub(crate) _appearance: Subscription,
     /// Plan usage per signed-in provider, as last read.
     pub(crate) usage: Vec<crate::desktop::usage::Usage>,
-    /// Colour schemes imported from other terminals.
-    pub(crate) imported: Vec<settings::import::Scheme>,
+    /// Every theme there is, the user's own included.
+    pub(crate) themes: settings::themes::Themes,
     /// A newer release found by an update check.
     pub(crate) update: Option<crate::desktop::updates::Release>,
     pub(crate) usage_loading: bool,
@@ -341,11 +341,12 @@ impl Shell {
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));
         crate::desktop::terminal::input::set_keys(&settings, cx);
-        theme::look::set(settings.look(settings::view::system_light(window)));
+        theme::look::set(settings.look());
         theme::look::apply(window, cx);
-        let imported = settings::import::load();
-        settings::import::activate(&settings, &imported);
-        settings::import::save_ground(&root);
+        let themes = settings::themes::Themes::load();
+        let light = settings::view::system_light(window);
+        settings::themes::paint(&settings, &themes.library, light);
+        settings::themes::save_ground(&root);
         let (terminal, subscriptions) = Self::attach(&root, &focus, &settings, window, cx);
         let status = terminal.read(cx).status();
         let names = names::load(&root);
@@ -495,16 +496,17 @@ impl Shell {
             chimed: Default::default(),
             notices: Default::default(),
             popups: Default::default(),
-            _activation: cx
-                .observe_window_activation(window, |this, window, cx| this.see_focus(window, cx)),
+            _activation: cx.observe_window_activation(window, |this, window, cx| {
+                this.see_focus(window, cx);
+                this.check_themes(window, cx);
+            }),
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
                 this.apply_look(window, cx);
-                this.apply_scheme(window, cx);
                 this.restyle_files(window, cx);
                 cx.notify();
             }),
             usage: Vec::new(),
-            imported,
+            themes,
             update: None,
             usage_loading: false,
             usage_open: false,
@@ -538,6 +540,7 @@ impl Shell {
         }
         shell.listen(window, cx);
         shell.listen_for_changes(cx);
+        shell.listen_for_themes(window, cx);
         shell.watch_pulls(cx);
         shell.resume_clones(cx);
         shell.poll_usage(cx);

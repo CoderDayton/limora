@@ -1,0 +1,223 @@
+{
+  "author": "Limora",
+  "themes": [
+    {
+      "name": "Limora Dark",
+      "background": "#1d1e22",
+      "foreground": "#e2e3e8",
+      "accent": "#b3a4f7",
+      "cursor": "#c7bbff",
+      "selection": "#3b3760",
+      "ansi": [
+        "#2a2b30", "#f28fad", "#a6dba0", "#f2d48f", "#8fb4f2", "#c6a5f2", "#8fd9d0", "#c9cce0",
+        "#5c5d66", "#f7a8c0", "#bce8b6", "#f7e0a8", "#a8c6f7", "#d6bdf7", "#a8e6de", "#eef0fa"
+      ],
+      "ui": {
+        "sidebar": "#111215",
+        "window": "#131417",
+        "panel": "#18191c",
+        "raised": "#232429",
+        "menu": "#0e0f12",
+        "menu_card": "#17181c",
+        "menu_hover": "#25262d",
+        "menu_press": "#2d2e36",
+        "border": "#34353c",
+        "selection": "#3b3760",
+        "text": "#eaeaec",
+        "text_secondary": "#c0c1c8",
+        "text_muted": "#8a8b93",
+        "text_faint": "#5a5b63",
+        "highlight": "#e8c15a",
+        "success": "#9fd7a0",
+        "warning": "#e0b070",
+        "info": "#7fa8d9",
+        "danger": "#f28fad"
+      }
+    },
+    {
+      "name": "Limora Light",
+      "background": "#fbfbfd",
+      "foreground": "#23242b",
+      "accent": "#654ee2",
+      "cursor": "#6b54e6",
+      "selection": "#d9d2fb",
+      "ansi": [
+        "#23242b", "#c2335f", "#2f7d3a", "#8a6a00", "#2f63b8", "#7a3fc2", "#1f7f75", "#666975",
+        "#6f727e", "#cc3563", "#26803c", "#8a6900", "#3569c8", "#8a4fd6", "#197a70", "#7a7d89"
+      ],
+      "ui": {
+        "sidebar": "#eceef2",
+        "window": "#f0f1f5",
+        "panel": "#f6f7f9",
+        "raised": "#e5e7ee",
+        "menu": "#eceef2",
+        "menu_card": "#fdfdfe",
+        "menu_hover": "#ebedf3",
+        "menu_press": "#dfe2ea",
+        "border": "#d3d6df",
+        "selection": "#d9d2fb",
+        "text": "#16171c",
+        "text_secondary": "#383a45",
+        "text_muted": "#5f626e",
+        "text_faint": "#81848f",
+        "highlight": "#806307",
+        "success": "#24763e",
+        "warning": "#945810",
+        "info": "#2b67a5",
+        "danger": "#b92e59"
+      },
+      "syntax": {
+        "string": "#2f7d3a",
+        "number": "#8a6a00",
+        "keyword": "#7a3fc2",
+        "function": "#2f63b8",
+        "type": "#1f7f75",
+        "constant": "#b3305a"
+      }
+    },
+    {
+      "name": "Midnight",
+      "background": "#000000",
+      "foreground": "#d6d7de",
+      "accent": "#a394f5",
+      "cursor": "#c7bbff",
+      "ansi": [
+        "#1a1b20", "#f27a9b", "#8fd694", "#ecc878", "#82a9f5", "#ba95f2", "#7cd1c8", "#c2c4d2",
+        "#54565f", "#f799b3", "#abe3a7", "#f5d998", "#a0bff9", "#cdb1f7", "#9be3da", "#f2f3fa"
+      ],
+      "ui": {
+        "panel": "#070708",
+        "raised": "#141417",
+        "menu": "#000000",
+        "menu_card": "#0b0b0d",
+        "menu_hover": "#19191d",
+        "menu_press": "#222227",
+        "border": "#2a2a30",
+        "text_faint": "#66676f"
+      }
+    },
+    {
+      "name": "Graphite",
+      "background": "#1a1a1a",
+      "foreground": "#d8d8d8",
+      "accent": "#9db4c8",
+      "ansi": [
+        "#2b2b2b", "#d98a8a", "#a3bf9a", "#d3bf8f", "#93aecb", "#b9a2c6", "#93bfbd", "#c8c8c8",
+        "#6a6a6a", "#e6a5a5", "#bcd4b4", "#e2d2ab", "#b0c6dd", "#cdbad8", "#afd4d2", "#f2f2f2"
+      ]
+    },
+    {
+      "name": "Dusk",
+      "background": "#221d2b",
+      "foreground": "#e4dcee",
+      "accent": "#e79ac0",
+      "ansi": [
+        "#342d40", "#f0809a", "#a5cf9c", "#f0c27b", "#92a8f0", "#d19bea", "#86cfcf", "#cfc6dc",
+        "#6c6280", "#f7a0b4", "#bfe0b5", "#f7d59f", "#b0c0f7", "#e0b8f3", "#a8e0df", "#f3edfa"
+      ]
+    },
+    {
+      "name": "Ember",
+      "background": "#211a17",
+      "foreground": "#eaddd2",
+      "accent": "#f09b5f",
+      "ansi": [
+        "#352b26", "#ec7565", "#a9bf76", "#e8b55f", "#8aaecf", "#d093b4", "#88bda6", "#d3c4b7",
+        "#75665c", "#f59686", "#c2d492", "#f3cb84", "#a9c5e0", "#e0aec9", "#a6d3bf", "#f7ede3"
+      ]
+    },
+    {
+      "name": "Tide",
+      "background": "#0f1f26",
+      "foreground": "#d3e4e8",
+      "accent": "#4fc6d1",
+      "ansi": [
+        "#1d323b", "#ee7f88", "#85cfa0", "#e6c77f", "#6fb2ee", "#b3a0ee", "#5fd0cf", "#bdd0d6",
+        "#52707b", "#f59fa6", "#a5dfb9", "#f1d9a0", "#95c9f5", "#cabcf5", "#8be0df", "#eef7f9"
+      ]
+    },
+    {
+      "name": "Grove",
+      "background": "#18201a",
+      "foreground": "#dbe5d8",
+      "accent": "#8fce83",
+      "ansi": [
+        "#2a342c", "#e88379", "#93cb82", "#dcc275", "#82b0d8", "#c49dd1", "#7cc9ab", "#c5d0c2",
+        "#66756a", "#f2a29a", "#b0dca2", "#ead498", "#a2c7e6", "#d7b9e1", "#9fdcc4", "#f0f6ee"
+      ]
+    },
+    {
+      "name": "Neon",
+      "background": "#1b1433",
+      "foreground": "#ece6ff",
+      "accent": "#ff6ad5",
+      "ansi": [
+        "#2d2350", "#ff5c8a", "#5ef2b0", "#ffd866", "#6ea8ff", "#c98bff", "#4fe3f5", "#cfc6ee",
+        "#7265a8", "#ff87a9", "#8df7c8", "#ffe394", "#97c1ff", "#dbb0ff", "#86eef9", "#ffffff"
+      ],
+      "syntax": { "keyword": "#ff6ad5", "constant": "#c98bff" }
+    },
+    {
+      "name": "High Contrast Dark",
+      "background": "#000000",
+      "foreground": "#ffffff",
+      "accent": "#ffd60a",
+      "ansi": [
+        "#3a3a3a", "#ff6b6b", "#5cff6b", "#ffe14d", "#6cb6ff", "#e78bff", "#4df3ff", "#e6e6e6",
+        "#a0a0a0", "#ff9b9b", "#9bffa4", "#fff09b", "#a3d1ff", "#f2b8ff", "#9bf8ff", "#ffffff"
+      ],
+      "ui": {
+        "border": "#8a8a8a",
+        "text_secondary": "#f0f0f0",
+        "text_muted": "#d0d0d0",
+        "text_faint": "#a8a8a8"
+      }
+    },
+    {
+      "name": "Paper",
+      "background": "#f7f1e6",
+      "foreground": "#3a332b",
+      "accent": "#b4552d",
+      "ansi": [
+        "#3a332b", "#b23b3b", "#4f7030", "#8c6314", "#2f6593", "#8a4a86", "#2b7470", "#7d7365",
+        "#6f665a", "#9c3030", "#446128", "#7a5610", "#285780", "#7a3f76", "#246460", "#8f8474"
+      ]
+    },
+    {
+      "name": "Frost",
+      "background": "#f3f7fb",
+      "foreground": "#23303d",
+      "accent": "#1f6fb5",
+      "ansi": [
+        "#23303d", "#b8324f", "#1f7a4d", "#8a6300", "#1f6fb5", "#7350b8", "#0f7580", "#62707e",
+        "#566370", "#a02a44", "#1a6a42", "#775500", "#1a61a0", "#6444a3", "#0c656f", "#7d8a97"
+      ]
+    },
+    {
+      "name": "Blossom",
+      "background": "#fdf4f7",
+      "foreground": "#3a2833",
+      "accent": "#b83d7c",
+      "ansi": [
+        "#3a2833", "#bf3050", "#3f7a45", "#946000", "#3a64b5", "#9343b0", "#21767a", "#7a6673",
+        "#6c5a66", "#a92845", "#366b3c", "#815300", "#3157a0", "#803999", "#1b676b", "#8f7b88"
+      ]
+    },
+    {
+      "name": "High Contrast Light",
+      "background": "#ffffff",
+      "foreground": "#000000",
+      "accent": "#0032b8",
+      "ansi": [
+        "#000000", "#a80020", "#00560f", "#5f4300", "#0032b8", "#7a00a3", "#00545c", "#4a4a4a",
+        "#3a3a3a", "#8c001b", "#00470c", "#4f3800", "#002994", "#660088", "#00464d", "#5e5e5e"
+      ],
+      "ui": {
+        "border": "#5a5a5a",
+        "text_secondary": "#1a1a1a",
+        "text_muted": "#333333",
+        "text_faint": "#555555"
+      }
+    }
+  ]
+}

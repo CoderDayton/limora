@@ -43,6 +43,11 @@ impl Watch {
         Watch::over(Places::of(dir)?, signal)
     }
 
+    /// A folder on its own, whatever repository it is in.
+    pub fn folder(dir: &Path, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
+        Watch::over(Places::plain(dir)?, signal)
+    }
+
     pub fn repository(dir: &Path, signal: impl FnMut() + Send + 'static) -> Result<Watch, String> {
         let repo = gix::discover(dir).map_err(text)?;
         let common = canonical(&repo.current_dir().join(repo.common_dir()));
@@ -229,6 +234,10 @@ impl Places {
                 only_worktrees: false,
             });
         }
+        Places::plain(dir)
+    }
+
+    fn plain(dir: &Path) -> Result<Places, String> {
         if !dir.is_dir() {
             return Err(format!("{} is not a folder", dir.display()));
         }
@@ -493,6 +502,23 @@ mod tests {
         crate::fixture::write(&dir.path().join("a/b.txt"), "b\n");
         assert!(signalled(&signals), "a new file signals");
         assert!(Watch::new(&dir.path().join("missing"), || {}).is_err());
+    }
+
+    #[test]
+    fn a_folder_watch_stays_in_its_folder_of_a_repository() {
+        let repo = Repo::init("main");
+        repo.write("themes/a.json", "{}\n");
+        let (send, signals) = channel();
+        let watch = Watch::folder(&repo.top.join("themes"), move || {
+            let _ = send.send(());
+        })
+        .expect("a folder watch");
+        settle(&signals);
+        assert_eq!(watch.watched(), 1);
+        repo.write("other.txt", "b\n");
+        assert!(quiet(&signals), "the rest of the repository is not watched");
+        repo.write("themes/a.json", "{ }\n");
+        assert!(signalled(&signals), "an edit signals");
     }
 
     #[test]

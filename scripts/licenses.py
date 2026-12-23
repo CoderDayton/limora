@@ -24,6 +24,7 @@ BUNDLED = [
     ("Symbols Nerd Font", "assets/fonts/LICENSE-SymbolsNerdFont.txt"),
     ("Lucide icons (ISC)", "assets/lucide/LICENSE-LUCIDE"),
     ("Program icons", "assets/programs/SOURCES.md"),
+    ("Color themes", "assets/themes/SOURCES.md"),
 ]
 
 
