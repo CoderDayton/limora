@@ -309,10 +309,11 @@ impl Delivery {
                     Packet::Offline { .. } => Update::Ended { offline: true },
                     _ => Update::Pending,
                 };
-                let status = replica.status.clone();
+                // Only packets that change nothing else can report a status.
+                let status = matches!(update, Update::Pending).then(|| replica.status.clone());
                 replica.apply(packet)?;
                 match update {
-                    Update::Pending if replica.status != status => Update::Changed,
+                    Update::Pending if status.as_ref() != Some(&replica.status) => Update::Changed,
                     update => update,
                 }
             }
@@ -454,7 +455,7 @@ fn network(
             }
         };
         loop {
-            match wire::read::<Packet>(&mut stream, false) {
+            match wire::read_packet(&mut stream) {
                 Ok(packet) => {
                     let ended = matches!(
                         packet,

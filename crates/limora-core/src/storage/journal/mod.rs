@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::path::Path;
 use std::time::Duration;
@@ -261,14 +262,17 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_sequence(&transaction, expected)?;
-        transaction.execute(
-            "INSERT INTO events VALUES (?1, ?2, ?3, ?4)",
-            params![next, kind, payload, checksum(next, kind, &payload)],
-        )?;
-        transaction.execute(
-            "UPDATE session SET sequence = ?1 WHERE singleton = 1",
-            [next],
-        )?;
+        transaction
+            .prepare_cached("INSERT INTO events VALUES (?1, ?2, ?3, ?4)")?
+            .execute(params![
+                next,
+                kind,
+                &payload[..],
+                checksum(next, kind, &payload)
+            ])?;
+        transaction
+            .prepare_cached("UPDATE session SET sequence = ?1 WHERE singleton = 1")?
+            .execute([next])?;
         transaction
             .commit()
             .context("commit terminal event; state was not published")?;
@@ -459,18 +463,23 @@ fn optional_json(
 ) -> Result<Option<serde_json::Value>> {
     use rusqlite::OptionalExtension;
     let json: Option<String> = connection
-        .query_row(sql, params, |row| row.get(0))
+        .prepare_cached(sql)?
+        .query_row(params, |row| row.get(0))
         .optional()?;
     json.map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
 
 fn committed_sequence(connection: &Connection) -> Result<i64> {
-    Ok(connection.query_row("SELECT sequence FROM session", [], |row| row.get(0))?)
+    Ok(connection
+        .prepare_cached("SELECT sequence FROM session")?
+        .query_row([], |row| row.get(0))?)
 }
 
 fn user_version(connection: &Connection) -> Result<i64> {
-    Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
+    Ok(connection
+        .prepare_cached("PRAGMA user_version")?
+        .query_row([], |row| row.get(0))?)
 }
 
 fn record_from_row(row: &rusqlite::Row) -> rusqlite::Result<Record> {
@@ -583,8 +592,9 @@ fn check_sequence(connection: &Connection, expected: i64) -> Result<()> {
 fn replay(connection: &Connection, engine: &mut Engine, after: i64, through: i64) -> Result<i64> {
     let mut last = after;
     visit_records(connection, after, through, |record| {
+        let sequence = record.sequence;
         engine.apply(&decode_record(record)?)?;
-        last = record.sequence;
+        last = sequence;
         Ok(())
     })?;
     Ok(last)
@@ -594,11 +604,11 @@ fn visit_records(
     connection: &Connection,
     after: i64,
     through: i64,
-    mut visit: impl FnMut(&Record) -> Result<()>,
+    mut visit: impl FnMut(Record) -> Result<()>,
 ) -> Result<()> {
     let mut previous = after;
     if has_archives(connection)? {
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare_cached(
             "SELECT first_sequence, last_sequence, event_count, payload, digest FROM event_archives
              WHERE last_sequence > ?1 AND first_sequence <= ?2 ORDER BY first_sequence",
         )?;
@@ -614,21 +624,21 @@ fn visit_records(
             for record in block.decode()? {
                 if record.sequence > after && record.sequence <= through {
                     validate_record(previous, &record)?;
-                    visit(&record)?;
                     previous = record.sequence;
+                    visit(record)?;
                 }
             }
         }
     }
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT sequence, kind, payload, digest FROM events WHERE sequence > ?1 AND sequence <= ?2 ORDER BY sequence"
     )?;
     let mut rows = statement.query(params![after, through])?;
     while let Some(row) = rows.next()? {
         let record = record_from_row(row)?;
         validate_record(previous, &record)?;
-        visit(&record)?;
         previous = record.sequence;
+        visit(record)?;
     }
     ensure!(
         previous == through,
@@ -652,21 +662,21 @@ fn validate_record(previous: i64, record: &Record) -> Result<()> {
     Ok(())
 }
 
-fn decode_record(record: &Record) -> Result<Event> {
+fn decode_record(record: Record) -> Result<Event> {
     let Record { kind, payload, .. } = record;
     let event = match kind.as_str() {
-        "output" => Event::Output(payload.clone()),
-        "resize" => Event::Resize(serde_json::from_slice(payload).context("decode resize event")?),
+        "output" => Event::Output(payload),
+        "resize" => Event::Resize(serde_json::from_slice(&payload).context("decode resize event")?),
         _ => bail!("unsupported journal event {kind}"),
     };
     event.validate()?;
     Ok(event)
 }
 
-fn encode_event(event: &Event) -> Result<(&'static str, Vec<u8>)> {
+fn encode_event(event: &Event) -> Result<(&'static str, Cow<'_, [u8]>)> {
     Ok(match event {
-        Event::Output(bytes) => ("output", bytes.clone()),
-        Event::Resize(size) => ("resize", serde_json::to_vec(size)?),
+        Event::Output(bytes) => ("output", bytes.into()),
+        Event::Resize(size) => ("resize", serde_json::to_vec(size)?.into()),
     })
 }
 

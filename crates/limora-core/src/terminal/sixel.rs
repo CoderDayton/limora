@@ -54,9 +54,19 @@ impl Scanner {
 
     pub(super) fn feed(&mut self, bytes: &[u8]) -> Vec<(usize, Vec<u8>)> {
         let mut done = Vec::new();
-        for (index, &byte) in bytes.iter().enumerate() {
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.state == State::Ground {
+                // Only ESC leaves plain output.
+                let Some(skip) = bytes[index..].iter().position(|&byte| byte == ESC) else {
+                    break;
+                };
+                index += skip;
+            }
+            let byte = bytes[index];
+            index += 1;
             if let Some(body) = self.step(byte) {
-                done.push((index + 1, body));
+                done.push((index, body));
             }
         }
         done

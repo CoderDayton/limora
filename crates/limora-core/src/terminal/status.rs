@@ -257,12 +257,20 @@ impl Scanner {
     /// Signals in `bytes`, each with the offset just past its last byte.
     pub fn scan(&mut self, bytes: &[u8]) -> Vec<(usize, Signal)> {
         let mut found = Vec::new();
-        for (index, &byte) in bytes.iter().enumerate() {
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.mode == Mode::Ground {
+                // Only ESC leaves plain output.
+                let Some(skip) = bytes[index..].iter().position(|&byte| byte == 0x1b) else {
+                    break;
+                };
+                index += skip;
+            }
+            let byte = bytes[index];
+            index += 1;
             let signal = match self.mode {
                 Mode::Ground => {
-                    if byte == 0x1b {
-                        self.mode = Mode::Escape;
-                    }
+                    self.mode = Mode::Escape;
                     None
                 }
                 Mode::Escape => self.escape(byte),
@@ -293,7 +301,7 @@ impl Scanner {
                 }
             };
             if let Some(signal) = signal {
-                found.push((index + 1, signal));
+                found.push((index, signal));
             }
         }
         found

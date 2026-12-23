@@ -333,13 +333,34 @@ impl Engine {
     fn feed(&mut self, bytes: &[u8]) -> Result<()> {
         // The pinned engine changes columns on SM/RM and mode restore
         // (CSI h/l/r). Split at those action boundaries so a query later
-        // in this same batch sees the new geometry. This also handles
-        // sequences split across events without introducing a VT parser.
-        for chunk in bytes.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
-            self.terminal.vt_write(chunk);
-            if self.size()? != self.reported_size {
-                self.reported_size = refresh_geometry(&mut self.terminal, self.cell)?;
+        // in this same batch sees the new geometry. A CSI opens only at `[`
+        // or 0x9b and ends at its first byte in 0x40..=0x7e, so other text is
+        // written whole. One may already be open from the previous event.
+        let mut open = true;
+        let mut start = 0;
+        for (index, &byte) in bytes.iter().enumerate() {
+            match byte {
+                b'[' | 0x9b => open = true,
+                0x40..=0x7e if open => {
+                    open = false;
+                    if matches!(byte, b'h' | b'l' | b'r') {
+                        self.feed_chunk(&bytes[start..=index])?;
+                        start = index + 1;
+                    }
+                }
+                _ => {}
             }
+        }
+        if start < bytes.len() {
+            self.feed_chunk(&bytes[start..])?;
+        }
+        Ok(())
+    }
+
+    fn feed_chunk(&mut self, bytes: &[u8]) -> Result<()> {
+        self.terminal.vt_write(bytes);
+        if self.size()? != self.reported_size {
+            self.reported_size = refresh_geometry(&mut self.terminal, self.cell)?;
         }
         Ok(())
     }
@@ -702,6 +723,106 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// Streams of sequence fragments, plain text and stray bytes, cut anywhere.
+    fn fragments(seed: u64) -> Vec<Vec<u8>> {
+        const PARTS: [&[u8]; 24] = [
+            b"hello world",
+            b"\x1b[?40h",
+            b"\x1b[?3h",
+            b"\x1b[?3l",
+            b"\x1b[?3s",
+            b"\x1b[?3r",
+            b"\x1b[18t",
+            b"\x1b[?3",
+            b"\x1b[",
+            b"\x1b",
+            b"h",
+            b"l",
+            b"r",
+            b"[",
+            b"\x9b?3h",
+            b"\x7f",
+            b"\x18",
+            b"\r\n",
+            b"\x1bc",
+            b"\x1b]7501;?\x07",
+            b"\x1b]0;[h\x07",
+            b"\x1bPq~\x1b\\",
+            b"\x1b\\",
+            "雛é".as_bytes(),
+        ];
+        let mut state = seed;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as usize % below
+        };
+        let bytes: Vec<u8> = (0..60)
+            .flat_map(|_| PARTS[next(PARTS.len())])
+            .copied()
+            .collect();
+        let mut rest = &bytes[..];
+        let mut chunks = Vec::new();
+        while !rest.is_empty() {
+            let (chunk, after) = rest.split_at((next(40) + 1).min(rest.len()));
+            chunks.push(chunk.to_vec());
+            rest = after;
+        }
+        chunks
+    }
+
+    #[test]
+    fn splitting_only_at_sequence_ends_matches_splitting_at_every_letter() -> Result<()> {
+        for seed in 1..=300 {
+            let mut engine = Engine::new(Size::new(100, 10)?)?;
+            let mut every = Engine::new(Size::new(100, 10)?)?;
+            for chunk in fragments(seed) {
+                engine.feed(&chunk)?;
+                for part in chunk.split_inclusive(|byte| matches!(byte, b'h' | b'l' | b'r')) {
+                    every.feed_chunk(part)?;
+                }
+                assert_eq!(engine.replies(true), every.replies(true), "seed {seed}");
+            }
+            assert_eq!(
+                engine.comparison_state()?,
+                every.comparison_state()?,
+                "seed {seed}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scanners_find_the_same_in_a_chunk_as_byte_by_byte() {
+        for seed in 1..=300 {
+            let (mut status, mut status_slow) =
+                (status::Scanner::default(), status::Scanner::default());
+            let (mut sixel, mut sixel_slow) = (sixel::Scanner::new(64), sixel::Scanner::new(64));
+            for chunk in fragments(seed) {
+                let bytes = || chunk.chunks(1).enumerate();
+                let signals: Vec<_> = bytes()
+                    .flat_map(|(at, byte)| {
+                        status_slow
+                            .scan(byte)
+                            .into_iter()
+                            .map(move |f| (at + 1, f.1))
+                    })
+                    .collect();
+                assert_eq!(status.scan(&chunk), signals, "seed {seed}");
+                let images: Vec<_> = bytes()
+                    .flat_map(|(at, byte)| {
+                        sixel_slow
+                            .feed(byte)
+                            .into_iter()
+                            .map(move |f| (at + 1, f.1))
+                    })
+                    .collect();
+                assert_eq!(sixel.feed(&chunk), images, "seed {seed}");
+            }
+        }
     }
 
     /// zsh's redraw after SIGWINCH for a two-line prompt whose first line is

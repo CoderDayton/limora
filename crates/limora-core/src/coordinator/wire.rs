@@ -106,6 +106,39 @@ pub enum EventRef<'a> {
     Event { event: &'a JournalEvent },
 }
 
+/// The two bulk packets, whose fields are read in place. [`Packet`]'s tag makes
+/// serde buffer every output byte as a generic value before it reads one.
+#[derive(Deserialize)]
+struct Bulk {
+    kind: BulkKind,
+    event: Option<JournalEvent>,
+    bytes: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BulkKind {
+    Event,
+    Snapshot,
+}
+
+/// The same packet or error as `serde_json::from_slice`, faster for output.
+pub fn decode_packet(body: &[u8]) -> Result<Packet> {
+    match serde_json::from_slice(body) {
+        Ok(Bulk {
+            kind: BulkKind::Event,
+            event: Some(event),
+            ..
+        }) => Ok(Packet::Event { event }),
+        Ok(Bulk {
+            kind: BulkKind::Snapshot,
+            bytes: Some(bytes),
+            ..
+        }) => Ok(Packet::Snapshot { bytes }),
+        _ => Ok(serde_json::from_slice(body)?),
+    }
+}
+
 /// The async twin of [`write()`], for the coordinator's tokio tasks. A frame
 /// that cannot be written within three seconds fails, so a stalled peer never
 /// holds a task or memory.
@@ -191,11 +224,22 @@ pub fn read<T: DeserializeOwned>(stream: &mut UnixStream, request: bool) -> Resu
     )
 }
 
+/// [`read`] for an attachment's packets.
+pub fn read_packet(stream: &mut UnixStream) -> Result<Packet> {
+    decode_packet(&read_body(stream, false, Duration::from_secs(3))?)
+}
+
 pub fn read_within<T: DeserializeOwned>(
     stream: &mut UnixStream,
     request: bool,
     timeout: Duration,
 ) -> Result<T> {
+    Ok(serde_json::from_slice(&read_body(
+        stream, request, timeout,
+    )?)?)
+}
+
+fn read_body(stream: &mut UnixStream, request: bool, timeout: Duration) -> Result<Vec<u8>> {
     let deadline = Instant::now() + timeout;
     let mut header = [0; 4];
     read_before(stream, &mut header, deadline)?;
@@ -215,8 +259,7 @@ pub fn read_within<T: DeserializeOwned>(
     } else {
         deadline
     };
-    let bytes = crate::limits::read_growing(length, |part| read_before(stream, part, deadline))?;
-    Ok(serde_json::from_slice(&bytes)?)
+    crate::limits::read_growing(length, |part| read_before(stream, part, deadline))
 }
 
 fn read_before(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant) -> Result<()> {
@@ -277,5 +320,30 @@ mod tests {
         assert_eq!(frame[..4], (body.len() as u32).to_be_bytes());
         assert_eq!(frame[4..], body[..]);
         Ok(())
+    }
+
+    #[test]
+    fn a_packet_decodes_as_its_tagged_form_does() {
+        for body in [
+            r#"{"kind":"event","event":{"sequence":7,"event":{"Output":[0,27,255]}}}"#,
+            r#"{"event":{"event":{"Resize":{"cols":80,"rows":24}},"sequence":7},"kind":"event"}"#,
+            r#"{"kind":"snapshot","bytes":[1,2,3],"event":4}"#,
+            r#"{"kind":"ready"}"#,
+            r#"{"kind":"heartbeat","sequence":7,"process":{"pid":1}}"#,
+            r#"{"kind":"error","message":"gone"}"#,
+            r#"{"kind":"event"}"#,
+            r#"{"kind":"event","event":null}"#,
+            r#"{"kind":"event","event":{"sequence":7,"event":{"Output":[256]}}}"#,
+            r#"{"kind":"snapshot","bytes":[1,2"#,
+            r#"{"kind":"other"}"#,
+        ] {
+            let tagged = serde_json::from_str::<Packet>(body);
+            let direct = decode_packet(body.as_bytes());
+            assert_eq!(
+                direct.map(|p| format!("{p:?}")).map_err(|e| e.to_string()),
+                tagged.map(|p| format!("{p:?}")).map_err(|e| e.to_string()),
+                "{body}"
+            );
+        }
     }
 }

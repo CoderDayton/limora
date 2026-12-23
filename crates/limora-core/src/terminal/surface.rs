@@ -140,6 +140,7 @@ impl Surface {
         };
         let mut iter = rows.update(&snapshot)?;
         let mut buffer = Vec::new();
+        let cols = usize::from(engine.terminal.cols()?);
         let mut y = 0u16;
         while result.cells.len() < limit
             && let Some(row) = iter.next()
@@ -158,7 +159,7 @@ impl Surface {
             }
             row.set_dirty(false)?;
             let mut iter = cells.update(row)?;
-            let mut line: Vec<Cell> = Vec::new();
+            let mut line: Vec<Cell> = Vec::with_capacity(cols);
             while let Some(cell) = iter.next() {
                 let mut text = String::new();
                 cell.graphemes_utf8(&mut text)?;
