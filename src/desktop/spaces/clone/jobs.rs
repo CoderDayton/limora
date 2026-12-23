@@ -333,11 +333,15 @@ impl Shell {
                         self.run_clone(order, window, cx);
                     }
                     Some(clone::Landing::Here(folder)) => self.open_cloned(folder, window, cx),
-                    None => {}
+                    None => {
+                        self.error = Some(format!("{} not cloned: no free folder name", job.name));
+                    }
                 }
             }
             None => self.fill_history(job.folder, cx),
         }
+        // An empty menu would still catch the next click.
+        self.clones.open &= !self.clones.jobs.is_empty();
         cx.notify();
     }
 

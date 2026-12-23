@@ -360,8 +360,11 @@ impl Shell {
                     this.enter_space(path, window, cx);
                 }
                 Err(error) => {
-                    if let Some(draft) = &mut this.clones.draft {
-                        draft.error = Some(format!("{error:#}"));
+                    let why = Some(format!("{error:#}"));
+                    let shown = this.dialog == Some(Dialog::Clone);
+                    match this.clones.draft.as_mut().filter(|_| shown) {
+                        Some(draft) => draft.error = why,
+                        None => this.error = why,
                     }
                     cx.notify();
                 }
