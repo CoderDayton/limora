@@ -1,0 +1,44 @@
+# Builds the release binaries and packages. Ubuntu 22.04 sets the oldest
+# supported system: glibc 2.35.
+FROM ubuntu:22.04
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates cmake curl desktop-file-utils file git \
+        libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev \
+        libxkbcommon-x11-dev musl-tools pkg-config xz-utils zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG RUST=1.100.0
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+ENV PATH=/opt/cargo/bin:/opt/zig:/opt/tools:$PATH
+RUN set -eu; \
+    fetch() { curl -fsSL --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum -c -; }; \
+    mkdir -p /opt/tools /opt/zig /tmp/get; \
+    cd /tmp/get; \
+    fetch https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init rustup-init \
+        dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13; \
+    chmod +x rustup-init; \
+    ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST" \
+        --target x86_64-unknown-linux-musl; \
+    fetch https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz zig.tar.xz \
+        3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a; \
+    tar -xJf zig.tar.xz -C /opt/zig --strip-components=1; \
+    fetch https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz nfpm.tar.gz \
+        494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15; \
+    tar -xzf nfpm.tar.gz -C /opt/tools nfpm; \
+    fetch https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage appimagetool \
+        ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0; \
+    chmod +x appimagetool; \
+    ./appimagetool --appimage-extract >/dev/null; \
+    mv squashfs-root /opt/tools/appimagetool.d; \
+    ln -s appimagetool.d/AppRun /opt/tools/appimagetool; \
+    fetch https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 /opt/tools/appimage-runtime \
+        2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d; \
+    rm -rf /tmp/get; \
+    chmod -R a+rX /opt; \
+    chmod -R a+w /opt/cargo
+
+# Runs as the caller's user, who has no home here.
+ENV HOME=/tmp
+WORKDIR /src

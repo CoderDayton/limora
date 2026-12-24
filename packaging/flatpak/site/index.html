@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Limora</title>
+<meta name="description" content="Terminal workspace for coding agents. Install it on Linux.">
+<link rel="icon" href="limora.png">
+<style>
+:root { color-scheme: light dark; --ink: light-dark(#1b1b20, #e9e8ee); --soft: light-dark(#5c5b66, #a09faa); --line: light-dark(#dddce4, #303038); --card: light-dark(#f5f4f9, #1b1c21); --accent: light-dark(#6a4fc4, #b5a3fa); }
+body { margin: 0 auto; padding: 4rem 1.25rem; max-width: 42rem; font: 1rem/1.6 system-ui, sans-serif; color: var(--ink); background: light-dark(#fff, #121317); }
+header { display: flex; gap: 1.25rem; align-items: center; margin-bottom: 2.5rem; }
+header img { width: 72px; height: 72px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.9rem; line-height: 1.2; }
+h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+p { color: var(--soft); }
+pre { margin: .75rem 0 0; padding: .9rem 1rem; overflow-x: auto; font: .875rem/1.6 ui-monospace, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+<img src="limora.png" alt="">
+<div>
+<h1>Limora</h1>
+<p>Terminal workspace for coding agents. Close the window and the terminals keep running.</p>
+</div>
+</header>
+
+<h2>Flatpak</h2>
+<p>Updates come with your other Flatpaks. Or open <a href="limora.flatpakref">limora.flatpakref</a> in your software center.</p>
+<pre>flatpak install --user https://coderdayton.github.io/limora/limora.flatpakref
+flatpak run io.github.CoderDayton.limora</pre>
+
+<h2>Script</h2>
+<p>Installs into <code>~/.local</code>, without root.</p>
+<pre>curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh</pre>
+
+<h2>Only the core, for servers</h2>
+<pre>curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh -s -- --core</pre>
+
+<h2>Everything else</h2>
+<p>deb, rpm, pacman and AppImage files are on the <a href="https://github.com/CoderDayton/limora/releases">releases page</a>; the source and docs are on <a href="https://github.com/CoderDayton/limora">GitHub</a>.</p>
+</body>
+</html>

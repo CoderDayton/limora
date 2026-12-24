@@ -47,4 +47,14 @@ Run `cgs hooks-install` after cloning to install the Lefthook checks (fmt and cl
 
 ## Building
 
-The first build needs network access: the Ghostty binding downloads its pinned, checksum-verified source and Zig fetches its build dependencies. See [Build](README.md#build) for the toolchain.
+The first build needs network access: the Ghostty binding downloads its pinned, checksum-verified source and build dependencies. See [Build](README.md#build) for the toolchain.
+
+## Releasing
+
+1. Set `version` in `Cargo.toml` and the two crates, and merge it to `main`.
+2. Push the tag, `v` and that version. `release.yml` runs the checks, builds every package, installs each on its distribution and starts a session, then drafts a release.
+3. Publish the draft. `pages.yml` adds it to the signed Flatpak repo and the site on GitHub Pages; pre-releases (`v1.2.0-rc.1`) stay out of it.
+
+Running `release.yml` by hand builds and tests everything without drafting. The scripts are in `packaging/`. When `ghostty-vt` changes, update the Ghostty release files in `packaging/nix/package.nix` too.
+
+`pages.yml` needs Pages set to deploy from GitHub Actions, the secret `FLATPAK_GPG_PRIVATE_KEY` in the `release` environment, and `v*` tags allowed in the `github-pages` environment.

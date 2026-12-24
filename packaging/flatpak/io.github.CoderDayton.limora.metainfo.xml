@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.CoderDayton.limora</id>
+  <name>Limora</name>
+  <summary>Terminal workspace for coding agents</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.coderdayton">
+    <name>vii</name>
+  </developer>
+  <url type="homepage">https://github.com/CoderDayton/limora</url>
+  <url type="bugtracker">https://github.com/CoderDayton/limora/issues</url>
+  <description>
+    <p>
+      Limora is a desktop workspace for coding agents. Close the window and
+      the terminals keep running; open it again and they are where you left
+      them.
+    </p>
+    <p>
+      Spaces, tabs, split panes, files, git, GitHub pull requests and agent
+      status sit in one window.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.CoderDayton.limora.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

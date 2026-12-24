@@ -1,0 +1,110 @@
+# The desktop app with its core, as deb, rpm and pacman packages.
+name: limora
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: devel
+priority: optional
+maintainer: vii <CoderDayton@users.noreply.github.com>
+description: |
+  Terminal workspace for coding agents
+  Close the window and the terminals keep running.
+homepage: https://github.com/CoderDayton/limora
+license: Apache-2.0
+
+contents:
+  - src: dist/bin/limora
+    dst: /usr/bin/limora
+    file_info: { mode: 0755 }
+  - src: dist/bin/lc
+    dst: /usr/bin/lc
+    file_info: { mode: 0755 }
+  - src: assets/limora.desktop
+    dst: /usr/share/applications/limora.desktop
+    file_info: { mode: 0644 }
+  - src: assets/limora-core.service
+    dst: /usr/lib/systemd/user/limora-core.service
+    file_info: { mode: 0644 }
+  - src: assets/icons/hicolor
+    dst: /usr/share/icons/hicolor
+    type: tree
+    file_info: { mode: 0644 }
+  - src: LICENSE
+    dst: /usr/share/licenses/limora/LICENSE
+    file_info: { mode: 0644 }
+  - src: assets/licenses.txt
+    dst: /usr/share/licenses/limora/licenses.txt
+    file_info: { mode: 0644 }
+
+provides:
+  - limora-core
+replaces:
+  - limora-core
+
+# `lc` is also mono's license compiler.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libegl1
+      - libvulkan1
+      - libwayland-client0
+      - libwayland-egl1
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - git
+      - curl
+    recommends:
+      - xdg-utils
+    conflicts:
+      - limora-core
+      - mono-devel
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - git
+      - curl
+    recommends:
+      - xdg-utils
+    conflicts:
+      - limora-core
+      - mono-core
+      - mono-devel
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+      - libglvnd
+      - libxcb
+      - libxkbcommon
+      - libxkbcommon-x11
+      - vulkan-icd-loader
+      - wayland
+      - hicolor-icon-theme
+      - git
+      - curl
+      - xdg-utils
+    conflicts:
+      - limora-core
+      - mono
+
+archlinux:
+  pkgbase: limora
+  packager: vii <CoderDayton@users.noreply.github.com>
+rpm:
+  group: Development/Tools
+  compression: zstd
+deb:
+  compression: xz

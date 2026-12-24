@@ -1,0 +1,77 @@
+# Puts a published release into the Flatpak repo on GitHub Pages. Pre-releases
+# stay out of it.
+name: Pages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A published release, such as v1.2.3
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          persist-credentials: false
+      - name: Install Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream flatpak flatpak-builder gnupg ostree
+      - name: Take the binaries from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not a release tag"; exit 1; }
+          app=limora-${TAG#v}-x86_64-linux
+          mkdir -p dist/bin
+          gh release download "$TAG" --dir dist --pattern "$app.tar.gz" --pattern SHA256SUMS
+          (cd dist && sha256sum -c --ignore-missing SHA256SUMS)
+          gh attestation verify "dist/$app.tar.gz" --repo "$GITHUB_REPOSITORY"
+          tar -xzf "dist/$app.tar.gz" -C dist --strip-components=1 "$app/bin"
+      - name: Build the signed repo and the site
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          [[ -n $FLATPAK_GPG_PRIVATE_KEY ]] ||
+            { echo "::error::the release environment has no FLATPAK_GPG_PRIVATE_KEY"; exit 1; }
+          export GNUPGHOME=$RUNNER_TEMP/gnupg
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$FLATPAK_GPG_PRIVATE_KEY"
+          unset FLATPAK_GPG_PRIVATE_KEY
+          packaging/flatpak/publish.sh "$RUNNER_TEMP/site"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

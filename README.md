@@ -27,12 +27,36 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 
 Everything else, with its limits, is in [Features](docs/features.md); the full behavior of the window is in the [desktop guide](docs/desktop.md).
 
+## Install
+
+For x86-64 Linux with glibc 2.35 or newer. The script installs into `~/.local` without root; `--core` installs only `lc`, which is statically linked and runs on any x86-64 Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh -s -- --core
+```
+
+Flatpak, updated with your other Flatpaks:
+
+```sh
+flatpak install --user https://coderdayton.github.io/limora/limora.flatpakref
+```
+
+Nix:
+
+```sh
+nix run github:CoderDayton/limora -- .
+nix profile install github:CoderDayton/limora#limora-core   # only lc
+```
+
+The [releases page](https://github.com/CoderDayton/limora/releases) has deb, rpm and pacman packages, as `limora` (the app with `lc`) and `limora-core` (only `lc`), plus an AppImage, a Flatpak file, tarballs and `SHA256SUMS`. The packages conflict with mono, which also installs `/usr/bin/lc`. In the AppImage and the Flatpak, `lc` is the first argument: `flatpak run io.github.CoderDayton.limora lc ls`.
+
 ## Build
 
-- Rust 1.96 or newer.
+- Rust 1.100 or newer; 1.96 is enough for the core alone.
 - Zig 0.17.x, available as `zig` or through the `ZIG` environment variable.
 - A C compiler for bundled SQLite.
-- Network access for the first build: the Ghostty binding downloads its pinned, checksum-verified source and Zig fetches its build dependencies.
+- Network access for the first build: the Ghostty binding downloads its pinned, checksum-verified source and build dependencies.
 
 ```sh
 cargo build --locked                  # desktop app (limora) and core (lc)
@@ -44,7 +68,7 @@ The desktop build needs GPUI's Linux system libraries (see Zed's Linux build doc
 
 At run time the window uses `git`, and `curl` for pull requests, plan usage, update checks and language tool downloads.
 
-The window starts `lc` itself, so keep it next to `limora` or on `PATH`. Install, run from login and the launcher entry are covered in [Run from login](docs/desktop.md#run-from-login).
+The window starts `lc` itself, so keep it next to `limora` or on `PATH`. Run from login and the launcher entry are covered in [Run from login](docs/desktop.md#run-from-login).
 
 ## Usage
 

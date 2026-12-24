@@ -1,0 +1,52 @@
+# Packs the release binaries from dist/bin.
+id: io.github.CoderDayton.limora
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: limora
+
+# The window and its shells run on the host: a terminal inside the sandbox
+# would see none of your tools or projects.
+finish-args:
+  - --talk-name=org.freedesktop.Flatpak
+  # Keeps the current folder, so `limora .` opens it.
+  - --filesystem=host:ro
+
+rename-desktop-file: limora.desktop
+rename-icon: limora
+
+modules:
+  - name: limora
+    buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
+    build-commands:
+      - install -Dm755 -t /app/lib/limora limora lc
+      - install -Dm755 launch.sh /app/lib/limora/launch
+      - cat limora lc | sha256sum | cut -c1-16 >/app/lib/limora/build-id
+      - install -Dm755 limora.sh /app/bin/limora
+      - install -Dm644 -t /app/share/applications limora.desktop
+      - install -Dm644 -t /app/share/metainfo io.github.CoderDayton.limora.metainfo.xml
+      - install -Dm644 -t /app/share/licenses/limora LICENSE licenses.txt
+      - mkdir -p /app/share/icons && cp -R hicolor /app/share/icons/
+    sources:
+      - type: file
+        path: ../../dist/bin/limora
+      - type: file
+        path: ../../dist/bin/lc
+      - type: file
+        path: ../launch.sh
+      - type: file
+        path: limora.sh
+      - type: file
+        path: ../../assets/limora.desktop
+      - type: file
+        path: ../../dist/flatpak/io.github.CoderDayton.limora.metainfo.xml
+      - type: file
+        path: ../../LICENSE
+      - type: file
+        path: ../../assets/licenses.txt
+      - type: dir
+        path: ../../assets/icons/hicolor
+        dest: hicolor

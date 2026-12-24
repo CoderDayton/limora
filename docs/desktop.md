@@ -37,7 +37,15 @@ limora .
 
 ## Run from login
 
-To keep the core running from login and put Limora in the app launcher with its icon:
+The packages and `install.sh` add the launcher entry and the service. To keep the core running from login:
+
+```sh
+systemctl --user enable --now limora-core
+```
+
+The AppImage and the Flatpak have no service; the window starts the core.
+
+From a source checkout, install both by hand:
 
 ```sh
 cargo install --locked --path crates/limora-core --path .

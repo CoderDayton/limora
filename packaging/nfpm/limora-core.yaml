@@ -1,0 +1,60 @@
+# The core alone (`lc`), for servers, as deb, rpm and pacman packages.
+name: limora-core
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: devel
+priority: optional
+maintainer: vii <CoderDayton@users.noreply.github.com>
+description: |
+  Terminal sessions that keep running, without the Limora window
+  The lc command: start, attach to and record terminal sessions.
+homepage: https://github.com/CoderDayton/limora
+license: Apache-2.0
+
+contents:
+  - src: dist/bin/lc
+    dst: /usr/bin/lc
+    file_info: { mode: 0755 }
+  - src: assets/limora-core.service
+    dst: /usr/lib/systemd/user/limora-core.service
+    file_info: { mode: 0644 }
+  - src: LICENSE
+    dst: /usr/share/licenses/limora-core/LICENSE
+    file_info: { mode: 0644 }
+  - src: assets/licenses.txt
+    dst: /usr/share/licenses/limora-core/licenses.txt
+    file_info: { mode: 0644 }
+
+# `lc` is also mono's license compiler.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.34)
+      - libgcc-s1
+    conflicts:
+      - mono-devel
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.34)(64bit)
+      - libgcc_s.so.1()(64bit)
+    conflicts:
+      - mono-core
+      - mono-devel
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+    conflicts:
+      - mono
+
+archlinux:
+  pkgbase: limora-core
+  packager: vii <CoderDayton@users.noreply.github.com>
+rpm:
+  group: Development/Tools
+  compression: zstd
+deb:
+  compression: xz
