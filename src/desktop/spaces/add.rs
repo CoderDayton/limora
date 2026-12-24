@@ -52,6 +52,7 @@ impl Shell {
     /// Close the dialog and give keys back to the terminal, or the chrome.
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
+        self.settings_ui.note = None;
         self.focus_pane(window, cx);
         cx.notify();
     }
