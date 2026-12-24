@@ -12,13 +12,6 @@ pub(super) struct Layout {
     caret: Option<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// One run for the text, or three when IME text being composed is
 /// underlined in the middle.
 fn runs(

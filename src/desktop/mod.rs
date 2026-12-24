@@ -96,7 +96,7 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
             let bounds = saved.bounds(cx).unwrap_or_else(|| {
                 WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
             });
-            if let Err(error) = cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     titlebar: Some(TitlebarOptions {
@@ -110,15 +110,16 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
                     app_id: Some("limora".into()),
                     ..Default::default()
                 },
-                |window, cx| {
-                    cx.new(|cx| {
-                        shell::Shell::new(root.clone(), selector.clone(), saved, window, cx)
-                    })
-                },
-            ) {
-                *failed.borrow_mut() = Some(error);
-                cx.quit();
-            }
+                move |window, cx| cx.new(|cx| shell::Shell::new(root, selector, saved, window, cx)),
+            );
+            cx.spawn(async move |cx| match opening.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(error) => {
+                    *failed.borrow_mut() = Some(error);
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     // X11 runs close callbacks while its client state is borrowed;
@@ -130,7 +131,6 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
                 }
             })
             .detach();
-            cx.activate(true);
         });
     if let Some(error) = failure.borrow_mut().take() {
         return Err(error);

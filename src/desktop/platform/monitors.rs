@@ -26,10 +26,10 @@ pub(crate) enum Probe {
 }
 
 impl Probe {
-    pub fn new() -> Self {
+    pub fn new(cx: &App) -> Self {
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         {
-            if gpui::guess_compositor() == "Wayland" {
+            if cx.compositor_name() == "Wayland" {
                 return Self::Wayland(wayland::monitors().unwrap_or_default(), None);
             }
             if let Ok(session) = x11::Session::connect() {

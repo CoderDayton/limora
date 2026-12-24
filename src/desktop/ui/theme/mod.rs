@@ -317,9 +317,10 @@ pub mod look {
     /// The interface's OpenType features; Geist's default digits are
     /// proportional.
     pub fn features() -> Option<gpui::FontFeatures> {
+        const TNUM: gpui::FontFeatureTag = gpui::FontFeatureTag::expect_valid(*b"tnum");
         TABULAR
             .load(Relaxed)
-            .then(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .then(|| gpui::FontFeatures::new([(TNUM, 1)]))
     }
 
     /// Whether the desktop allows animations: KDE's animation speed, else

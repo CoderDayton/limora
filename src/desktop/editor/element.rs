@@ -155,12 +155,6 @@ pub(crate) struct Prepaint {
     minimap: Vec<(usize, Blocks)>,
     hitbox: Hitbox,
 }
-impl IntoElement for EditorElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for EditorElement {
     type RequestLayoutState = ();
     type PrepaintState = Prepaint;
@@ -635,7 +629,7 @@ fn shape_row(
         + line
             .runs
             .iter()
-            .map(|r| r.glyphs.capacity() * std::mem::size_of::<ShapedGlyph>())
+            .map(|r| r.glyphs.len() * std::mem::size_of::<ShapedGlyph>())
             .sum::<usize>()
         + number.text.len();
     RowLayout {

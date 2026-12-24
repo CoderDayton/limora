@@ -28,12 +28,7 @@ pub(crate) fn screen(monitors: &mut Probe, window: &Window, cx: &App) -> (f32, O
         return (1., None);
     };
     let id = display.uuid().ok().map(|uuid| uuid.to_string());
-    // `guess_compositor` exists only on Linux and FreeBSD.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    let wayland = gpui::guess_compositor() == "Wayland";
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-    let wayland = false;
-    if !wayland {
+    if cx.compositor_name() != "Wayland" {
         return (1., id);
     }
     let height = display.bounds().size.height.into();

@@ -871,15 +871,9 @@ impl CodeEditor {
         self.notify_selection(w, cx);
     }
     pub(crate) fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let delta = match e.delta {
-            ScrollDelta::Pixels(p) => point(f32::from(p.x), f32::from(p.y)),
-            ScrollDelta::Lines(p) => point(
-                p.x * self.options.line_height,
-                p.y * self.options.line_height,
-            ),
-        };
-        self.scroll_x = (self.scroll_x - delta.x).max(0.);
-        self.scroll_y = (self.scroll_y - delta.y).max(0.);
+        let delta = e.delta.pixel_delta(px(self.options.line_height));
+        self.scroll_x = (self.scroll_x - f32::from(delta.x)).max(0.);
+        self.scroll_y = (self.scroll_y - f32::from(delta.y)).max(0.);
         self.reveal = false;
         self.hover.hide();
         cx.stop_propagation();

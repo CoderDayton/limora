@@ -36,7 +36,7 @@ pub(crate) fn upstream(repo: &Repository, branch: &FullNameRef) -> Option<Object
 }
 
 pub(crate) fn parents(commit: &gix::Commit<'_>) -> Vec<ObjectId> {
-    let repo = commit.repo;
+    let repo = commit.repo();
     let shallow = repo
         .shallow_commits()
         .ok()
@@ -50,7 +50,7 @@ pub(crate) fn parents(commit: &gix::Commit<'_>) -> Vec<ObjectId> {
 
 pub(crate) fn parent_tree<'repo>(commit: &gix::Commit<'repo>) -> Option<gix::Tree<'repo>> {
     let parent = *parents(commit).first()?;
-    commit.repo.find_commit(parent).ok()?.tree().ok()
+    commit.repo().find_commit(parent).ok()?.tree().ok()
 }
 
 pub(crate) fn branch(repo: &Repository) -> Option<gix::refs::FullName> {

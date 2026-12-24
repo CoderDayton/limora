@@ -508,14 +508,6 @@ impl Floating {
     }
 }
 
-impl IntoElement for Floating {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 pub(crate) struct Drawn {
     bubble: AnyElement,
     spot: Spot,

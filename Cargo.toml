@@ -5,7 +5,7 @@ members = ["crates/limora-core", "crates/limora-git"]
 name = "limora"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 license = "Apache-2.0"
 
 [dependencies]
@@ -15,24 +15,24 @@ limora-core = { path = "crates/limora-core" }
 # Branch, status, and diff counts for the sidebar and Files; no network.
 limora-git = { path = "crates/limora-git" }
 # The lockfile pins the bundled Ghostty source and snapshot implementation.
-ghostty-vt = { version = "=0.8.0", features = ["png"] }
+ghostty-vt = { version = "=0.9.0", features = ["png"] }
 # GPUI's image type; the same version GPUI builds, for drawing Kitty images
 # and the image viewer.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "dds"] }
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # File-type glyphs and colours for file rows, drawn with the bundled Nerd Font.
 devicons = "0.6"
 uuid = { version = "1", features = ["v4", "v5"] }
-sha2 = "0.10"
+sha2 = "0.11"
 flate2 = "1"
 tar = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 # GPUI Fast: Zed's current GPUI with retained rendering, under GPUI's names.
-gpui = { package = "gpui-fast", version = "=0.1.15" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["wayland", "x11"] }
+gpui = { package = "gpui-fast", version = "=0.1.24" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["wayland", "x11"] }
 # Wakes the native view on output instead of polling; already locked via GPUI.
 async-channel = "2.5"
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
@@ -40,11 +40,11 @@ nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user
 # The built-in code editor (src/desktop/editor): rope text, grammars and
 # language-server messages.
 futures-lite = "2"
-lru = "0.16"
+lru = "0.19"
 lsp-types = "0.97"
 ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
 syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
 # Regex search in the find bar and the Files panel; already locked.
@@ -57,12 +57,12 @@ log = "0.4"
 # Both are already locked via GPUI.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 wayland-client = "0.31"
-x11rb = { version = "0.13", features = ["randr"] }
+x11rb = { version = "0.14", features = ["randr"] }
 # GPUI's X11 window id, to find the monitor it is on.
 raw-window-handle = "0.6"
 # The folder picker's start folder, which GPUI's picker cannot set; already
 # locked via GPUI.
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"] }
 clipboard-rs = { version = "0.3.5", default-features = false, features = ["wayland"] }
 notify-rust = "4.19"
 # A notification click's activation token, which notify-rust drops and GPUI
@@ -74,7 +74,7 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 [dev-dependencies]
 tempfile = "3"
 # Headless GPUI windows for the code editor's tests.
-gpui = { package = "gpui-fast", version = "=0.1.15", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.24", features = ["test-support"] }
 
 # With --target (CI builds Intel Macs on Apple Silicon), stripping a macOS
 # proc-macro loses what rustc loads from it: "can't find crate". Build-time

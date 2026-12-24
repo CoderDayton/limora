@@ -336,7 +336,7 @@ impl Shell {
         // Nothing restored may point at a session that is gone.
         state::prune(&mut saved, &root, &focus);
         let writer = state::Writer::new(root.clone());
-        let mut monitors = Probe::new();
+        let mut monitors = Probe::new(cx);
         let (factor, display) = display::screen(&mut monitors, window, cx);
         let settings = settings::load().on_screen(factor, display);
         window.set_rem_size(px(theme::zoom::rem(settings.ui_zoom())));

@@ -1,7 +1,7 @@
 use crate::delta::{bytes, text, tracks_under};
 use gix::{bstr::ByteSlice, index::entry::Mode as IndexMode};
 use notify_debouncer_mini::{
-    Config, DebounceEventResult, Debouncer, new_debouncer_opt,
+    Config, DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer_opt,
     notify::{self, Event, EventHandler, RecommendedWatcher, RecursiveMode, Watcher, WatcherKind},
 };
 use std::{
@@ -130,7 +130,7 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
     let Some(inner) = weak.upgrade() else {
         return false;
     };
-    let Ok(events) = result else {
+    let Ok(batch) = result else {
         return true;
     };
     let mut guard = lock(&inner);
@@ -142,6 +142,15 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
         refs,
         listing,
     } = &mut *guard;
+    let DebouncedEventBatch::Events(events) = batch else {
+        // Events were lost: anything may have changed, new folders included.
+        *refs += 1;
+        *listing += 1;
+        if let Some(debouncer) = debouncer.as_mut() {
+            *capped |= rescan(debouncer, watched, places);
+        }
+        return true;
+    };
     let mut relevant = false;
     for event in &events {
         let path = &event.path;
@@ -190,6 +199,29 @@ fn react(weak: &Weak<Mutex<Inner>>, result: DebounceEventResult) -> bool {
         }
     }
     relevant
+}
+
+/// Watches the folders as they are now; true when there were too many.
+fn rescan(
+    debouncer: &mut Debouncer<Quiet>,
+    watched: &mut HashSet<PathBuf>,
+    places: &Places,
+) -> bool {
+    let gone: Vec<_> = watched
+        .iter()
+        .filter(|dir| !dir.is_dir())
+        .cloned()
+        .collect();
+    for dir in gone {
+        unwatch_under(debouncer, watched, &dir);
+    }
+    let (roots, full) = places.roots();
+    for (path, mode) in roots {
+        if debouncer.watcher().watch(&path, mode).is_ok() {
+            watched.insert(path);
+        }
+    }
+    full
 }
 
 fn unwatch_under(debouncer: &mut Debouncer<Quiet>, watched: &mut HashSet<PathBuf>, gone: &Path) {
@@ -671,6 +703,19 @@ mod tests {
         assert_eq!(watch.watched(), 2);
         crate::fixture::write(&dir.path().join(".cache/x.txt"), "z\n");
         assert!(quiet(&signals), "a dot-folder is not watched");
+    }
+
+    #[test]
+    fn lost_events_rescan_the_folders() {
+        let repo = Repo::init("main");
+        repo.commit("first", &[("a.txt", Some("a\n"))]);
+        let (watch, _signals) = watch(&repo.top);
+        let (watched, refs, listing) = (watch.watched(), watch.refs(), watch.listing());
+        lock(&watch._inner).watched.remove(&repo.top);
+        let weak = Arc::downgrade(&watch._inner);
+        assert!(react(&weak, Ok(DebouncedEventBatch::Rescan)));
+        assert_eq!(watch.watched(), watched);
+        assert!(watch.refs() > refs && watch.listing() > listing);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -372,13 +372,27 @@ fn get(url: &str, to: &Path) -> Result<()> {
 
 fn verify(file: &Path, size: u64, sha256: &str) -> Result<()> {
     let mut hash = Sha256::new();
-    let read = std::io::copy(&mut File::open(file)?, &mut hash)?;
+    let mut source = File::open(file)?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut read = 0;
+    loop {
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+        read += count as u64;
+    }
     ensure!(read == size, "the download was {read} bytes, not {size}");
     ensure!(
-        format!("{:x}", hash.finalize()) == sha256,
+        hex(&hash.finalize()) == sha256,
         "the download does not match its checksum"
     );
     Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unpack(archive: &Path, kind: Archive, binary: &str, into: &Path) -> Result<()> {
@@ -412,7 +426,7 @@ mod tests {
     use super::*;
 
     fn sha256(file: &Path) -> String {
-        format!("{:x}", Sha256::digest(std::fs::read(file).unwrap()))
+        hex(&Sha256::digest(std::fs::read(file).unwrap()))
     }
 
     #[test]

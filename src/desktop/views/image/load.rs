@@ -3,7 +3,13 @@
 use crate::desktop::terminal::images::render_image;
 use gpui::RenderImage;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader};
-use std::{io::Cursor, path::Path, sync::Arc, time::SystemTime};
+use resvg::usvg::FontdbResolver;
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::{Arc, LazyLock},
+    time::SystemTime,
+};
 
 /// Extensions shown in the image viewer rather than the text editor.
 const EXTENSIONS: [&str; 14] = [
@@ -125,22 +131,13 @@ pub(crate) fn is_svg(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
-fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
-    static FONTS: std::sync::LazyLock<Arc<resvg::usvg::fontdb::Database>> =
-        std::sync::LazyLock::new(|| {
-            let mut fonts = resvg::usvg::fontdb::Database::new();
-            fonts.load_system_fonts();
-            Arc::new(fonts)
-        });
-    FONTS.clone()
-}
-
 fn load_svg(bytes: &[u8], meta: &std::fs::Metadata) -> Result<Loaded, String> {
-    let options = resvg::usvg::Options {
-        fontdb: fonts(),
+    static FONTS: LazyLock<FontdbResolver> = LazyLock::new(FontdbResolver::system);
+    let resolvers = resvg::usvg::Resolvers {
+        font: &*FONTS,
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(bytes, &options)
+    let tree = resvg::usvg::Tree::from_data(bytes, &Default::default(), &resolvers)
         .map_err(|error| format!("Not a readable SVG: {error}"))?;
     let own = tree.size();
     let longest = own.width().max(own.height());
