@@ -6,18 +6,24 @@
 //! and sends closures to run on the mirror, so it never parses, decodes or
 //! waits on the engine.
 
+mod older;
+mod past;
+
 use crate::{
     attach::{self, Delivery, Replica, Update, Wake},
+    storage::Past,
     terminal::{
         Effect, Engine, Ground, Size,
         find::{Finder, Found, Search},
         status::Records,
-        surface::{Cell, Frame, Placement, Surface},
+        surface::{Cell, Colors, Frame, Placement, Surface},
     },
     worker::protocol::Request as WorkerRequest,
 };
 use anyhow::{Result, bail, ensure};
 use ghostty_vt::mouse;
+use older::{Older, Walk};
+use past::{Ask, Pages};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -85,6 +91,9 @@ pub struct View {
     pub frame: Option<Arc<Frame>>,
     /// Changes whenever the attachment is replaced, reconnects, or ends.
     pub generation: u64,
+    /// Changes when the rows come from another engine, such as a page of
+    /// older history: row ids do not carry over.
+    pub source: u64,
     pub connected: bool,
     pub phase: Phase,
     pub notice: String,
@@ -117,6 +126,7 @@ impl Default for View {
             version: 0,
             frame: None,
             generation: 0,
+            source: 0,
             connected: false,
             phase: Phase::Connecting,
             notice: "Connecting…".into(),
@@ -164,6 +174,10 @@ enum Message {
     Stream,
     /// A control result is waiting.
     Notice,
+    /// A page of older rows that was asked for.
+    Past(Ask, Result<Past>),
+    /// News from the search of older rows with this id.
+    Walk(u64, Walk),
     Stop,
 }
 
@@ -196,6 +210,16 @@ pub struct Mirror {
     setup: Option<Setup>,
     frame: Option<Arc<Frame>>,
     search: Option<Search>,
+    older: Option<Older>,
+    /// Searches of older rows begun so far.
+    walks: u64,
+    /// Where the next one looks for the match to select first.
+    aim: Option<u64>,
+    pages: Pages,
+    colors: Option<Colors>,
+    /// A cell's size in pixels, once known.
+    cell: (u32, u32),
+    inbox: Sender<Message>,
     version: u64,
     shared: Arc<Shared>,
     wake: Wake,
@@ -214,16 +238,40 @@ impl Mirror {
         self.replica.engine.as_mut()
     }
 
+    /// Default colors for the rows shown, older ones included.
+    pub fn set_colors(&mut self, colors: &Colors) -> Result<()> {
+        self.dirty = true;
+        self.colors = Some(*colors);
+        for engine in self.replica.engine.iter_mut().chain(self.pages.engines()) {
+            engine.set_default_colors(colors)?;
+        }
+        Ok(())
+    }
+
+    /// Scroll the view by whole rows.
+    pub fn scroll(&mut self, rows: isize) {
+        self.dirty |= self.lean != 0.;
+        self.lean = 0.;
+        self.glide(rows as f64);
+    }
+
     /// Scroll the view by a number of rows that need not be whole.
     pub fn glide(&mut self, rows: f64) {
-        let Some(engine) = &mut self.replica.engine else {
+        let rows = self.cross(rows);
+        self.move_by(rows);
+        self.prefetch();
+    }
+
+    fn move_by(&mut self, rows: f64) {
+        let lean = self.lean;
+        let Some(engine) = self.shown_mut() else {
             return;
         };
         let Some(bar) = engine.scrollbar() else {
             return;
         };
         let last = bar.total.saturating_sub(bar.len);
-        let (offset, lean) = glide_to(bar.offset, self.lean, rows, last);
+        let (offset, lean) = glide_to(bar.offset, lean, rows, last);
         if offset != bar.offset {
             engine.scroll_view(offset as isize - bar.offset as isize);
             self.dirty = true;
@@ -256,17 +304,11 @@ impl Mirror {
     }
 
     pub fn find(&mut self, finder: Option<Finder>, generation: u64) {
-        self.search = finder.map(|finder| Search::new(finder, generation));
-        self.dirty = true;
+        self.start_find(finder, generation);
     }
 
     pub fn find_step(&mut self, older: bool) {
-        if let (Some(search), Some(engine)) = (&mut self.search, &mut self.replica.engine) {
-            search.refresh(engine);
-            search.step(engine, older);
-            self.lean = 0.;
-            self.dirty = true;
-        }
+        self.step_find(older);
     }
 
     /// Show `error` to the view; `None` clears it.
@@ -306,9 +348,7 @@ impl Mirror {
             return Ok(());
         }
         self.input(bytes)?;
-        if let Some(engine) = self.engine_mut() {
-            engine.follow_output();
-        }
+        self.follow();
         Ok(())
     }
 
@@ -320,6 +360,7 @@ impl Mirror {
     /// Tell the worker a cell's size in pixels, and size this replica the
     /// same way, so Kitty images place alike on both.
     pub fn cell_size(&mut self, width: u16, height: u16) -> Result<()> {
+        self.cell = (u32::from(width), u32::from(height));
         if let Some(engine) = self.engine_mut() {
             engine.set_cell_pixels(u32::from(width), u32::from(height))?;
         }
@@ -420,7 +461,11 @@ impl Mirror {
     /// The Kitty images on screen, each carrying its pixels: a view that
     /// skips a publication still finds them in the next.
     fn placements(&mut self) -> Arc<Vec<Placement>> {
-        let Some(engine) = self.replica.engine.as_ref().filter(|_| self.images) else {
+        let shown = match self.pages.page() {
+            Some(page) => Some(&page.engine),
+            None => self.replica.engine.as_ref(),
+        };
+        let Some(engine) = shown.filter(|_| self.images) else {
             self.pixels.clear();
             return Arc::default();
         };
@@ -463,6 +508,7 @@ impl Mirror {
                 self.setup.get_or_insert(setup);
             }
         }
+        self.check_pages();
         if let Some(engine) = self.replica.engine.as_mut() {
             if let Some(search) = &mut self.search {
                 search.refresh(engine);
@@ -471,6 +517,15 @@ impl Mirror {
             if !effects.is_empty() {
                 self.shared.effects.lock().unwrap().extend(effects);
             }
+        }
+        self.find_older();
+        let paged = self.pages.page().is_some();
+        // Not `shown_mut`: the surface is borrowed too.
+        let shown = match self.pages.page_mut() {
+            Some(page) => Some(&mut page.engine),
+            None => self.replica.engine.as_mut(),
+        };
+        if let Some(engine) = shown {
             // A program may have taken over the screen, with no scrollback.
             if !engine.can_scroll(-1) {
                 self.lean = 0.;
@@ -482,7 +537,10 @@ impl Mirror {
             };
             let captured = above.and_then(|above| Ok((above, self.surface.capture(engine)?)));
             match captured {
-                Ok((above, frame)) => {
+                Ok((above, mut frame)) => {
+                    if paged {
+                        frame.cursor = None;
+                    }
                     self.above = above;
                     self.frame = Some(Arc::new(frame));
                 }
@@ -490,12 +548,15 @@ impl Mirror {
             }
         }
         let placements = self.placements();
+        let find = self.found().map(Arc::new);
+        let scroll = self.can_scroll();
         let engine = self.replica.engine.as_ref();
         self.version += 1;
         let view = View {
             version: self.version,
             frame: self.frame.clone(),
             generation: self.generation.load(Ordering::SeqCst),
+            source: self.pages.source,
             connected: self.connected,
             phase: self.phase,
             notice: self.notice.clone(),
@@ -507,27 +568,28 @@ impl Mirror {
             mouse_tracking: engine.is_some_and(|engine| engine.mouse_tracking().unwrap_or(false)),
             alternate_scroll: engine
                 .is_some_and(|engine| engine.alternate_scroll().unwrap_or(false)),
-            scroll: engine.map_or((false, false), |engine| {
-                (
-                    engine.can_scroll(-1),
-                    engine.can_scroll(1) || self.lean > 0.,
-                )
-            }),
-            scrollbar: engine.and_then(Engine::scrollbar),
+            scroll,
+            scrollbar: self.whole_scrollbar(),
             lean: self.lean,
             above: self.above.clone(),
             placements,
             fault: self.fault.clone(),
-            find: self
-                .search
-                .as_ref()
-                .zip(engine)
-                .map(|(search, engine)| Arc::new(search.found(engine))),
+            find,
         };
         *self.shared.view.lock().unwrap() = Arc::new(view);
         self.dirty = false;
         self.leaned = false;
         (self.wake)();
+    }
+
+    /// Whether the view can go up, and down.
+    fn can_scroll(&self) -> (bool, bool) {
+        self.shown().map_or((false, false), |engine| {
+            (
+                engine.can_scroll(-1) || self.older().is_some(),
+                engine.can_scroll(1) || self.lean > 0. || self.pages.page().is_some(),
+            )
+        })
     }
 
     /// Publish the last screen again at a new lean.
@@ -538,7 +600,7 @@ impl Mirror {
             let mut view = View::clone(&shared);
             view.version = self.version;
             view.lean = self.lean;
-            view.scroll.1 = self.lean > 0. || self.engine().is_some_and(|e| e.can_scroll(1));
+            view.scroll = self.can_scroll();
             *shared = Arc::new(view);
         }
         self.leaned = false;
@@ -567,6 +629,14 @@ impl Mirror {
                         owed += 1;
                     }
                     Ok(Message::Notice) => worked = true,
+                    Ok(Message::Past(ask, past)) => {
+                        self.arrived(ask, past);
+                        worked = true;
+                    }
+                    Ok(Message::Walk(id, walk)) => {
+                        self.walked(id, walk);
+                        worked = true;
+                    }
                     Ok(Message::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
                         return self.close();
                     }
@@ -594,6 +664,9 @@ impl Mirror {
                 reclaimed = Instant::now();
             }
             let pending = self.replica.reclaiming();
+            if !streaming && !self.dirty {
+                self.find_older();
+            }
             let search = self.search_wait();
             if search == Some(Duration::ZERO) {
                 self.dirty = true;
@@ -619,6 +692,8 @@ impl Mirror {
                     owed += 1;
                 }
                 Ok(Message::Notice) => {}
+                Ok(Message::Past(ask, past)) => self.arrived(ask, past),
+                Ok(Message::Walk(id, walk)) => self.walked(id, walk),
                 Ok(Message::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return self.close();
                 }
@@ -707,6 +782,7 @@ impl Client {
         let shared = Arc::new(Shared::default());
         let (root, selector) = (root.to_owned(), selector.to_owned());
         let (published, stream) = (Arc::clone(&shared), inbox.clone());
+        let returns = inbox.clone();
         std::thread::Builder::new()
             .name("mirror".into())
             .spawn(move || {
@@ -752,6 +828,13 @@ impl Client {
                     setup: None,
                     frame: None,
                     search: None,
+                    older: None,
+                    walks: 0,
+                    aim: None,
+                    pages: Pages::default(),
+                    colors: None,
+                    cell: (0, 0),
+                    inbox: returns,
                     version: 0,
                     shared: published,
                     wake,

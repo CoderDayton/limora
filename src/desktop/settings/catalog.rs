@@ -694,7 +694,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     choice(
                         "terminal.scrollback",
                         "Scrollback rows",
-                        "About 100 bytes a row.",
+                        "Kept in memory, about 100 bytes each. Older rows load as you scroll up.",
                         "10000",
                         &[
                             ("5000", "5k"),

@@ -748,6 +748,22 @@ async fn handle(
             drop(attached);
             return result;
         }
+        Request::Past {
+            session,
+            recording,
+            mark,
+            line,
+        } => {
+            // May take seconds, so it holds an attachment's slot too.
+            let attached = Slot::take(&state.attached, limits().max_attached)
+                .context("too many attached panes")?;
+            drop(slot);
+            let (path, _) = on_state(state, move |state| state.registry.resolve(&session)).await?;
+            let parsers = &state.parsers;
+            let result = viewer::send_past(stream, path, recording, mark, line, parsers).await;
+            drop(attached);
+            return result;
+        }
     };
     drop(slot);
     wire::write_async(stream, &Packet::Result { value }).await

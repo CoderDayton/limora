@@ -940,7 +940,7 @@ impl Owner<'_> {
         if !self.final_checkpoint_saved {
             self.note_stopped(true)?;
             self.session
-                .checkpoint()
+                .save()
                 .context("save final terminal checkpoint")?;
             self.final_checkpoint_saved = true;
         }

@@ -79,7 +79,7 @@ lc attach a1b2c3d4
 - `ls` shows each session's short id, state, space, title and starting folder. States are `live`, `lost` (recorded as running, but its worker does not answer), `ended`, `replaced` (continued in a revived session, see below) and `broken` (the recording cannot be read, for example because another version of the terminal engine wrote it). `ls` hides ended and replaced ones unless `--all`. Damaged recordings never hide healthy ones.
 - `attach SESSION --json` is a passive JSON observer. It exits after publishing the final recorded state and tells a disconnected worker from a recorded exit.
 - One interactive attachment controls input and size per session. Reconnecting replaces its controller token, and stale tokens cannot submit new controls. A second interactive attachment is refused, so close the session's pane in the window (Detach in its sidebar menu) before `lc attach`. Other attachments may observe with `--json`. `send`, `resize` and `end` talk to the worker directly and bypass this ownership.
-- `read` prints the terminal's text as recorded; it never runs stored escape sequences on your terminal.
+- `read` prints the terminal's text as recorded, from the first row; past 50,000 rows it replays the whole recording for that. It never runs stored escape sequences on your terminal.
 - `send SESSION TEXT...` joins the words with spaces and presses Enter; `--no-enter`, placed before SESSION, leaves Enter off. Everything after SESSION is text, flags included. With no TEXT it sends stdin byte for byte.
 - Each send is at most `max_input` bytes (1 MiB by default) and gets a request id and a delivery receipt. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow, or `not_written`. `written` means the PTY accepted the bytes, not that the program processed them. A receipt reads `uncertain` while the send is under way, and stays so if the worker died or failed while writing, when some bytes may have arrived. A send refused because the worker is busy or its input queue is full writes nothing. Nothing is retried; reusing an id with `--request-id` returns its existing receipt without sending again. If the answer is lost, `lc receipt SESSION ID` reads the receipt, from the recording when the worker is gone. A recording older than schema version 3 keeps no receipts, so it prints `null`, as an unknown id does.
 - `end` kills the foreground process group and the original child's group. Daemonized or unrelated processes are out of scope.
@@ -153,7 +153,7 @@ Limits that change what a recording means (terminal size, image storage, output 
 
 ## Session behavior
 
-- Each session lives in its own folder under the root, named by its request id, holding `session.db`, `worker.sock` and `worker.log`. The core finds recordings in the root's immediate child folders.
+- Each session lives in its own folder under the root, named by its request id, holding `session.db`, `worker.sock` and `worker.log`, plus `session.frames.db` once it has printed much, which speeds up reading [older rows](design.md#older-rows-come-from-the-recording) and can be deleted while the session is not running. A session revived with more than 50,000 rows also has `session.earlier.json`, which names the recording its older rows are in; deleting that one's folder loses them. The core finds recordings in the root's immediate child folders.
 - Deleting a session's folder ends the session: within a second its worker ends the program, as `end` does, and exits. Moving or renaming the folder, including to the trash, leaves it running.
 - A release build runs each worker and its program in a systemd user scope of their own, `limora-session-<pid>.scope` (the worker's pid), apart from the core's `limora-core-<pid>.scope`. `systemctl --user list-units 'limora-*'` lists them. A [session limit](#session-limits) is set inside it. A unit ended under memory pressure takes only its own session, which then shows as `lost`. Without a systemd user bus, workers stay in the core's unit.
 - Worker status probes take at most 100 ms each, with a shared 500 ms budget per listing. A failed or skipped sample shows the session as not connected, which does not establish that its process exited. Heartbeats use the same budget, so stopped or busy workers do not force reconnects.
@@ -183,12 +183,12 @@ lc recording verify "$demo"
 ```
 
 - `record` reads raw output bytes from stdin. Each JSON receipt is flushed only after its SQLite transaction commits and the emulator applies the event.
-- `show` recovers terminal state as JSON, so stored escape sequences cannot run on the viewer's terminal.
+- `show` recovers terminal state as JSON, with every row since the first, so stored escape sequences cannot run on the viewer's terminal.
 - `resize` changes the emulator only, not a PTY; use `lc resize` for a live session.
 - Stores use SQLite WAL mode with FULL synchronization. New files are created exclusively with private permissions on Unix. Only `init` creates a file, and it never overwrites one.
 - Writers hold an exclusive advisory file lease, with sequence checks as a second guard. Failed writes do not publish new terminal state.
 - Snapshots are checksummed and verified before the checkpoint commits. Recovery rejects corrupt state, sequence gaps, unknown schemas and incompatible codecs.
-- `verify` checks active and archived events and compares each retained snapshot's visible state, formatted modes and styles, and parser continuation against replay from the beginning. That comparison is not an exhaustive proof that every terminal feature is preserved.
+- `verify` checks active and archived events and compares each retained snapshot's visible state, formatted modes and styles, and parser continuation against replay from the beginning. Past 50,000 rows it compares the rows both hold, less the oldest 1,000. That comparison is not an exhaustive proof that every terminal feature is preserved.
 
 ## Compaction
 

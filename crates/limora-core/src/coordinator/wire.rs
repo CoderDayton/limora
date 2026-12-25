@@ -10,6 +10,7 @@ use crate::caps::Change;
 use crate::limits::limits;
 use crate::storage::JournalEvent;
 use crate::terminal::Size;
+use crate::terminal::marks::Mark;
 use crate::worker::protocol::Request as WorkerRequest;
 
 pub const VERSION: u16 = 1;
@@ -70,6 +71,14 @@ pub enum Request {
         control: bool,
         previous_token: Option<String>,
     },
+    /// A page of rows older than an attached view holds; see
+    /// [`crate::storage::past`]. Answered with `Begin`, `Snapshot`s, `Ready`.
+    Past {
+        session: String,
+        recording: String,
+        mark: Mark,
+        line: Option<u64>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,6 +104,9 @@ pub enum Packet {
         sequence: i64,
         snapshot: bool,
         token: Option<String>,
+        /// The snapshot's marks; None from a core that keeps no older rows.
+        #[serde(default)]
+        marks: Option<Vec<Mark>>,
     },
     Snapshot {
         bytes: Vec<u8>,

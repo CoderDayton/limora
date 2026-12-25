@@ -1017,6 +1017,151 @@ fn a_burst_of_output_never_holds_the_view_thread() -> Result<()> {
     Ok(())
 }
 
+/// The numbers of the "line N" rows on screen, each checked to follow the
+/// one above.
+fn numbers(client: &limora_core::client::Client) -> Vec<usize> {
+    let Some(frame) = &client.view().frame else {
+        return Vec::new();
+    };
+    let lines: Vec<usize> = frame
+        .cells
+        .iter()
+        .filter_map(|line| {
+            let text: String = line.iter().map(|cell| cell.text.as_str()).collect();
+            let (number, _) = text.strip_prefix("line ")?.split_once('x')?;
+            number.parse().ok()
+        })
+        .collect();
+    for pair in lines.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1, "{lines:?}");
+    }
+    lines
+}
+
+#[test]
+fn a_view_scrolls_and_finds_back_to_the_first_line() -> Result<()> {
+    use limora_core::client::Client;
+    use limora_core::terminal::find::{Finder, History, Hit};
+    const LINES: usize = 200_000;
+    let harness = Harness::new()?;
+    let started = harness.start(
+        &uuid::Uuid::new_v4().to_string(),
+        r#"IFS= read -r go; awk 'BEGIN { for (i = 0; i < 200000; i++) printf "line %dxxxxxxxxxxxxxxxx\n", i }'; printf 'all-done'; IFS= read -r stop"#,
+    )?;
+    let mut client = Client::connect(harness.root.path(), started["session_id"].as_str().unwrap());
+    wait(|| {
+        client.poll();
+        Ok(client.connected())
+    })?;
+    client.input(b"go\n".to_vec())?;
+    // Echoed input is above the numbered lines.
+    let shift = 1;
+    let newest = |client: &Client| numbers(client).last() == Some(&(LINES - 1));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !newest(&client) {
+        ensure!(Instant::now() < deadline, "the output never ended");
+        client.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let bar = client.view().scrollbar.unwrap();
+    assert_eq!(bar.total as usize, LINES + shift + 1);
+
+    // Up to the first line, by steps that cross every page.
+    let mut top = numbers(&client)[0];
+    while top > 0 {
+        client.run(|mirror| mirror.scroll(-6_000));
+        wait(|| {
+            client.poll();
+            // Held at the oldest row until its page is here.
+            if numbers(&client).first() == Some(&top) {
+                client.run(|mirror| mirror.scroll(-10));
+            }
+            Ok(numbers(&client).first().is_some_and(|&now| now < top))
+        })?;
+        top = numbers(&client)[0];
+        let bar = client.view().scrollbar.unwrap();
+        assert_eq!(bar.offset as usize, if top == 0 { 0 } else { top + shift });
+        if top < 6 {
+            client.run(|mirror| mirror.scroll(-6));
+        }
+    }
+    assert!(!client.view().scroll.0 && client.view().scroll.1);
+
+    // And down again to the live rows, by parts of a row at first.
+    client.run(|mirror| mirror.glide(2.5));
+    wait(|| {
+        client.poll();
+        Ok(client.view().lean == 0.5)
+    })?;
+    while !newest(&client) {
+        let top = numbers(&client)[0];
+        client.run(|mirror| mirror.scroll(6_000));
+        wait(|| {
+            client.poll();
+            if numbers(&client).first() == Some(&top) {
+                client.run(|mirror| mirror.scroll(10));
+            }
+            Ok(numbers(&client).first().is_some_and(|&now| now > top))
+        })?;
+    }
+    wait(|| {
+        client.poll();
+        Ok(client.view().frame.as_ref().unwrap().cursor.is_some())
+    })?;
+
+    // Every 10,000th line, oldest first: 0 to 190,000.
+    let finder: Finder = Box::new(|history: &History| {
+        Ok(history
+            .text
+            .match_indices("0000x")
+            .map(|(at, _)| {
+                let row = history.row_of(at);
+                let col = at - history.start(row);
+                Hit {
+                    from: (row, col),
+                    to: (row, col + 5),
+                }
+            })
+            .collect())
+    });
+    client.run(move |mirror| mirror.find(Some(finder), 1));
+    let found = |client: &Client| client.view().find.as_deref().cloned().unwrap_or_default();
+    wait(|| {
+        client.poll();
+        let found = found(&client);
+        Ok(found.total == 19 && found.current == Some(18))
+    })?;
+    for index in (0..18).rev() {
+        client.run(|mirror| mirror.find_step(true));
+        wait(|| {
+            client.poll();
+            let found = found(&client);
+            let here = found.spans.iter().find(|span| span.current);
+            Ok(found.current == Some(index)
+                && here.is_some_and(|span| {
+                    numbers(&client).get(span.row) == Some(&((index + 1) * 10_000))
+                }))
+        })
+        .with_context(|| format!("match {index}: {:?} {:?}", numbers(&client), found(&client)))?;
+    }
+    // Around the end to the newest, and back.
+    for (older, index) in [(true, 18), (false, 0)] {
+        client.run(move |mirror| mirror.find_step(older));
+        wait(|| {
+            client.poll();
+            Ok(found(&client).current == Some(index)
+                && numbers(&client).contains(&((index + 1) * 10_000)))
+        })?;
+    }
+
+    // Typing shows the live screen.
+    client.attempt(|mirror| mirror.send(b"\n".to_vec()))?;
+    wait(|| {
+        client.poll();
+        Ok(numbers(&client).last() == Some(&(LINES - 1)))
+    })
+}
+
 /// The client's whole terminal text and grid, read on its mirror thread.
 fn screen(client: &limora_core::client::Client) -> Option<(String, Size)> {
     client.ask(|mirror| {

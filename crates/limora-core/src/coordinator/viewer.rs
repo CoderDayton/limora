@@ -12,8 +12,9 @@ use super::Controller;
 use super::hub::{Hub, Tail};
 use super::wire::{self, Cursor, EventRef, Packet, VERSION};
 use crate::session::DATABASE;
-use crate::storage::{Store, Updates};
+use crate::storage::{self, Store, Updates};
 use crate::terminal::codec_id;
+use crate::terminal::marks::Mark;
 
 /// How often a viewer rechecks that its controller token is still current.
 const CONTROL_CHECK: Duration = Duration::from_millis(100);
@@ -84,6 +85,42 @@ async fn catch_up(
     }
 }
 
+async fn write_state(stream: &mut UnixStream, begin: &Packet, snapshot: &[u8]) -> Result<()> {
+    wire::write_async(stream, begin).await?;
+    for chunk in snapshot.chunks(CHUNK) {
+        let bytes = chunk.to_vec();
+        wire::write_async(stream, &Packet::Snapshot { bytes }).await?;
+    }
+    wire::write_async(stream, &Packet::Ready).await
+}
+
+/// Answer a [`wire::Request::Past`] for the session in the folder `path`.
+pub(super) async fn send_past(
+    stream: &mut UnixStream,
+    path: PathBuf,
+    recording: String,
+    mark: Mark,
+    line: Option<u64>,
+    parsers: &Semaphore,
+) -> Result<()> {
+    let slot = parsers.acquire().await?;
+    let page = tokio::task::spawn_blocking(move || {
+        storage::past(&path.join(DATABASE), &recording, mark, line)
+    })
+    .await??;
+    drop(slot);
+    let begin = Packet::Begin {
+        version: VERSION,
+        session_id: page.recording,
+        codec: codec_id(),
+        sequence: page.marks.last().map_or(0, |mark| mark.sequence),
+        snapshot: true,
+        token: None,
+        marks: Some(page.marks),
+    };
+    write_state(stream, &begin, &page.snapshot).await
+}
+
 pub(super) async fn stream_recording(
     stream: &mut UnixStream,
     hub: &Arc<Hub>,
@@ -103,8 +140,8 @@ pub(super) async fn stream_recording(
             (cursor.sequence, None)
         }
         None => {
-            let (at, snapshot) = hub.snapshot(parsers).await?;
-            (at, Some(snapshot))
+            let state = hub.snapshot(parsers).await?;
+            (state.sequence, Some(state))
         }
     };
     let begin = Packet::Begin {
@@ -114,13 +151,11 @@ pub(super) async fn stream_recording(
         sequence,
         snapshot: snapshot.is_some(),
         token,
+        marks: snapshot.as_ref().map(|state| state.marks.clone()),
     };
-    wire::write_async(stream, &begin).await?;
-    for chunk in snapshot.iter().flat_map(|snapshot| snapshot.chunks(CHUNK)) {
-        let bytes = chunk.to_vec();
-        wire::write_async(stream, &Packet::Snapshot { bytes }).await?;
-    }
-    wire::write_async(stream, &Packet::Ready).await?;
+    let bytes = snapshot.map(|state| state.bytes).unwrap_or_default();
+    write_state(stream, &begin, &bytes).await?;
+    drop(bytes);
     // Subscribed before this read, so nothing committed after it is missed.
     sequence = catch_up(stream, &mut journal, sequence).await?;
     loop {

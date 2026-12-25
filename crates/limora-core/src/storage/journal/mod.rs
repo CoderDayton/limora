@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::archive::{self, Block, Record};
-use crate::terminal::{Engine, Event, Size, codec_id};
+use super::history::Frames;
+use crate::terminal::{Engine, Event, HELD_ROWS, Size, codec_id};
 
 const APPLICATION_ID: i64 = 0x4c494d41;
 const SCHEMA_VERSION: i64 = 3;
@@ -18,7 +19,10 @@ const SCHEMA_VERSION: i64 = 3;
 pub struct Store {
     connection: Connection,
     pub id: String,
+    pub(super) path: PathBuf,
     writable: bool,
+    /// Opened on first use.
+    frames: Option<Frames>,
     // Drop the SQLite connection before releasing the writer's advisory lease.
     writer: Option<File>,
 }
@@ -169,7 +173,9 @@ impl Store {
         Ok(Self {
             connection,
             id,
+            path: path.to_owned(),
             writable: true,
+            frames: None,
             writer: Some(file),
         })
     }
@@ -209,7 +215,9 @@ impl Store {
         Ok(Self {
             connection,
             id,
+            path: path.to_owned(),
             writable,
+            frames: None,
             writer,
         })
     }
@@ -223,18 +231,64 @@ impl Store {
             .is_some_and(|metadata| metadata.nlink() == 0)
     }
 
-    /// Recover from one consistent SQLite read transaction.
-    pub fn recover(&mut self) -> Result<Recovery> {
-        let transaction = self.connection.transaction()?;
-        let sequence = committed_sequence(&transaction)?;
-        let (base, bytes, digest): (i64, Vec<u8>, Vec<u8>) = transaction.query_row(
-            "SELECT sequence, payload, digest FROM snapshots ORDER BY sequence DESC LIMIT 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    /// The state saved at `sequence`.
+    pub(super) fn snapshot(&self, sequence: i64) -> Result<Vec<u8>> {
+        let (bytes, digest): (Vec<u8>, Vec<u8>) = self.connection.query_row(
+            "SELECT payload, digest FROM snapshots WHERE sequence = ?1",
+            [sequence],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        ensure!(base <= sequence, "snapshot is ahead of committed sequence");
-        verify_checksum(base, "snapshot", &bytes, &digest)?;
-        let mut engine = Engine::restore(&bytes)?;
+        verify_checksum(sequence, "snapshot", &bytes, &digest)?;
+        Ok(bytes)
+    }
+
+    /// Call `visit` with each event after `after`, through `through`.
+    pub(super) fn visit(
+        &mut self,
+        after: i64,
+        through: i64,
+        mut visit: impl FnMut(i64, Event) -> Result<()>,
+    ) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        visit_records(&transaction, after, through, |record| {
+            visit(record.sequence, decode_record(record)?)
+        })?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The newest saved state and its sequence, with its marks. A state whose
+    /// marks are lost serves only if it has every row; else the first one
+    /// does, for a full replay.
+    fn base(&mut self, through: i64) -> Result<(i64, Engine)> {
+        // A live session may have saved a newer one since `through`.
+        let base: i64 = self.connection.query_row(
+            "SELECT max(sequence) FROM snapshots WHERE sequence <= ?1",
+            [through],
+            |row| row.get(0),
+        )?;
+        if base == 0 {
+            return Ok((0, self.first(false)?));
+        }
+        let bytes = self.snapshot(base)?;
+        let marks = self
+            .frames()
+            .and_then(|frames| frames.map_or(Ok(None), |frames| frames.marks(base)));
+        if let Ok(Some(marks)) = marks {
+            return Ok((base, Engine::restore_marked(&bytes, &marks)?));
+        }
+        let engine = Engine::restore_first(&bytes, base, false)?;
+        if engine.scrollback_rows()? < HELD_ROWS {
+            return Ok((base, engine));
+        }
+        Ok((0, self.first(false)?))
+    }
+
+    /// Recover the newest rows and the state, as of one committed sequence.
+    pub fn recover(&mut self) -> Result<Recovery> {
+        let (sequence, _) = self.head()?;
+        let (base, mut engine) = self.base(sequence)?;
+        let transaction = self.connection.transaction()?;
         let last = replay(&transaction, &mut engine, base, sequence)?;
         ensure!(
             last == sequence,
@@ -291,6 +345,55 @@ impl Store {
             params![expected, bytes, checksum(expected, "snapshot", bytes)],
         )?;
         transaction.commit().context("commit terminal snapshot")?;
+        Ok(())
+    }
+
+    fn frames_mut(&mut self) -> Result<&Frames> {
+        self.writable()?;
+        if self.frames.is_none() {
+            self.frames = Some(Frames::create(&self.path, &self.id)?);
+        }
+        self.frames.as_ref().context("keyframe file")
+    }
+
+    /// Keep a keyframe of `engine`, at `sequence`, for its older rows. False
+    /// if none can be made of the state it is in.
+    pub(crate) fn keyframe(&mut self, sequence: i64, engine: &Engine) -> Result<bool> {
+        let Some((bytes, mark)) = engine.keyframe(sequence)? else {
+            return Ok(false);
+        };
+        self.frames_mut()?.save(mark, &bytes)?;
+        Ok(true)
+    }
+
+    /// Keep the marks of the state about to be saved at `sequence`. Without
+    /// them opening it takes a full replay, so a failure is only reported.
+    pub(crate) fn save_marks(&mut self, sequence: i64, engine: &Engine) {
+        let marks = engine.marks();
+        let saved = self
+            .frames_mut()
+            .and_then(|frames| frames.save_marks(sequence, &marks));
+        if let Err(error) = saved {
+            eprintln!("marks not saved: {error:#}");
+        }
+    }
+
+    /// Drop saved states but the first and the newest two.
+    pub(crate) fn prune(&mut self) -> Result<()> {
+        self.writable()?;
+        let floor: i64 = self.connection.query_row(
+            "SELECT coalesce(min(sequence), 0) FROM
+                (SELECT sequence FROM snapshots ORDER BY sequence DESC LIMIT 2)",
+            [],
+            |row| row.get(0),
+        )?;
+        self.connection.execute(
+            "DELETE FROM snapshots WHERE sequence > 0 AND sequence < ?1",
+            [floor],
+        )?;
+        if let Ok(frames) = self.frames_mut() {
+            let _ = frames.prune_marks(floor);
+        }
         Ok(())
     }
 
@@ -519,8 +622,7 @@ fn verify_database(connection: &Connection) -> Result<()> {
             );
             let restored = Engine::restore(&bytes)?;
             ensure!(
-                engine.view()? == restored.view()?
-                    && engine.comparison_state()? == restored.comparison_state()?,
+                engine.matches(&restored)?,
                 "snapshot at sequence {sequence} differs from journal replay"
             );
             previous = sequence;
@@ -557,7 +659,7 @@ fn has_archives(connection: &Connection) -> Result<bool> {
     Ok(user_version(connection)? >= 2)
 }
 
-fn connect(path: &Path, writable: bool) -> Result<Connection> {
+pub(super) fn connect(path: &Path, writable: bool) -> Result<Connection> {
     let flags = if writable {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     } else {
@@ -592,7 +694,7 @@ fn replay(connection: &Connection, engine: &mut Engine, after: i64, through: i64
     let mut last = after;
     visit_records(connection, after, through, |record| {
         let sequence = record.sequence;
-        engine.apply(&decode_record(record)?)?;
+        engine.replayed(sequence, &decode_record(record)?)?;
         last = sequence;
         Ok(())
     })?;
@@ -679,7 +781,7 @@ fn encode_event(event: &Event) -> Result<(&'static str, Cow<'_, [u8]>)> {
     })
 }
 
-fn checksum(sequence: i64, kind: &str, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn checksum(sequence: i64, kind: &str, bytes: &[u8]) -> Vec<u8> {
     let mut hash = Sha256::new();
     hash.update(sequence.to_le_bytes());
     hash.update((kind.len() as i64).to_le_bytes());
@@ -688,7 +790,12 @@ fn checksum(sequence: i64, kind: &str, bytes: &[u8]) -> Vec<u8> {
     hash.finalize().to_vec()
 }
 
-fn verify_checksum(sequence: i64, kind: &str, bytes: &[u8], expected: &[u8]) -> Result<()> {
+pub(super) fn verify_checksum(
+    sequence: i64,
+    kind: &str,
+    bytes: &[u8],
+    expected: &[u8],
+) -> Result<()> {
     ensure!(
         checksum(sequence, kind, bytes) == expected,
         "{kind} checksum mismatch at sequence {sequence}"

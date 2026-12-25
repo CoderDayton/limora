@@ -6,7 +6,10 @@ use ghostty_vt::{
     selection::Selection,
     terminal::{Point, PointCoordinate, PointSpace, ScrollViewport},
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 const REFRESH: Duration = Duration::from_millis(120);
 pub const LIMIT: usize = 10_000;
@@ -81,7 +84,8 @@ impl Tail {
 }
 
 pub struct Search {
-    finder: Finder,
+    /// Shared with the search of older rows, on its own thread.
+    finder: Arc<Mutex<Finder>>,
     generation: u64,
     tail: Option<Tail>,
     hits: Vec<Hit>,
@@ -95,7 +99,7 @@ pub struct Search {
 impl Search {
     pub fn new(finder: Finder, generation: u64) -> Self {
         Self {
-            finder,
+            finder: Arc::new(Mutex::new(finder)),
             generation,
             tail: None,
             hits: Vec::new(),
@@ -105,6 +109,29 @@ impl Search {
             searched: None,
             aim: true,
         }
+    }
+
+    pub(crate) fn finder(&self) -> Arc<Mutex<Finder>> {
+        Arc::clone(&self.finder)
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.hits.len()
+    }
+
+    pub(crate) fn current(&self) -> Option<usize> {
+        self.current
+    }
+
+    /// Select none, and none by itself later.
+    pub(crate) fn unselect(&mut self) {
+        self.current = None;
+        self.aim = false;
+    }
+
+    /// Whether a search has run and found nothing.
+    pub(crate) fn empty(&self) -> bool {
+        self.searched.is_some() && self.hits.is_empty() && self.error.is_none()
     }
 
     pub fn touch(&mut self) {
@@ -170,7 +197,7 @@ impl Search {
         let history = engine
             .history_from(from)
             .map_err(|error| error.to_string())?;
-        let found = (self.finder)(&history)?;
+        let found = look(&self.finder, &history)?;
         self.hits
             .extend(found.into_iter().map(|hit| hit.down(from)));
         let over = self.hits.len().saturating_sub(LIMIT);
@@ -192,7 +219,7 @@ impl Search {
         self.select(engine, index);
     }
 
-    fn select(&mut self, engine: &mut Engine, index: usize) {
+    pub(crate) fn select(&mut self, engine: &mut Engine, index: usize) {
         self.current = Some(index);
         let hit = self.hits[index];
         let Ok((top, len)) = engine.viewport() else {
@@ -206,35 +233,45 @@ impl Search {
     pub fn found(&self, engine: &Engine) -> Found {
         let (top, len) = engine.viewport().unwrap_or((0, 0));
         let bottom = top + len;
-        let first = self.hits.partition_point(|hit| hit.to.0 < top);
-        let mut spans = Vec::new();
-        for (index, hit) in self.hits.iter().enumerate().skip(first) {
-            if hit.from.0 >= bottom {
-                break;
-            }
-            let current = self.current == Some(index);
-            for row in hit.from.0.max(top)..=hit.to.0.min(bottom - 1) {
-                let start = if row == hit.from.0 { hit.from.1 } else { 0 };
-                let end = if row == hit.to.0 {
-                    hit.to.1
-                } else {
-                    usize::MAX
-                };
-                spans.push(Span {
-                    row: row - top,
-                    cols: (start, end),
-                    current,
-                });
-            }
-        }
         Found {
-            spans,
+            spans: spans(&self.hits, self.current, top, bottom),
             total: self.hits.len(),
             current: self.current,
             error: self.error.clone(),
             generation: self.generation,
         }
     }
+}
+
+pub(crate) fn look(finder: &Mutex<Finder>, history: &History) -> Result<Vec<Hit>, String> {
+    let mut finder = finder.lock().unwrap_or_else(|broken| broken.into_inner());
+    (*finder)(history)
+}
+
+/// The parts of `hits` on the rows from `top` to before `bottom`.
+pub(crate) fn spans(hits: &[Hit], current: Option<usize>, top: usize, bottom: usize) -> Vec<Span> {
+    let first = hits.partition_point(|hit| hit.to.0 < top);
+    let mut spans = Vec::new();
+    for (index, hit) in hits.iter().enumerate().skip(first) {
+        if hit.from.0 >= bottom {
+            break;
+        }
+        let current = current == Some(index);
+        for row in hit.from.0.max(top)..=hit.to.0.min(bottom - 1) {
+            let start = if row == hit.from.0 { hit.from.1 } else { 0 };
+            let end = if row == hit.to.0 {
+                hit.to.1
+            } else {
+                usize::MAX
+            };
+            spans.push(Span {
+                row: row - top,
+                cols: (start, end),
+                current,
+            });
+        }
+    }
+    spans
 }
 
 pub struct History {

@@ -330,7 +330,7 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
         }
         Command::Read { session } => {
             let target = find(root, &session)?;
-            let view = Session::open_read_only(&target.directory.join(DATABASE))?.view()?;
+            let view = Session::open_whole(&target.directory.join(DATABASE))?.view()?;
             if output.json {
                 print_json(&view)?;
             } else {
@@ -597,7 +597,7 @@ fn send(
 fn recording(command: RecordingCommand, output: Output) -> Result<()> {
     match command {
         RecordingCommand::Show { file } => {
-            output.value(&Session::open_read_only(&file)?.view()?)?;
+            output.value(&Session::open_whole(&file)?.view()?)?;
         }
         RecordingCommand::Verify { file } => {
             let mut session = Session::open_read_only(&file)?;

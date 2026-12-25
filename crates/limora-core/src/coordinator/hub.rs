@@ -23,6 +23,7 @@ use super::wire::{self, EventRef};
 use crate::limits::limits;
 use crate::session::DATABASE;
 use crate::storage::{JournalEvent, Store};
+use crate::terminal::marks::Mark;
 use crate::worker::protocol;
 
 /// Journal poll interval for a recording whose worker sends no commit hints.
@@ -163,15 +164,22 @@ pub(super) enum Tail {
     Failed(Arc<str>),
 }
 
+/// A recording's terminal state at `sequence`.
+#[derive(Clone)]
+pub(super) struct State {
+    pub(super) sequence: i64,
+    pub(super) bytes: Arc<Vec<u8>>,
+    pub(super) marks: Vec<Mark>,
+}
+
 struct Cached {
     at: Instant,
-    sequence: i64,
-    bytes: Arc<Vec<u8>>,
+    state: State,
 }
 
 impl Drop for Cached {
     fn drop(&mut self) {
-        RETAINED.fetch_sub(self.bytes.len(), Ordering::Relaxed);
+        RETAINED.fetch_sub(self.state.bytes.len(), Ordering::Relaxed);
     }
 }
 
@@ -216,39 +224,41 @@ impl Hub {
     /// The recording's terminal state, rebuilt at most once per
     /// [`SNAPSHOT_TTL`] however many viewers ask, and only while one of the
     /// coordinator's parser slots is free.
-    pub(super) async fn snapshot(&self, parsers: &Semaphore) -> Result<(i64, Arc<Vec<u8>>)> {
+    pub(super) async fn snapshot(&self, parsers: &Semaphore) -> Result<State> {
         let mut cached = self.snapshot.lock().await;
         if let Some(cached) = cached
             .as_ref()
             .filter(|cached| cached.at.elapsed() < SNAPSHOT_TTL)
         {
-            return Ok((cached.sequence, Arc::clone(&cached.bytes)));
+            return Ok(cached.state.clone());
         }
         // Give the expired snapshot's bytes back before building the next.
         *cached = None;
         let _slot = parsers.acquire().await?;
         let path = self.path.clone();
         let id = self.id.clone();
-        let (sequence, bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let state = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut store = Store::open(&path.join(DATABASE), false)?;
             ensure!(
                 store.id == id,
                 "recording identity changed during attachment"
             );
             let recovered = store.recover()?;
-            Ok((recovered.sequence, recovered.engine.attachment_snapshot()?))
+            Ok(State {
+                sequence: recovered.sequence,
+                bytes: Arc::new(recovered.engine.attachment_snapshot()?),
+                marks: recovered.engine.marks(),
+            })
         })
         .await??;
-        let bytes = Arc::new(bytes);
         // Over the budget the requester still gets it, uncached.
-        if charge(&RETAINED, bytes.len(), budget()) {
+        if charge(&RETAINED, state.bytes.len(), budget()) {
             *cached = Some(Cached {
                 at: Instant::now(),
-                sequence,
-                bytes: Arc::clone(&bytes),
+                state: state.clone(),
             });
         }
-        Ok((sequence, bytes))
+        Ok(state)
     }
 }
 

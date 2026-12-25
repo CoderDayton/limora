@@ -404,6 +404,7 @@ fn replica_policy() -> Result<()> {
                 sequence: 0,
                 snapshot: true,
                 token: None,
+                marks: None,
             };
             replica.apply(begin)?;
             replica.apply(Packet::Snapshot {

@@ -118,7 +118,6 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You need power-loss safety proven by test | A system tested by cutting its power | What Limora has shown or confirmed is synced to disk first, but that is [argued from the code](docs/design.md#when-the-power-fails), not tested, and needs a drive that honours `fsync` |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You run programs you do not trust | Containers or a virtual machine | A session can be held to a memory and CPU limit (`lc limit`), but its programs see your files, network and other processes, and disk and network use have no limit |
-| You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 507 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
 ## Contributing
 

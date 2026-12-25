@@ -2,6 +2,7 @@
 
 #[cfg(unix)]
 pub mod find;
+pub mod marks;
 #[cfg(unix)]
 pub mod placeholders;
 #[cfg(unix)]
@@ -14,6 +15,7 @@ pub mod surface;
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::RowSemanticPrompt;
+use ghostty_vt::selection::Selection;
 use ghostty_vt::style::RgbColor;
 use ghostty_vt::terminal::{
     ClipboardWritePolicy, ColorScheme, CompressionActivity, CompressionMode, CompressionResult,
@@ -29,6 +31,12 @@ pub const DEFAULT_FOREGROUND: u32 = 0xe2e3e8;
 pub const DEFAULT_BACKGROUND: u32 = 0x1d1e22;
 const CONTINUATION_BYTES: usize = 65 * 1024 * 1024;
 const MAX_CELLS: u32 = 1_000_000;
+/// Rows of scrollback an engine holds; older ones are rebuilt from the
+/// recording. Ghostty drops whole pages, so it holds a little more.
+pub const HELD_ROWS: usize = 50_000;
+/// Oldest rows left out when comparing engines that dropped rows: a line cut
+/// off at the top wraps differently after a resize.
+const CUT_ROWS: usize = 1_000;
 /// Kitty images kept per terminal, and the largest one accepted, as Orca.
 const IMAGE_STORAGE: u64 = 32 * 1024 * 1024;
 const IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -93,6 +101,14 @@ pub enum Event {
 }
 
 impl Event {
+    /// Bytes of output it carries.
+    pub fn output(&self) -> usize {
+        match self {
+            Self::Output(bytes) => bytes.len(),
+            Self::Resize(_) => 0,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Output(bytes) => ensure!(
@@ -115,6 +131,8 @@ pub fn codec_id() -> String {
 
 /// A terminal whose queued effects are discarded. Safe for offline replay.
 pub struct Engine {
+    // Dropped before the terminal it points into.
+    marks: marks::Marks,
     terminal: Terminal,
     reported_size: Size,
     /// Live output only; replay never answers or reports.
@@ -166,12 +184,17 @@ impl Engine {
             ..Default::default()
         })
         .context("create terminal emulator")?;
-        Self::from_terminal(terminal)
+        let mut engine = Self::from_terminal(terminal)?;
+        engine.set_scrollback_lines(Some(HELD_ROWS))?;
+        engine.mark_start()?;
+        engine.applied(0, 0)?;
+        Ok(engine)
     }
 
     fn from_terminal(mut terminal: Terminal) -> Result<Self> {
         let reported_size = configure(&mut terminal)?;
         Ok(Self {
+            marks: marks::Marks::default(),
             terminal,
             reported_size,
             status: status::Scanner::default(),
@@ -244,6 +267,13 @@ impl Engine {
     }
 
     pub fn restore(bytes: &[u8]) -> Result<Self> {
+        let mut engine = Self::restore_whole(bytes)?;
+        engine.set_scrollback_lines(Some(HELD_ROWS))?;
+        Ok(engine)
+    }
+
+    /// Restore with every row, however many, and keep all that follow.
+    pub fn restore_whole(bytes: &[u8]) -> Result<Self> {
         let mut decoder = snapshot::Decoder::from_slice(bytes);
         decoder.set_max_continuation_bytes(CONTINUATION_BYTES)?;
         decoder.set_retain_continuation(true)?;
@@ -251,6 +281,7 @@ impl Engine {
         Size::new(terminal.cols()?, terminal.rows()?)?;
         let mut engine = Self::from_terminal(terminal)?;
         engine.terminal.events().for_each(drop);
+        engine.set_scrollback_lines(None)?;
         Ok(engine)
     }
 
@@ -336,9 +367,18 @@ impl Engine {
         // in this same batch sees the new geometry. A CSI opens only at `[`
         // or 0x9b and ends at its first byte in 0x40..=0x7e, so other text is
         // written whole. One may already be open from the previous event.
+        //
+        // Erasing the scrollback (CSI 3 J, or a full reset, ESC c) splits too:
+        // the marks start over there.
         let mut open = true;
         let mut start = 0;
         for (index, &byte) in bytes.iter().enumerate() {
+            let before = |byte| index == 0 || bytes[index - 1] == byte;
+            if (byte == b'J' && open && before(b'3')) || (byte == b'c' && before(0x1b)) {
+                self.feed_chunk(&bytes[start..=index])?;
+                start = index + 1;
+                self.erased()?;
+            }
             match byte {
                 b'[' | 0x9b => open = true,
                 0x40..=0x7e if open => {
@@ -444,8 +484,48 @@ impl Engine {
         Ok(bytes.0)
     }
 
+    /// Whether `other`, a restored copy or another replay, is in the same
+    /// state. Once this engine is full they may have dropped different
+    /// numbers of old rows, so only the rows both hold are compared.
+    pub fn matches(&self, other: &Self) -> Result<bool> {
+        let rows = self.terminal.total_rows()?;
+        if self.holds_all() && rows <= HELD_ROWS {
+            return Ok(self.view()? == other.view()?
+                && self.comparison_state()? == other.comparison_state()?);
+        }
+        let screen = usize::from(self.size()?.rows);
+        let rows = rows
+            .min(other.terminal.total_rows()?)
+            .saturating_sub(CUT_ROWS)
+            .max(screen);
+        Ok(self.size()? == other.size()?
+            && self.cursor()? == other.cursor()?
+            && self.terminal.active_screen()? == other.terminal.active_screen()?
+            && self.terminal.title()? == other.terminal.title()?
+            && self.state_of(Some(rows))? == other.state_of(Some(rows))?)
+    }
+
     /// Rich comparison representation, not a persistence codec.
     pub fn comparison_state(&self) -> Result<Vec<u8>> {
+        self.state_of(None)
+    }
+
+    /// [`Engine::comparison_state`] with only the newest `rows` rows.
+    fn state_of(&self, rows: Option<usize>) -> Result<Vec<u8>> {
+        let total = self.terminal.total_rows()?;
+        let corner = |x: u16, y: usize| -> Result<_> {
+            let y = u32::try_from(y)?;
+            Ok(self
+                .terminal
+                .grid_ref(Point::Screen(PointCoordinate { x, y }))?)
+        };
+        let newest = rows
+            .map(|rows| -> Result<_> {
+                let first = corner(0, total.saturating_sub(rows))?;
+                let last = corner(self.terminal.cols()? - 1, total - 1)?;
+                Ok(Selection::new(first, last, false))
+            })
+            .transpose()?;
         let options = FormatterOptions::new()
             .with_format(Format::Vt)
             .with_palette(true)
@@ -460,6 +540,10 @@ impl Engine {
             .with_protection(true)
             .with_kitty_keyboard(true)
             .with_charsets(true);
+        let options = match &newest {
+            Some(newest) => options.with_selection(newest),
+            None => options,
+        };
         let mut bytes = Vec::new();
         Formatter::new(&self.terminal, options)?.format_to(&mut bytes)?;
         bytes.extend(self.terminal.continuation()?);
@@ -548,8 +632,7 @@ fn configure(terminal: &mut Terminal) -> Result<Size> {
     // acknowledged writes receive EPERM rather than a misleading DONE reply.
     terminal.set_clipboard_write_policy(ClipboardWritePolicy::Deny);
     terminal.set_continuation_max_bytes(CONTINUATION_BYTES)?;
-    // No silent scrollback pruning. The journal also retains every event.
-    // Disk-backed history paging is a later milestone; memory is unbounded here.
+    // Scrollback is bounded by rows, not bytes; see `HELD_ROWS`.
     terminal.set_scrollback_max_bytes(None)?;
     terminal.set_scrollback_max_lines(None)?;
     // Kitty graphics, with PNG decoded on whichever thread writes output.

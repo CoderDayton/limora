@@ -19,7 +19,8 @@ use crate::{
         self,
         wire::{self, Cursor, Packet, Request, VERSION},
     },
-    terminal::{Engine, Event, Size, codec_id, presentation, status::Records},
+    storage::Past,
+    terminal::{Engine, Event, Size, codec_id, marks::Mark, presentation, status::Records},
     worker::{
         COMPRESS_BYTES, COMPRESS_IDLE,
         protocol::{self, Request as WorkerRequest},
@@ -56,6 +57,8 @@ pub struct Replica {
     reclaim: Reclaim,
     bookmark: Bookmark,
     snapshot: Option<(i64, Vec<u8>)>,
+    /// The marks that came with it.
+    marks: Option<Vec<Mark>>,
     connected: bool,
     awaiting_ready: bool,
     /// What programs report, as of the last heartbeat or end.
@@ -145,6 +148,7 @@ impl Replica {
                 sequence,
                 snapshot,
                 token,
+                marks,
             } => {
                 ensure!(
                     !self.connected && !self.awaiting_ready,
@@ -170,6 +174,7 @@ impl Replica {
                 self.awaiting_ready = true;
                 self.bookmark.id = Some(session_id.clone());
                 self.bookmark.token = token;
+                self.marks = marks;
                 if snapshot {
                     self.snapshot = Some((sequence, Vec::new()));
                 } else {
@@ -199,7 +204,10 @@ impl Replica {
             Packet::Ready => {
                 ensure!(self.awaiting_ready, "attachment ready without a boundary");
                 if let Some((sequence, bytes)) = self.snapshot.take() {
-                    let mut engine = Engine::restore(&bytes)?;
+                    let mut engine = match self.marks.take() {
+                        Some(marks) => Engine::restore_marked(&bytes, &marks)?,
+                        None => Engine::restore(&bytes)?,
+                    };
                     // Only output after the snapshot rings or copies.
                     if self.watch {
                         engine.watch();
@@ -240,7 +248,7 @@ impl Replica {
                 self.engine
                     .as_mut()
                     .context("event without terminal")?
-                    .apply(&event.event)?;
+                    .replayed(event.sequence, &event.event)?;
                 if let Event::Output(bytes) = &event.event {
                     self.reclaim.applied = self.reclaim.applied.saturating_add(bytes.len());
                 }
@@ -341,12 +349,71 @@ pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 /// How long closing a view waits for the coordinator to release its controller.
 pub const DETACH_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long a page of older rows may take. The first one of a recording made
+/// before keyframes were kept replays all of it.
+const PAST_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub fn subscribe(root: &Path, session: &str, interactive: bool, wake: Wake) -> Receiver<Delivery> {
     let (sender, receiver) = mpsc::sync_channel(0);
     let root = root.to_owned();
     let session = session.to_owned();
     std::thread::spawn(move || network(root, session, interactive, sender, wake));
     receiver
+}
+
+/// A page of rows older than a view of `session` holds, for the mark `mark`
+/// of the recording `recording`; see [`crate::storage::past`].
+pub fn past(
+    root: &Path,
+    session: &str,
+    recording: String,
+    mark: Mark,
+    line: Option<u64>,
+) -> Result<Past> {
+    let request = Request::Past {
+        session: session.into(),
+        recording,
+        mark,
+        line,
+    };
+    let mut stream = coordinator::connect(root, request)?;
+    let mut packet: Packet = wire::read_within(&mut stream, false, PAST_TIMEOUT)?;
+    let mut page = None;
+    loop {
+        match (packet, &mut page) {
+            (
+                Packet::Begin {
+                    version,
+                    session_id: recording,
+                    codec,
+                    marks: Some(marks),
+                    ..
+                },
+                None,
+            ) => {
+                ensure!(
+                    version == VERSION && codec == codec_id(),
+                    "incompatible attachment protocol or terminal codec"
+                );
+                page = Some(Past {
+                    recording,
+                    snapshot: Vec::new(),
+                    marks,
+                });
+            }
+            (Packet::Snapshot { bytes }, Some(page)) => {
+                ensure!(
+                    page.snapshot.len() + bytes.len() <= crate::limits::limits().max_snapshot,
+                    "attachment snapshot exceeds limit"
+                );
+                page.snapshot.extend(bytes);
+            }
+            (Packet::Ready, _) => return page.context("no page of older rows"),
+            (Packet::Error { message }, _) => bail!("{message}"),
+            _ => bail!("unexpected coordinator response"),
+        }
+        packet = wire::read_packet(&mut stream)?;
+    }
 }
 
 /// Bounded best-effort release of the controller lease.
@@ -742,6 +809,7 @@ mod tests {
             sequence,
             snapshot,
             token: None,
+            marks: None,
         }
     }
 

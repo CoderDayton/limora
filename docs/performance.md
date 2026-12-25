@@ -80,9 +80,24 @@ The window's chrome (sidebar, tabs, Files panel, status bar) is one view, rebuil
 
 Release builds on Xvfb in an isolated root. Hover that changes layout, such as a space header sliding its ⋯ button in, still rebuilds the chrome: a child view whose size changes keeps its old layout in gpui-fast, so it cannot be split out. Set `LIMORA_BENCH=<file>` to have the window append one JSON line every 2 s with each view's redraw count and milliseconds, after `t`, the seconds since it began, for example `{"t":2.0,"shell":[3,0.96],"terminal":[18,0.32],...}`.
 
+## Long sessions
+
+A session holds 50,000 rows in memory and reads older ones back from its recording ([Design](design.md#older-rows-come-from-the-recording)). Before that it held every row. Both sides are release builds on ghostty-vt 0.9.0, one run each: 130x40, random base64 in 63-character lines, then `lc attach --json`.
+
+| Output | Worker RSS | Worker peak | Core peak on attach | Client peak | First answer | On disk |
+| --- | --- | --- | --- | --- | --- | --- |
+| 16 MiB, every row held | 62 MiB | 112 MiB | 291 MiB | 301 MiB | 0.5 s | 17 MiB |
+| 16 MiB | 22 MiB | 168 MiB | 64 MiB | 63 MiB | 0.1 s | 26 MiB |
+| 64 MiB, every row held | 212 MiB | 260 MiB | 1,132 MiB | 1,188 MiB | 1.8 s | 67 MiB |
+| 64 MiB | 23 MiB | 168 MiB | 68 MiB | 63 MiB | 0.1 s | 81 MiB |
+| 128 MiB, every row held | 411 MiB | 457 MiB | 2,251 MiB | 2,370 MiB | 3.9 s | 133 MiB |
+| 128 MiB | 23 MiB | 178 MiB | 68 MiB | 63 MiB | 0.1 s | 146 MiB |
+
+The worker's peak is the save every 16 MiB of output: the state is restored and compared before it is kept. The save also holds up the worker. In the bench's 32 MiB burst the longest wait for a control answer went from 9.1 and 8.7 ms to 62.5 and 74.2 ms (two runs each); the median stayed at 0.4 ms, and throughput was 43.6 and 45.0 MiB/s against 43.9 and 46.2 MiB/s.
+
 ## Worker memory after a burst
 
-The worker applies output with `Engine::apply` into a ghostty-vt terminal with unbounded scrollback. The memory figures here and under [Window replica memory](#window-replica-memory) were taken on 0.8.0; the pin is now 0.9.0 and they have not been measured again. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each; `cargo test --release -p limora-core --test memory -- --ignored --nocapture --test-threads=1`):
+The worker applies output with `Engine::apply` into a ghostty-vt terminal. The figures in this section were taken while it held every row; it now holds [50,000](#long-sessions). The memory figures here and under [Window replica memory](#window-replica-memory) were taken on 0.8.0; the pin is now 0.9.0 and they have not been measured again. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each; `cargo test --release -p limora-core --test memory -- --ignored --nocapture --test-threads=1`):
 
 | Point | RSS |
 | --- | --- |
@@ -172,6 +187,6 @@ The status pass still reads the submodule's files each time, about 41 MiB per re
 
 - The 0.92 s burst moved 522 events of up to 64 KiB, so the figure measures a short run on a fast path; a longer burst was not measured.
 - A viewer that trails the shared queue resumes from the journal, so the coordinator's memory under a fast burst depends on viewer behavior, not only on output volume.
-- Worker memory after a 32 MiB burst of a repeated line is about 25 MiB with cold pages compressed, and about 507 MiB without; poorly compressible output keeps more (about 105 MiB of engine in the in-process random-text run), and up to 4 MiB of recent output stays uncompressed until the next pass. Compressed history is decompressed again when read, so a checkpoint at exit needs the full uncompressed size. A pass stalls the owner for up to 8.3 ms (repeated line) per 4 MiB, which raised the burst's worst control latency from about 2 ms to 6-8 ms. See [Design](design.md#limits). A per-recording scrollback limit was tried and not shipped: an engine restored from a checkpoint keeps more history than one that replayed the journal (909 against 1,020 rows after 6 MiB of output under a 1 MiB limit), so the engine rebuilt from a checkpoint would not match the live one (full replay did match it). Only the engine-level case was measured.
+- Worker memory after a 32 MiB burst of a repeated line is about 23 MiB, and up to 4 MiB of recent output stays uncompressed until the next pass. Compressed history is decompressed again when read, so each save needs the uncompressed size of the rows held. A pass stalls the owner for up to 8.3 ms (repeated line) per 4 MiB, which raised the burst's worst control latency from about 2 ms to 6-8 ms. See [Design](design.md#limits).
 - Output that follows other output within 10 ms can wait up to 10 ms to be merged into one event; a lone echo is sent at once. Measured echo times are in [Keystroke echo latency](#keystroke-echo-latency).
 - One run per side on a shared machine.

@@ -1,6 +1,7 @@
 //! Transactional, versioned per-session storage.
 
 mod archive;
+mod history;
 mod journal;
 
 use std::fs::{self, File, OpenOptions};
@@ -10,6 +11,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+pub(crate) use history::{Earlier, FRAME_BYTES};
+pub use history::{Past, past};
 pub use journal::{Compaction, JournalEvent, Store, Updates};
 
 /// Wait until the names in `folder` are on disk. Syncing a new or renamed

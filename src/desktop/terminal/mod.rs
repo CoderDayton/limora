@@ -56,6 +56,8 @@ const SCROLLBAR_MIN: f32 = 24.;
 pub(crate) struct TerminalView {
     client: Client,
     generation: u64,
+    /// The view's [`source`](crate::terminal::client::View) as last seen.
+    source: u64,
     pub(crate) focus: FocusHandle,
     pub(crate) frame: Option<Arc<Frame>>,
     /// The lean and the line above published with `frame`.
@@ -159,10 +161,9 @@ impl TerminalView {
             let result = mirror
                 .surface()
                 .set_bold_bright(bold_bright)
+                .and_then(|()| mirror.set_colors(&colors))
                 .and_then(|()| match mirror.engine_mut() {
-                    Some(engine) => engine
-                        .set_default_colors(&colors)
-                        .and_then(|()| engine.set_scrollback_lines(Some(scrollback))),
+                    Some(engine) => engine.set_scrollback_lines(Some(scrollback)),
                     None => Ok(()),
                 });
             if let Err(error) = result {
@@ -272,6 +273,7 @@ impl TerminalView {
                 }),
             ),
             generation: 0,
+            source: 0,
             focus,
             frame: None,
             lean: 0.,
@@ -350,6 +352,12 @@ impl TerminalView {
                 }
             }
             let view = self.client.view();
+            if view.source != self.source {
+                // Older rows, or the live ones again: other row ids.
+                self.source = view.source;
+                self.anchors = None;
+                self.selecting = false;
+            }
             let (frame, fault, placements) = (
                 view.frame.clone(),
                 view.fault.clone(),
@@ -950,11 +958,7 @@ impl TerminalView {
     fn scroll_view(&mut self, rows: isize) {
         self.scrolled = Some(Instant::now());
         self.glide.stop();
-        self.client.run(move |mirror| {
-            if let Some(engine) = mirror.engine_mut() {
-                engine.scroll_view(rows);
-            }
-        });
+        self.client.run(move |mirror| mirror.scroll(rows));
     }
 }
 
