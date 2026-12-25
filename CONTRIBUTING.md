@@ -10,18 +10,24 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-These cover the desktop app. To check the build without it:
+These cover the whole workspace, the desktop app included. To check the core without it:
 
 ```sh
 cargo clippy -p limora-core --all-targets -- -D warnings
 ```
 
-With `cgs`, the shortcuts are `cgs fmt-check`, `cgs lint` and `cgs test`; `cgs lint-headless` checks the build without the desktop app. `cgs test-core`, `cgs test-recovery`, `cgs test-worker` and `cgs test-coordinator` run focused suites.
+With `cgs`, the shortcuts are `cgs fmt-check` and `cgs lint`; `cgs lint-headless` checks the core without the desktop app. `cgs test` runs only the `limora` package's tests. `cgs test-core`, `cgs test-recovery`, `cgs test-worker` and `cgs test-coordinator` run focused suites.
 
 The throughput and latency benchmark is an ignored test (3 s of test time in release on the author's machine, 33 sessions, a 32 MiB burst):
 
 ```sh
 cargo test --release -p limora-core --test bench -- --ignored --nocapture
+```
+
+The memory experiments behind [Performance](docs/performance.md#worker-memory-after-a-burst) are ignored tests too:
+
+```sh
+cargo test --release -p limora-core --test memory -- --ignored --nocapture --test-threads=1
 ```
 
 Run `cgs licenses` after changing dependencies or bundled assets; it rewrites `assets/licenses.txt`, the notices behind the Licenses button.
@@ -51,8 +57,8 @@ The first build needs network access: the Ghostty binding downloads its pinned, 
 
 ## Releasing
 
-1. Set `version` in `Cargo.toml` and the two crates, and merge it to `main`.
-2. Push the tag, `v` and that version. `release.yml` runs the checks, builds every package, installs each on its distribution and starts a session, then drafts a release.
+1. Set `version` in `Cargo.toml` and the two crates, update `Cargo.lock` with it (the builds use `--locked`), and merge it to `main`.
+2. Push the tag, `v` and that version, on a commit of `main`. `release.yml` runs the checks and builds every package. It installs the deb, rpm and pacman packages, the core tarball and `install.sh` in containers of their distributions and starts a session in each; the AppImage and the Flatpak are built but not run. Then it drafts a release.
 3. Publish the draft. `pages.yml` adds it to the signed Flatpak repo and the site on GitHub Pages; pre-releases (`v1.2.0-rc.1`) stay out of it.
 
 Running `release.yml` by hand builds and tests everything without drafting. The scripts are in `packaging/`. When `ghostty-vt` changes, update the Ghostty release files in `packaging/nix/package.nix` too.

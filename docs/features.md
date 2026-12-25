@@ -28,9 +28,9 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 ## Agents
 
-- **Start one.** The tab strip's chevron, the empty pane and New worktree list the installed coding agents (16 known, found on your login shell's PATH); an agent starts typed into a new shell, with your extra arguments per agent. [Desktop](desktop.md#tabs)
+- **Start one.** The tab strip's `+`, the empty pane and New worktree list the installed coding agents (16 known, found on your login shell's PATH); an agent starts typed into a new shell, with your extra arguments per agent. [Desktop](desktop.md#tabs)
 - **Status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab. [Desktop](desktop.md#agent-status)
-- **Alerts.** A chime when an agent finishes and another when it needs you, with a volume setting; an agent's report and its own bell or notification for the same moment alert once. Clicking a desktop notification raises the window and opens its session. [Desktop](desktop.md#agent-status)
+- **Alerts.** A chime when an agent finishes and another when it needs you, with a volume setting; an agent's report and its own notification for the same moment alert once. Clicking a desktop notification raises the window and opens its session. [Desktop](desktop.md#agent-status)
 - **Auto-approve.** Off by default: Limora can press Enter on an agent's permission requests, for every session or one tab's. Questions and sign-ins are left for you. [Desktop](desktop.md#agent-status)
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes. [Desktop](desktop.md#plan-usage)
 - **Program icons.** A session shows the icon of the program in front, so `claude` inside a shell counts as `claude`. [Desktop](desktop.md#spaces)
@@ -40,7 +40,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Spaces.** Folders saved as spaces, each with its branch, the lines changed since the last commit and its sessions. Add one by browsing to a folder, cloning a repository, or creating a new project: a named folder with an empty git repository. A clone opens as soon as its files are there, and its history follows in the background. [Desktop](desktop.md#spaces)
 - **Sidebar layouts.** Cards, an outline tree, or a rail of space tiles with one space shown; all three draw the same worktree groups and tabs. [Desktop](desktop.md#spaces)
 - **Worktrees.** Ones made by an agent or in a terminal show under their space within a second. New worktree… makes one on a new or existing branch and opens a shell or an agent in it; Remove worktree… refuses uncommitted changes unless you choose to discard them, and keeps the branch unless asked. [Desktop](desktop.md#spaces)
-- **Tabs and panes.** Splits to the right and below, drag to rearrange, drag a tab onto a pane to merge it, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
+- **Tabs and panes.** Splits to the right and below, drag to rearrange, drag a tab onto a pane to merge it, resize, maximize, and two layouts of the same panes: tiled, or full-height columns on a strip that scrolls sideways. Hidden panes stay attached, so switching back is instant. [Desktop](desktop.md#panes)
 - **Files.** The focused session's folder with git badges and file-type icons; right-click to create, rename, duplicate or trash, and drag rows to move them between folders. Search by file name or contents, with match case, whole word, regex and file filters. [Desktop](desktop.md#files-and-the-status-bar)
 - **Changes and History.** Stage, unstage, discard, commit and amend; browse the branch's commits 50 at a time and branch, tag, check out, revert, undo or reset from one. Fetch, pull, push and stash are in the same panel. [Desktop](desktop.md#files-and-the-status-bar)
 - **Pull requests.** The PRs tab lists the GitHub repository's pull requests (up to 100) and creates one from your branch. Each opens in a tab with its conversation, diff, commits and checks, where you can comment, review and merge. Needs a GitHub login; the `gh` command is optional. [Desktop](desktop.md#files-and-the-status-bar)
@@ -56,7 +56,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Themes.** 52 built in, colouring the interface, the editor and the terminals, or the terminals only. Your own are files that repaint the window on save; imports from VS Code, Ghostty, kitty, Alacritty, Windows Terminal, Warp and base16. [Themes](themes.md)
 - **Light and dark.** Dark, light, or following the desktop, with a theme for each. Programs that ask are told the terminal's colours. [Desktop](desktop.md#light-and-dark-mode)
 - **Keyboard shortcuts.** 18 for tabs, panes, panels and zoom, each of which can be rebound. [Desktop](desktop.md#keyboard-shortcuts)
-- **Settings.** Fonts, density, corners, cursor, scrolling, pane sizes, every shortcut and more, applied at once and saved as JSON. [Desktop](desktop.md#settings)
+- **Settings.** Fonts, density, corners, cursor, scrolling, pane sizes, shortcuts and more, applied at once and saved as JSON. [Desktop](desktop.md#settings)
 - **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)
 - **Limits.** Tested on Linux only, on native Wayland (KDE Plasma) and X11 (XWayland); alternate-scroll mode is not supported. [Desktop](desktop.md#platform-notes)
 

@@ -42,7 +42,7 @@ The test is `crates/limora-core/tests/bench.rs`. It starts `lc serve` on a priva
 
 The third column is a single run of the same bench after two changes: the worker owner now waits on a wake token that the reader and control threads send, instead of on the output queue with a 10 ms timeout, and the coordinator caps the payload its viewer queues retain (16 MiB per recording by default). Control latency under burst fell from about 10 ms to 0.3 ms median, which is consistent with the owner no longer sleeping out its tick; the bench still does not time an idle worker directly. The after-burst coordinator RSS fell by 11,776 KiB (13%) but is still 38,000 KiB above the "before" figure, so the 16 MiB cap on the burst recording does not account for all of that growth; what else holds it was not isolated. The attach latency and throughput differences are within what one run on a shared machine can produce.
 
-Control latency did not change: both runs sit at about 10 ms. The bench does not measure an idle worker, so where that floor comes from is not established, and the after run has only 36 samples because the burst lasts under a second. Attach latency is a coordinator path the change does not touch; the 5% difference is run-to-run variation until repeated runs say otherwise. The coordinator's after-burst RSS is 50,624 KiB higher; the 17 viewers on the burst session receive the same bytes in under a second instead of over 86 s, but the bench does not isolate which structure holds the memory.
+Between the first two columns, control latency did not change: both runs sit at about 10 ms, the floor the wake token later removed. The after run has only 36 samples because the burst lasts under a second. Attach latency is a coordinator path the change does not touch; the 5% difference is run-to-run variation until repeated runs say otherwise. The coordinator's after-burst RSS is 50,624 KiB higher; the 17 viewers on the burst session receive the same bytes in under a second instead of over 86 s, but the bench does not isolate which structure holds the memory.
 
 ## Keystroke echo latency
 
@@ -78,11 +78,11 @@ The window's chrome (sidebar, tabs, Files panel, status bar) is one view, rebuil
 | Agent working (two spinners), 8 s | 2 | 2 (spinners: 470 small redraws) |
 | Shell streaming output, 8 s | 4 | 4 |
 
-Release builds on Xvfb in an isolated root. Hover that changes layout, such as a space header sliding its ⋯ button in, still rebuilds the chrome: a child view whose size changes keeps its old layout in gpui-fast, so it cannot be split out. Set `LIMORA_BENCH=<file>` to have the window append one JSON line every 2 s with each view's redraw count and milliseconds, for example `{"shell":[3,0.96],"terminal":[18,0.32],...}`.
+Release builds on Xvfb in an isolated root. Hover that changes layout, such as a space header sliding its ⋯ button in, still rebuilds the chrome: a child view whose size changes keeps its old layout in gpui-fast, so it cannot be split out. Set `LIMORA_BENCH=<file>` to have the window append one JSON line every 2 s with each view's redraw count and milliseconds, after `t`, the seconds since it began, for example `{"t":2.0,"shell":[3,0.96],"terminal":[18,0.32],...}`.
 
 ## Worker memory after a burst
 
-The worker applies output with `Engine::apply` into a ghostty-vt 0.8.0 terminal with unbounded scrollback. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each):
+The worker applies output with `Engine::apply` into a ghostty-vt terminal with unbounded scrollback. The memory figures here and under [Window replica memory](#window-replica-memory) were taken on 0.8.0; the pin is now 0.9.0 and they have not been measured again. In-process attribution (`crates/limora-core/tests/memory.rs`, release, 30x6 terminal, 32 MiB of 64-byte lines in 64 KiB events, one run each; `cargo test --release -p limora-core --test memory -- --ignored --nocapture --test-threads=1`):
 
 | Point | RSS |
 | --- | --- |
@@ -92,9 +92,9 @@ The worker applies output with `Engine::apply` into a ghostty-vt 0.8.0 terminal 
 | After dropping the engine, then `malloc_trim(0)` | 5,444 KiB, then 5,236 KiB |
 | Journal `Session` (SQLite plus engine, no threads) after applying | 425,500 KiB; 392,652 KiB trimmed; 9,508 KiB after drop |
 
-The engine owns essentially all of it: about 383 MiB for 516,096 lines (1.55 million wrapped rows), so about 250 bytes of RSS per scrollback row and about 12 bytes per output byte. SQLite adds nothing measurable in-process. The real worker held 519,000 KiB, about 127 MiB (a quarter) more than the in-process session; the cause was not isolated (cross-thread chunk buffers and glibc arena retention are candidates).
+The engine owns essentially all of it: about 374 MiB for 516,096 lines (1.55 million wrapped rows), so about 250 bytes of RSS per scrollback row and about 12 bytes per output byte. SQLite adds nothing measurable in-process. The real worker held 519,000 KiB, about 123 MiB (a quarter) more than the in-process session; the cause was not isolated (cross-thread chunk buffers and glibc arena retention are candidates).
 
-What ghostty-vt 0.8.0 offers: `Terminal::compress(Incremental | Full)` compresses eligible scrollback pages and reclaims their mapping, and by its documentation changes only the storage representation, never contents or limits. Compressed history is restored transparently when read: `view()` and `comparison_state()` read all of it and bring the process back to 516,500 KiB (`snapshot()` did not, 55,000 KiB more). The worker only reads history for the final checkpoint at exit, so its passes stay compressed. `Full` over a cold 32 MiB burst took 71.8 ms (284 ms for 32 MiB of random printable lines) and a second pass with nothing new took under 1 ms; passes every 4 MiB took 8.3 ms worst (8 passes, 65 ms total). There is no other page-capacity, pool or shrink call in the binding.
+What ghostty-vt offers: `Terminal::compress(Incremental | Full)` compresses eligible scrollback pages and reclaims their mapping, and by its documentation changes only the storage representation, never contents or limits. Compressed history is restored transparently when read: `view()` and `comparison_state()` read all of it and bring the process back to 516,500 KiB (`snapshot()` did not, 55,000 KiB more). The worker only reads history for the final checkpoint at exit, so its passes stay compressed. `Full` over a cold 32 MiB burst took 71.8 ms (284 ms for 32 MiB of random printable lines) and a second pass with nothing new took under 1 ms; passes every 4 MiB took 8.3 ms worst (8 passes, 65 ms total). There is no other page-capacity, pool or shrink call in the binding.
 
 State equality is tested by `compress_keeps_state` (in `tests/memory.rs`, part of the normal test run): through SGR, wrapped lines, a resize, a scroll region, tab stops and the alternate screen, `view()` and `comparison_state()` equal those of an engine that never compresses, and a snapshot-restored engine equals the live one after further output.
 
@@ -106,7 +106,7 @@ Worker bench, three runs each, same tree (baseline has the passes disabled):
 | Burst throughput | 43.7; 43.2; 43.5 MiB/s | 42.7; 42.4; 43.4 MiB/s |
 | Control latency under burst, median / max | 0.3 ms / 2.4, 1.3, 2.4 ms | 0.3-0.4 ms / 5.8, 6.0, 7.8 ms |
 
-`malloc_trim(0)` after each pass was tried and not kept: two runs without it read 25,580 and 25,476 KiB. The bench's output is one repeated line, so the ratio is the best case; with random printable lines the in-process engine went from about 388 MiB to about 107 MiB (144,384 KiB total with the 32 MiB of input events still held), a 72% cut, not measured through the worker.
+`malloc_trim(0)` after each pass was tried and not kept: two runs without it read 25,580 and 25,476 KiB. The bench's output is one repeated line, so the ratio is the best case; with random printable lines the in-process engine went from about 379 MiB to about 105 MiB (144,384 KiB total with the 32 MiB of input events still held), a 72% cut, not measured through the worker.
 
 ## Window replica memory
 
@@ -125,7 +125,7 @@ In-process, release, 130x40, a replica engine driven as the window drives it (`c
 | 50k, random | 96,400 KiB | 55,084 KiB (27.8 ms) | 55,096 | 55,084 | 59,020 | 59,348 | 99,748 (33.1 ms) | 55,112 (27.3 ms) |
 | unbounded, random | 590,188 KiB | 142,064 KiB (302.6 ms) | 142,040 | 142,072 | 146,776 | 147,092 | 641,688 (374.7 ms) | 157,636 (295.2 ms) |
 
-Per-frame work (capture, link probe, scrollbar query) did not decompress anything: 200 frames at the bottom moved RSS by under 100 KiB and the worst frame was 0.33-0.42 ms. Decompression is per page touched: scrolling up 105 screens (4,200 rows) brought back 3,800-5,200 KiB, and going to the top 4,200-5,200 KiB, not the history. Pages read stay decompressed until the next pass. Only a read of all history (`view()` as the stand-in for a find) undoes the saving, and the next pass after it recompresses to within 124-15,572 KiB of the first pass (the unbounded random case kept the most, 15,572 KiB more). Terminal find itself was not measured.
+Per-frame work (capture, link probe, scrollbar query) did not decompress anything: 200 frames at the bottom moved RSS by at most 112 KiB and the worst frame was 0.33-0.42 ms. Decompression is per page touched: scrolling up 105 screens (4,200 rows) brought back 3,800-5,200 KiB, and going to the top 4,200-5,200 KiB, not the history. Pages read stay decompressed until the next pass. Only a read of all history (`view()` as the stand-in for a find) undoes the saving, and the next pass after it recompresses to within 8-15,572 KiB of the first pass (the unbounded random case kept the most, 15,572 KiB more). Terminal find itself was not measured.
 
 Through `Replica` (`replica_policy`: 130x40, 32 MiB of random printable lines, `reclaim()` and a frame capture every 8 events, events dropped before reading, one run each):
 
@@ -138,7 +138,7 @@ The saving arrives after the burst, once the engine is quiet; the pages in the r
 
 `reclaiming_replica_equals_one_that_never_does` and `history_read_back_is_compressed_again_once_quiet` (in `attach.rs`, part of the normal run) check that a replica that compresses gives the same `view()`, `comparison_state()`, captured frames (cells, wraps, cursor, colours), selected text and scrollbar answers at the bottom and scrolled up as one that never does, through SGR, wrapped lines, a resize, a scroll region, tab stops, the alternate screen and further output after compression, and that history read back is compressed again once quiet.
 
-Not measured: the real GPUI process (its RSS, GPU and text-shaping memory, frame times with the pass running), a replica restored from a long recording, Kitty image memory, a live attached worker, several attached sessions at once, and the bytes held by compressed pages (ghostty's memory-usage figures are not bound in 0.8.0; RSS was used).
+Not measured: the real GPUI process (its RSS, GPU and text-shaping memory, frame times with the pass running), a replica restored from a long recording, Kitty image memory, a live attached worker, several attached sessions at once, and the bytes held by compressed pages (ghostty's memory-usage figures were not bound in 0.8.0; RSS was used).
 
 ## Coordinator memory after a burst
 
@@ -153,7 +153,7 @@ No viewer is left at the second reading, yet the process held 41,000 KiB more th
 
 What the coordinator does now, on Linux with glibc: it encodes each event's wire frame once in the tailer and every viewer writes that buffer (the bytes on the wire are unchanged; the ring holds the frame only, so `viewer_queue_bytes` counts frames, which are several times the output bytes), it caps glibc at 4 arenas at start, and it trims the heap once after a tailer stops. Sharing the frame alone lowered the after-burst peak by about 6,000 KiB (76,880 to 70,772 KiB, one run each).
 
-The peak is still about 26,000 KiB above the 64-viewer baseline. What holds it was not isolated; a viewer that trails the shared queue still encodes the events it reads from the journal itself, which the 16 stalled viewers do, but that was not measured separately.
+The peak is still about 29,000 KiB above the 64-viewer baseline. What holds it was not isolated; a viewer that trails the shared queue still encodes the events it reads from the journal itself, which the 16 stalled viewers do, but that was not measured separately.
 
 ## Window memory across git refreshes
 
@@ -172,6 +172,6 @@ The status pass still reads the submodule's files each time, about 41 MiB per re
 
 - The 0.92 s burst moved 522 events of up to 64 KiB, so the figure measures a short run on a fast path; a longer burst was not measured.
 - A viewer that trails the shared queue resumes from the journal, so the coordinator's memory under a fast burst depends on viewer behavior, not only on output volume.
-- Worker memory after a 32 MiB burst of a repeated line is about 25 MiB with cold pages compressed, and about 519 MiB without; poorly compressible output keeps more (about 107 MiB of engine in the in-process random-text run), and up to 4 MiB of recent output stays uncompressed until the next pass. Compressed history is decompressed again when read, so a checkpoint at exit needs the full uncompressed size. A pass stalls the owner for up to 8.3 ms (repeated line) per 4 MiB, which raised the burst's worst control latency from about 2 ms to 6-8 ms. See [Design](design.md#limits). A per-recording scrollback limit was tried and not shipped: an engine restored from a checkpoint keeps more history than one that replayed the journal (909 against 1,020 rows after 6 MiB of output under a 1 MiB limit), so the engine rebuilt from a checkpoint would not match the live one (full replay did match it). Only the engine-level case was measured.
-- Output read within 10 ms is merged into one event, so an interactive echo can reach the recording up to 10 ms after the program wrote it; the earlier worker's tick had the same bound. Measured echo times are in [Keystroke echo latency](#keystroke-echo-latency).
+- Worker memory after a 32 MiB burst of a repeated line is about 25 MiB with cold pages compressed, and about 507 MiB without; poorly compressible output keeps more (about 105 MiB of engine in the in-process random-text run), and up to 4 MiB of recent output stays uncompressed until the next pass. Compressed history is decompressed again when read, so a checkpoint at exit needs the full uncompressed size. A pass stalls the owner for up to 8.3 ms (repeated line) per 4 MiB, which raised the burst's worst control latency from about 2 ms to 6-8 ms. See [Design](design.md#limits). A per-recording scrollback limit was tried and not shipped: an engine restored from a checkpoint keeps more history than one that replayed the journal (909 against 1,020 rows after 6 MiB of output under a 1 MiB limit), so the engine rebuilt from a checkpoint would not match the live one (full replay did match it). Only the engine-level case was measured.
+- Output that follows other output within 10 ms can wait up to 10 ms to be merged into one event; a lone echo is sent at once. Measured echo times are in [Keystroke echo latency](#keystroke-echo-latency).
 - One run per side on a shared machine.

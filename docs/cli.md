@@ -21,12 +21,12 @@ The core
   lc serve                  run the core in the foreground; sessions outlive it
   lc stop                   stop the core; sessions keep running
   lc restart                start the core in the background, stopping a running one first
-  lc status                 whether it runs: pid, root, version, session counts
+  lc status                 whether it runs: pid, root, this lc's version, session counts
 
 Sessions
   lc ls [--all]             live sessions; --all adds ended ones
   lc new [DIR] [-- CMD]     start a session in DIR (default: here) running $SHELL or CMD
-  lc attach SESSION         take it over in this terminal (Ctrl-] detaches)
+  lc attach SESSION         use it in this terminal (Ctrl-] detaches)
   lc read SESSION           print its text
   lc send SESSION [TEXT]    type TEXT and Enter, or send stdin as it is
   lc receipt SESSION ID     what became of an earlier send
@@ -40,8 +40,8 @@ Recording files
 ```
 
 - `--root DIR` picks the data folder. It defaults to `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`, the same folder the window uses. It goes before or after the command, but not after `--`.
-- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking. `ls`, `status`, `new`, `read` and `spaces` print text for a person; the rest print indented JSON.
-- `SESSION` is a session's id, any unique start of one (8 characters is what `ls` shows), its terminal title (or program name), or the path of a session's folder. An exact id beats a prefix, a prefix beats a title, and a live session beats an ended one with the same title. A name that matches several sessions lists them. A folder path works with no core running.
+- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking; only `attach` needs the flag in a pipe. `ls`, `status`, `new`, `read`, `spaces`, `stop` and `restart` print text for a person, `attach` draws the terminal, and the rest print JSON.
+- `SESSION` is a session's id, any unique start of one (8 characters is what `ls` shows), its terminal title (or program name), or the path of a session's folder. An exact id beats a prefix, a prefix beats a title, and a live session beats an ended one with the same title. A name that matches several sessions lists them. Titles ignore case. Anything with a `/` is read as a path, never a title. A folder path works with no core running.
 
 ## The core
 
@@ -55,29 +55,29 @@ lc attach a1b2c3d4
 - `serve` creates the root, and its parents, if needed. An existing root must be owned by your user with private permissions (normally mode 0700).
 - `stop` sends the core SIGTERM and waits up to 5 s for its lock to be released. It finds the core as the process holding `ROOT/core.lock` (from `/proc/locks`, Linux only). Workers run in their own OS sessions, so shells keep running.
 - `restart` stops a running core, then starts `lc serve` detached with the same binary and waits up to 5 s for its socket. If it does not come up, run `lc serve` to see why.
-- The window starts `lc serve --root ROOT` itself when no core answers, so `restart` is only needed after rebuilding the core or changing `core.json`. A running core keeps launching workers from the build it started with.
+- Running `limora FOLDER` starts `lc serve --root ROOT` when no core answers. A window that is already open does not, so `restart` is needed after `lc stop`, after rebuilding the core and after changing `core.json`. A running core keeps launching workers from the build it started with.
 - The core holds a single-instance lock, refuses a root others can read, and never replaces a regular file at `core.sock`. Commit hints from workers use `notify.sock`; if it cannot be set up, the core reads each journal every 25 ms instead.
-- A core whose `core.sock` is removed or replaced stops within about 2 s, so the window can start a new one. Sessions keep running.
+- A core whose `core.sock` is removed or replaced stops within about 2 s, so a new one can start. Sessions keep running.
 - A core can be killed and restarted with the same root while shells keep running. Attachments reconnect on their own, pin the recording identity and resume after their last fully applied event.
 
 ## Sessions
 
 - `new` runs `$SHELL` (falling back to `/bin/sh`) unless a command follows `--`; arguments after `--` go straight to the program. `--size COLSxROWS` sets the size (default 80x24). It prints the new session's short id, or the full receipt with `--json`.
 - `new --request-id UUID` deduplicates creation, including concurrent requests and core restarts. If an answer is lost, repeat with the same id: it names the existing session (`"reused": true`) and never starts another command, even when the first start failed.
-- `ls` shows each session's short id, state, space, title and starting folder. States are `live`, `lost` (recorded as running, but its worker does not answer), `ended`, `replaced` (continued in a revived session, see below) and `broken` (the recording cannot be read). `ls` hides ended and replaced ones unless `--all`. Damaged recordings never hide healthy ones.
+- `ls` shows each session's short id, state, space, title and starting folder. States are `live`, `lost` (recorded as running, but its worker does not answer), `ended`, `replaced` (continued in a revived session, see below) and `broken` (the recording cannot be read, for example because another version of the terminal engine wrote it). `ls` hides ended and replaced ones unless `--all`. Damaged recordings never hide healthy ones.
 - `attach SESSION --json` is a passive JSON observer. It exits after publishing the final recorded state and tells a disconnected worker from a recorded exit.
-- One interactive attachment controls input and size per session. Reconnecting replaces its controller token, and stale tokens cannot submit new controls. Other attachments may observe with `--json`. `send`, `resize` and `end` talk to the worker directly and bypass this ownership.
+- One interactive attachment controls input and size per session. Reconnecting replaces its controller token, and stale tokens cannot submit new controls. A second interactive attachment is refused, so close the session's pane in the window (Detach in its sidebar menu) before `lc attach`. Other attachments may observe with `--json`. `send`, `resize` and `end` talk to the worker directly and bypass this ownership.
 - `read` prints the terminal's text as recorded; it never runs stored escape sequences on your terminal.
 - `send SESSION TEXT...` joins the words with spaces and presses Enter; `--no-enter`, placed before SESSION, leaves Enter off. Everything after SESSION is text, flags included. With no TEXT it sends stdin byte for byte.
-- Each send is at most `max_input` bytes (1 MiB by default) and gets a request id and a delivery receipt. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow, or `not_written`. `written` means the PTY accepted the bytes, not that the program processed them. Nothing is retried; reusing an id with `--request-id` returns its existing receipt without sending again. If the answer is lost, `lc receipt SESSION ID` reads the receipt, from the recording when the worker is gone. A recording older than schema version 3 keeps no receipts, so it prints `null`.
+- Each send is at most `max_input` bytes (1 MiB by default) and gets a request id and a delivery receipt. The result is `written`, or `partial` with the byte count if the program stopped reading or was too slow, or `not_written`. `written` means the PTY accepted the bytes, not that the program processed them. A receipt reads `uncertain` while the send is under way, and stays so if the worker died or failed while writing, when some bytes may have arrived. A send refused because the worker is busy or its input queue is full writes nothing. Nothing is retried; reusing an id with `--request-id` returns its existing receipt without sending again. If the answer is lost, `lc receipt SESSION ID` reads the receipt, from the recording when the worker is gone. A recording older than schema version 3 keeps no receipts, so it prints `null`, as an unknown id does.
 - `end` kills the foreground process group and the original child's group. Daemonized or unrelated processes are out of scope.
 - `info` separates a connected worker from a recovered recording. Recorded process details are historical evidence, not a liveness check; read-only inspection never restarts a command.
-- `spaces` reads `ROOT/spaces.json`, which the window writes; `lc` never changes it. A session belongs to the deepest space holding the folder it started in.
+- `spaces` reads `ROOT/spaces.json`, which the window writes; `lc` never changes it. A session belongs to the space whose folder, or one of whose worktrees, is the deepest one holding the folder it started in.
 - The CLI renders emulator cells; it does not replay raw program output or terminal effects onto the host terminal. It supports basic keyboard input, colors, Unicode, resizing and bracketed paste. Selection, scrollback navigation and mouse reporting exist only in the desktop window.
 
 ## Limits
 
-Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by the window and every other `lc` command on launch, so a custom frame size applies to both ends. Omitted fields keep their default; unknown fields, or values outside their range, stop the core with the file named. The core passes its limits to the workers it starts. `lc status --json` prints the limits in force.
+Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by the window and every other `lc` command on launch, so a custom frame size applies to both ends. Omitted fields keep their default; unknown fields, or values outside their range, stop the core, the window and every `lc` command except `lc recording`, with the file named. The core passes its limits to the workers it starts. `max_requests`, `max_attached` and `max_recordings` must be at least 1. `lc status --json` prints the limits `core.json` gives now; a running core keeps the ones it started with.
 
 ```json
 { "max_recordings": 4096, "response_frame": 33554432 }
@@ -88,18 +88,18 @@ Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by t
 | `max_requests` | 256 | Short core requests handled at once; extra connections are closed |
 | `max_attached` | 2048 | Attached panes streaming at once |
 | `max_recordings` | 4096 | Recordings under one root |
-| `viewer_queue_events` | 1024 | Journal events a recording's viewers may trail by before they resume from the journal; each event is at most 64 KiB and shared by all viewers, so the queue is bounded per recording, not per viewer |
+| `viewer_queue_events` | 1024 | Journal events (16 to 1048576) a recording's viewers may trail by before they resume from the journal; each event is at most 64 KiB and shared by all viewers, so the queue is bounded per recording, not per viewer |
 | `viewer_queue_bytes` | 16 MiB | Encoded event frames one recording's shared queue retains (at least 1 MiB); a frame is the event's JSON, several times its output bytes. Past it, events are announced without payload and viewers read them from the journal |
 | `memory_budget` | 0 | Payload all queues and cached snapshots retain together. 0 is one eighth of system memory, at least 256 MiB; otherwise at least 64 MiB. A snapshot over the budget is served uncached |
-| `tail_fallback_ms` | 250 | How long the core waits before reading a recording's journal without a commit hint from its worker (25 to 60000). It only bounds the delay after a lost hint; a worker that sends no hints is polled every 25 ms |
+| `tail_fallback_ms` | 250 | How long the core waits before reading a recording's journal without a commit hint from its worker (25 to 60000; above 500 changes nothing, since a heartbeat reads it every 500 ms). It only bounds the delay after a lost hint; a worker that sends no hints is polled every 25 ms |
 | `parser_threads` | 0 | Terminal-state rebuilds (ANSI/VT replay) run at once; 0 is half the CPUs, at least 2 |
-| `request_frame` | 16 MiB | Largest client request frame. A request has 250 ms for its header and first bytes plus 125 ms per MiB it claims (8 MiB/s), so 16 MiB gets 2.25 s; the buffer grows 64 KiB at a time as bytes arrive |
-| `response_frame` | 16 MiB | Largest response or update frame |
-| `max_snapshot` | 256 MiB | Largest terminal snapshot sent to an attaching pane |
-| `worker_frame` | 16 MiB | Largest worker control frame; read with the same deadline as `request_frame` |
+| `request_frame` | 16 MiB | Largest client request frame, 4096 bytes to 1 GiB. A request has 250 ms for its header and first bytes plus 125 ms per MiB it claims (8 MiB/s), so 16 MiB gets 2.25 s; the buffer grows 64 KiB at a time as bytes arrive |
+| `response_frame` | 16 MiB | Largest response or update frame, 64 KiB to 1 GiB |
+| `max_snapshot` | 256 MiB | Largest terminal snapshot sent to an attaching pane, at least 1 MiB |
+| `worker_frame` | 16 MiB | Largest worker control frame, 4096 bytes to 1 GiB; read with the same deadline as `request_frame` |
 | `max_input` | 1 MiB | Largest input or paste per request, 4096 to 16 MiB. JSON writes each byte as up to 4 characters, so `request_frame` and `worker_frame` must be at least `4 * max_input + 1024`; the file is refused otherwise |
-| `worker_config` | 64 KiB | Serialized command and directory a worker may be started with |
-| `max_replies` | 1 MiB | Terminal replies a worker queues for the program |
+| `worker_config` | 64 KiB | Serialized command and directory a worker may be started with, 1024 bytes to `worker_frame` |
+| `max_replies` | 1 MiB | Terminal replies a worker queues for the program, at least 4096 bytes |
 
 Limits that change what a recording means (terminal size, image storage, output event size) are fixed in the engine and not configurable.
 
@@ -116,7 +116,7 @@ Limits that change what a recording means (terminal size, image storage, output 
 - A writer lease stops offline changes or a competing worker from interleaving events with the live owner. `recording show` and `recording verify` work during recording; recording, resizing, checkpointing and compacting a file need the lease, so run them after the worker exits.
 - Live storage failures pause consumption of new PTY output, keep the pending batch, and show the error in `info`. Fixing storage resumes the batch without duplicating it. Ending stays available while paused.
 - Every program in a session sees `LIMORA_SESSION`, the session's folder. At most once a second, after output or when a report lands while the screen is quiet, the worker records the program in front (`process.foreground`), the shell's folder (`process.directory`) and the agent's conversation (`process.agent`). A script run by an interpreter is named by the script, and a `sh` or `bash` launcher of a known agent by the agent; any other shell script or `-c` string stays the shell. The conversation comes from `agent.json`, which an agent's hook or plugin writes (the window adds them, see the desktop docs), and counts only when the process that wrote it is the program in front or its direct child; subagents, Cursor running another agent's hooks and a Codex nested in another Codex are ignored. An agent started with its resume arguments (`claude --resume ID`, `codex resume ID`, and the like) names its conversation without a hook, unless what follows is `latest` or a list index, which name a conversation by its place. A run that answers and quits (`claude -p`, `codex exec`) keeps no conversation.
-- A `lost` session can be revived through the core's `revive` request (the window does this at launch). The new session's first snapshot is the old recording's terminal, then a `restored after restart` line; it runs the same shell (or `$SHELL` if the session ran something else) in the last recorded folder (`process.directory`) while keeping the old session's `process.cwd`, which names its space, and, when a coding agent it knows (listed in the [desktop docs](desktop.md#coming-back-after-a-restart)) was in front with a recorded conversation, types that agent's resume command, such as `claude --resume ID` or `codex resume ID`. Its id is derived from the old one, so asking twice returns the same session. The old recording is marked `replaced` with `replaced_by`. Taking the old recording's writer lease proves its worker is gone; a session whose worker still holds it is refused.
+- A `lost` session can be revived through the core's `revive` request (launching the window does this for the sessions in its saved layout). The new session's first snapshot is the old recording's terminal, then a `restored after restart` line; it runs the same shell (or `$SHELL` if the session ran something else) in the folder the resumed agent reported, else the last recorded one (`process.directory`), else the starting folder, else its space's folder or your home folder, whichever still exists, while keeping the old session's `process.cwd`, which names its space, and, when a coding agent it knows (listed in the [desktop docs](desktop.md#coming-back-after-a-restart)) was in front with a recorded conversation, types that agent's resume command, such as `claude --resume ID` or `codex resume ID`. Its id is derived from the old one, so asking twice returns the same session. The old recording is marked `replaced` with `replaced_by`. Taking the old recording's writer lease proves its worker is gone; a session whose worker still holds it is refused.
 - Final checkpoint and exit-metadata failures also pause and retry. The worker stays connected, keeps the observed exit code and publishes `exited` only after the final writes succeed; an already saved checkpoint is not written again.
 
 ## Recording files

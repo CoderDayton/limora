@@ -11,20 +11,20 @@ The accent comes from the theme until one is picked in **Settings → Appearance
 | Family | Themes |
 | --- | --- |
 | Limora | Limora Dark, Limora Light, Midnight, Graphite, Dusk, Ember, Tide, Grove, Neon, Paper, Frost, Blossom, High Contrast Dark, High Contrast Light |
-| Tokyo Night | Tokyo Night, Storm, Moon, Day |
-| Catppuccin | Mocha, Macchiato, Frappé, Latte |
+| Tokyo Night | Tokyo Night, Tokyo Night Storm, Tokyo Night Moon, Tokyo Night Day |
+| Catppuccin | Catppuccin Mocha, Catppuccin Macchiato, Catppuccin Frappé, Catppuccin Latte |
 | Gruvbox | Gruvbox, Gruvbox Light |
-| Rosé Pine | Rosé Pine, Moon, Dawn |
-| Kanagawa | Wave, Dragon, Lotus |
+| Rosé Pine | Rosé Pine, Rosé Pine Moon, Rosé Pine Dawn |
+| Kanagawa | Kanagawa Wave, Kanagawa Dragon, Kanagawa Lotus |
 | Nord | Nord, Nord Light |
-| Solarized | Dark, Light |
-| Everforest | Dark, Light |
-| One | Dark, Light |
-| GitHub | Dark, Light |
-| Ayu | Dark, Mirage, Light |
+| Solarized | Solarized Dark, Solarized Light |
+| Everforest | Everforest Dark, Everforest Light |
+| One | One Dark, One Light |
+| GitHub | GitHub Dark, GitHub Light |
+| Ayu | Ayu Dark, Ayu Mirage, Ayu Light |
 | Night Owl | Night Owl, Light Owl |
-| Flexoki | Dark, Light |
-| Iceberg | Dark, Light |
+| Flexoki | Flexoki Dark, Flexoki Light |
+| Iceberg | Iceberg Dark, Iceberg Light |
 | Others | Dracula, Monokai Pro, Vesper |
 
 ## Making one
@@ -57,13 +57,13 @@ Or it changes a few colours of another:
 
 ## The file
 
-JSON; comments and trailing commas are allowed. Colours are `#rrggbb` or `#rgb`.
+JSON; comments and trailing commas are allowed. Colours are `#rrggbb` or `#rgb`. A key or colour that is not known keeps the file from loading. A name already taken gets a number, as in `Nord (2)`.
 
 | Key | What it sets | Left out |
 | --- | --- | --- |
 | `name` | The name on the card | The file's name |
 | `author` | Who made it; search finds it | Empty |
-| `extends` | The theme to start from, by name | None |
+| `extends` | The theme to start from, by its full name as in the table above | None |
 | `background`, `foreground` | The terminal's background and text, and what the other colours start from | Limora's own |
 | `accent` | Focus rings, selection, the active session | The terminal's blue |
 | `cursor` | The terminal cursor | `foreground` |
@@ -94,7 +94,7 @@ Colours that are worked out are moved until they read on the surfaces they sit o
 
 `syntax`: `comment`, `string`, `number`, `keyword`, `function`, `type`, `constant`.
 
-One file can hold a family:
+One file can hold a family, where each theme needs a `name` and only `author` may sit beside the list:
 
 ```jsonc
 {
@@ -108,7 +108,7 @@ One file can hold a family:
 
 ## Importing
 
-**Import** reads a theme made for another program, keeps it in the themes folder and picks it for the mode being edited: VS Code, Ghostty, kitty, Alacritty, Windows Terminal, Warp and base16. Such a file also works when put in the folder as it is, if it ends in `.json`, `.jsonc`, `.yaml`, `.yml`, `.conf`, `.toml` or `.theme`.
+**Import** reads a theme made for another program, keeps it in the themes folder and picks it for the mode being edited: VS Code, Ghostty, kitty, Alacritty, Windows Terminal, Warp and base16. Such a file also works when put in the folder as it is, if it ends in `.json`, `.jsonc`, `.yaml`, `.yml`, `.conf`, `.toml` or `.theme`, or has no extension, as Ghostty's own themes do. Hidden files are skipped.
 
 Schemes that an earlier version saved in `schemes.json` are still listed. A theme file with the same name takes their place.
 

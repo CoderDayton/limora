@@ -36,6 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh 
 curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh -s -- --core
 ```
 
+It also takes `--version VERSION`, `--prefix DIR` (an absolute path) and `--uninstall`, which leaves your sessions and settings. It needs `curl`, `tar` and `sha256sum`, and the app needs `libxkbcommon-x11`.
+
 Flatpak, updated with your other Flatpaks:
 
 ```sh
@@ -49,7 +51,7 @@ nix run github:CoderDayton/limora -- .
 nix profile install github:CoderDayton/limora#limora-core   # only lc
 ```
 
-The [releases page](https://github.com/CoderDayton/limora/releases) has deb, rpm and pacman packages, as `limora` (the app with `lc`) and `limora-core` (only `lc`), plus an AppImage, a Flatpak file, tarballs and `SHA256SUMS`. The packages conflict with mono, which also installs `/usr/bin/lc`. In the AppImage and the Flatpak, `lc` is the first argument: `flatpak run io.github.CoderDayton.limora lc ls`.
+The [releases page](https://github.com/CoderDayton/limora/releases) has deb, rpm and pacman packages, as `limora` (the app with `lc`) and `limora-core` (only `lc`), plus an AppImage, a Flatpak file, tarballs and `SHA256SUMS`. The packages conflict with mono, which also installs `/usr/bin/lc`. In the AppImage and the Flatpak, `lc` is the first argument: `flatpak run io.github.CoderDayton.limora lc ls`. Without arguments, both open your home folder.
 
 ## Build
 
@@ -64,7 +66,13 @@ cargo build --locked -p limora-core   # core and CLI only
 cargo run -p limora-core --bin lc -- --help
 ```
 
-The desktop build needs GPUI's Linux system libraries (see Zed's Linux build documentation). The lockfile pins the Ghostty snapshot implementation; session stores record its source commit and the adapter version, and incompatible codecs are rejected instead of opened with unverified semantics.
+The desktop build needs GPUI's system libraries. On Debian and Ubuntu:
+
+```sh
+sudo apt-get install build-essential cmake curl git pkg-config libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+```
+
+The lockfile pins the Ghostty snapshot implementation; session stores record its source commit and the adapter version, and incompatible codecs are rejected instead of opened with unverified semantics.
 
 At run time the window uses `git`, and `curl` for pull requests, plan usage, update checks and language tool downloads.
 
@@ -72,7 +80,7 @@ The window starts `lc` itself, so keep it next to `limora` or on `PATH`. Run fro
 
 ## Usage
 
-Open a folder in the window. It becomes a space and shows the shell last used there, or a new `$SHELL`:
+Open a folder in the window. It becomes a space and shows the session last used there, another one running in it, or a new `$SHELL`:
 
 ```sh
 limora .
@@ -93,7 +101,7 @@ Press Ctrl-] to detach; the shell keeps running.
 | --- | --- |
 | `limora FOLDER` | Save the folder as a space and open the window (the only `limora` command) |
 | `lc serve`, `stop`, `restart`, `status` | Run the core in the foreground, stop it (sessions keep running), restart it in the background, check on it |
-| `lc ls`, `new [DIR] [-- CMD]`, `attach` | List sessions, start one in a folder, take one over (`--json` observes) |
+| `lc ls`, `new [DIR] [-- CMD]`, `attach` | List sessions, start one in a folder, use one in this terminal (`--json` observes) |
 | `lc read`, `send`, `receipt`, `resize`, `end`, `info` | Print a session's text, type into it, check a send, resize it, end it, inspect it |
 | `lc spaces` | The window's spaces and their live sessions |
 | `lc recording show\|verify\|checkpoint\|compact\|...` | Inspect or repair a recording file |
@@ -109,7 +117,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You scroll pagers such as `less` or `man` with the wheel | Another terminal for now | Alternate-scroll mode is not supported, so the wheel does nothing in a full-screen program that does not ask for mouse reports |
 | You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
-| You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 519 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
+| You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 507 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
 ## Contributing
 
