@@ -59,7 +59,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Keyboard shortcuts.** 18 for tabs, panes, panels and zoom, each of which can be rebound. [Desktop](desktop.md#keyboard-shortcuts)
 - **Settings.** Fonts, density, corners, cursor, scrolling, pane sizes, shortcuts and more, applied at once and saved as JSON. [Desktop](desktop.md#settings)
 - **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)
-- **Limits.** Tested on Linux only, on native Wayland (KDE Plasma) and X11 (XWayland); alternate-scroll mode is not supported. [Desktop](desktop.md#platform-notes)
+- **Limits.** Tested on Linux only, on native Wayland (KDE Plasma) and X11 (XWayland). [Desktop](desktop.md#platform-notes)
 
 ## The CLI and the core
 

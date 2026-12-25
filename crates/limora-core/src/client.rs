@@ -95,6 +95,8 @@ pub struct View {
     pub title: Option<String>,
     pub directory: Option<PathBuf>,
     pub mouse_tracking: bool,
+    /// The wheel stands for the arrow keys.
+    pub alternate_scroll: bool,
     /// Whether the view can scroll up, and down.
     pub scroll: (bool, bool),
     pub scrollbar: Option<ghostty_vt::terminal::Scrollbar>,
@@ -124,6 +126,7 @@ impl Default for View {
             title: None,
             directory: None,
             mouse_tracking: false,
+            alternate_scroll: false,
             scroll: (false, false),
             scrollbar: None,
             lean: 0.,
@@ -502,6 +505,8 @@ impl Mirror {
             title: engine.and_then(Engine::title),
             directory: engine.and_then(Engine::reported_directory),
             mouse_tracking: engine.is_some_and(|engine| engine.mouse_tracking().unwrap_or(false)),
+            alternate_scroll: engine
+                .is_some_and(|engine| engine.alternate_scroll().unwrap_or(false)),
             scroll: engine.map_or((false, false), |engine| {
                 (
                     engine.can_scroll(-1),

@@ -506,6 +506,14 @@ impl Engine {
     pub fn mouse_tracking(&self) -> Result<bool> {
         Ok(self.terminal.is_mouse_tracking()?)
     }
+    /// Whether the wheel stands for the arrow keys: a full-screen program
+    /// that takes no mouse and left alternate scroll (mode 1007) on.
+    pub fn alternate_scroll(&self) -> Result<bool> {
+        use ghostty_vt::{screen::Screen, terminal::Mode};
+        Ok(self.terminal.active_screen()? == Screen::Alternate
+            && self.terminal.mode(Mode::ALT_SCROLL)?
+            && !self.mouse_tracking()?)
+    }
     pub fn encode_mouse(
         &self,
         encoder: &mut ghostty_vt::mouse::Encoder,
@@ -846,6 +854,23 @@ mod tests {
         assert_eq!(text(&surface.capture(&engine)?.cells[0]), "three");
         engine.scroll_view(-10);
         assert!(surface.capture_above(&mut engine)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_wheel_is_arrow_keys_only_in_a_full_screen_program_without_the_mouse() -> Result<()> {
+        let mut engine = Engine::new(Size::new(20, 4)?)?;
+        let mut after = |bytes: &[u8]| -> Result<bool> {
+            engine.apply(&Event::Output(bytes.to_vec()))?;
+            engine.alternate_scroll()
+        };
+        assert!(!after(b"shell")?);
+        assert!(after(b"\x1b[?1049h")?);
+        assert!(!after(b"\x1b[?1000h")?);
+        assert!(after(b"\x1b[?1000l")?);
+        assert!(!after(b"\x1b[?1007l")?);
+        assert!(after(b"\x1b[?1007h")?);
+        assert!(!after(b"\x1b[?1049l")?);
         Ok(())
     }
 

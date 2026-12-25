@@ -721,6 +721,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         "Scrollback moves by pixels instead of whole lines.",
                         true,
                     ),
+                    toggle(
+                        "terminal.alternate_scroll",
+                        "Wheel in full-screen programs",
+                        "Sends arrow keys: scrolls less and man, moves the cursor in nano.",
+                        true,
+                    ),
                     choice(
                         "terminal.scrollbar",
                         "Scrollbar",

@@ -117,6 +117,8 @@ pub(super) struct TerminalFont {
     pub scroll_fast: f32,
     /// Scrollback moves by pixels rather than whole rows.
     pub smooth_scroll: bool,
+    /// The wheel sends arrow keys to full-screen programs without the mouse.
+    pub alternate_scroll: bool,
     pub copy_on_select: bool,
     pub right_click_paste: bool,
     pub mouse_capture: bool,
@@ -408,6 +410,7 @@ impl Settings {
             scroll_speed: self.number("terminal.scroll_speed", 1.),
             scroll_fast: self.number("terminal.scroll_fast", 5.),
             smooth_scroll: self.flag("terminal.smooth_scroll"),
+            alternate_scroll: self.flag("terminal.alternate_scroll"),
             copy_on_select: self.flag("terminal.copy_on_select"),
             right_click_paste: self.flag("terminal.right_click_paste"),
             mouse_capture: self.flag("terminal.mouse_capture"),

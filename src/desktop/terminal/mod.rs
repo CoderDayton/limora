@@ -721,6 +721,11 @@ impl TerminalView {
         self.text.mouse_capture && self.client.connected() && self.client.view().mouse_tracking
     }
 
+    /// Whether the wheel sends arrow keys, for pagers such as `less`.
+    fn wheel_arrows(&self) -> bool {
+        self.text.alternate_scroll && self.client.connected() && self.client.view().alternate_scroll
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         cx.emit(PaneCommand::Activate);
@@ -844,7 +849,8 @@ impl TerminalView {
         }
         let dy = f32::from(event.delta.pixel_delta(px(self.line_height)).y);
         let (up, down) = self.client.view().scroll;
-        let takes = dy != 0. && (self.tracking() || if dy < 0. { down } else { up });
+        let arrows = self.wheel_arrows();
+        let takes = dy != 0. && (arrows || self.tracking() || if dy < 0. { down } else { up });
         if !takes {
             return;
         }
@@ -861,7 +867,7 @@ impl TerminalView {
             }
             delta => f32::from(delta.pixel_delta(px(self.line_height)).y) / self.line_height,
         };
-        if self.text.smooth_scroll && !self.tracking() {
+        if self.text.smooth_scroll && !arrows && !self.tracking() {
             let notch = matches!(event.delta, gpui::ScrollDelta::Lines(_));
             self.glide_by(-moved, notch, window, cx);
             return;
@@ -887,6 +893,8 @@ impl TerminalView {
             );
             let times = rows.unsigned_abs().min(12);
             self.send_with(move |mirror| report.encode(mirror, times), cx);
+        } else if arrows {
+            self.send_with(move |mirror| input::arrow_keys(mirror, rows), cx);
         } else {
             self.scroll_view(rows);
             cx.notify();

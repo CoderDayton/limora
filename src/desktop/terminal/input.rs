@@ -2,6 +2,20 @@ use super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::ops::Range;
 
+/// Up or Down once per row; empty when the program has just left the full
+/// screen, so none reach the shell.
+pub(super) fn arrow_keys(mirror: &Mirror, rows: isize) -> Result<Vec<u8>> {
+    let Some(engine) = mirror.engine() else {
+        return Ok(Vec::new());
+    };
+    if !engine.alternate_scroll()? {
+        return Ok(Vec::new());
+    }
+    let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
+    let key = presentation::encode_key(engine, KeyEvent::new(code, KeyModifiers::NONE))?;
+    Ok(key.repeat(rows.unsigned_abs()))
+}
+
 impl TerminalView {
     pub(crate) fn key_down(
         &mut self,

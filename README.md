@@ -116,7 +116,6 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You need a service kept up at all times | A process supervisor such as systemd | A listed command runs again after a reboot or a worker crash, from its start and once the core runs; one that exits on its own is not restarted |
 | You need power-loss safety proven by test | A system tested by cutting its power | What Limora has shown or confirmed is synced to disk first, but that is [argued from the code](docs/design.md#when-the-power-fails), not tested, and needs a drive that honours `fsync` |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
-| You scroll pagers such as `less` or `man` with the wheel | Another terminal for now | Alternate-scroll mode is not supported, so the wheel does nothing in a full-screen program that does not ask for mouse reports |
 | You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
 | You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 507 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
