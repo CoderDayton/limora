@@ -540,6 +540,8 @@ impl Shell {
         for pane in tab_mates {
             shell.mount(&pane, window, cx);
         }
+        // Each new view takes the keyboard.
+        shell.focus_pane(window, cx);
         shell.listen(window, cx);
         shell.listen_for_changes(cx);
         shell.listen_for_themes(window, cx);
