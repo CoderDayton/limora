@@ -298,12 +298,7 @@ impl Shell {
             .pl(zpx(20.))
             .pr(zpx(space::S12))
             .gap(zpx(space::S12))
-            .child(
-                img(program_icons::logo())
-                    .w(zpx(41.4))
-                    .h(zpx(30.6))
-                    .flex_none(),
-            )
+            .child(img(program_icons::logo()).size(zpx(24.)).flex_none())
             .child(drag_region(
                 div()
                     .flex_1()

@@ -48,7 +48,7 @@ const PALE: [&str; 4] = ["#E6E6EA", "#EEEEEE", "#DCDCE2", "#C0C1C8"];
 /// The icon for anything not listed: other shells and programs.
 const TERMINAL: &[u8] = icon!("terminal.svg");
 
-/// Limora's own logo: the lemur alone, on a transparent background.
+/// Limora's own logo: the lemur on its off-white tile.
 pub(crate) fn logo() -> Arc<Image> {
     static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
     LOGO.get_or_init(|| {
