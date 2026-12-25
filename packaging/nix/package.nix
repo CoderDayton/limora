@@ -79,9 +79,9 @@ rustPackages_1_100.rustPlatform.buildRustPackage {
   dontUseZigInstall = true;
 
   env.GHOSTTY_RELEASE_DIR = ghostty;
-  # nixpkgs asks aws-lc-sys for a system library; build the one it ships.
+  # nixpkgs asks these crates for system libraries; build the ones they ship.
   preBuild = ''
-    unset AWS_LC_SYS_USE_SYSTEM
+    unset AWS_LC_SYS_USE_SYSTEM LIBSQLITE3_SYS_USE_PKG_CONFIG
     export ZIG_GLOBAL_CACHE_DIR=$(mktemp -d)
   '';
 
