@@ -112,7 +112,7 @@ pub(super) struct TerminalFont {
     /// An unfocused pane's block cursor is an outline; a focused one is solid.
     pub hollow: bool,
     pub blink: bool,
-    /// Rows per wheel notch, and with Alt held.
+    /// Times the 3 rows GPUI reports per wheel notch, and with Alt held.
     pub scroll_speed: f32,
     pub scroll_fast: f32,
     /// Scrollback moves by pixels rather than whole rows.

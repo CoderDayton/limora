@@ -698,7 +698,7 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     slider(
                         "terminal.scroll_speed",
                         "Wheel speed",
-                        "Rows per notch.",
+                        "Each step adds 3 rows per notch.",
                         1.,
                         1.,
                         10.,
