@@ -72,8 +72,8 @@ pub fn connect(root: &Path, request: Request) -> Result<UnixStream> {
 fn open(root: &Path, request: Request, timeout: Option<Duration>) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(root.join(CORE_SOCKET))
         .context("connect to the core (start it with `lc restart`)")?;
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
+    protocol::time_limit(stream.set_read_timeout(timeout))?;
+    protocol::time_limit(stream.set_write_timeout(timeout))?;
     wire::write(
         &mut stream,
         &Envelope {

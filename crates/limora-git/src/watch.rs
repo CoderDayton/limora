@@ -416,8 +416,10 @@ impl Places {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 struct Quiet(RecommendedWatcher);
 
+#[cfg(not(target_os = "macos"))]
 impl Watcher for Quiet {
     fn new<F: EventHandler>(mut handler: F, config: notify::Config) -> notify::Result<Self> {
         let quiet = move |event: notify::Result<Event>| {
@@ -434,6 +436,89 @@ impl Watcher for Quiet {
 
     fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
         self.0.unwatch(path)
+    }
+
+    fn kind() -> WatcherKind {
+        RecommendedWatcher::kind()
+    }
+}
+
+/// FSEvents restarts its stream for every folder added and allows few of
+/// them, so one recursive watch covers a tree and events from folders nobody
+/// asked for are dropped here.
+#[cfg(target_os = "macos")]
+struct Quiet {
+    system: RecommendedWatcher,
+    trees: HashSet<PathBuf>,
+    wanted: Arc<Mutex<Wanted>>,
+}
+
+#[cfg(target_os = "macos")]
+type Wanted = std::collections::HashMap<PathBuf, RecursiveMode>;
+
+#[cfg(target_os = "macos")]
+fn asked_for(wanted: &Wanted, path: &Path) -> bool {
+    path.ancestors().enumerate().any(|(up, dir)| {
+        wanted
+            .get(dir)
+            .is_some_and(|mode| up < 2 || *mode == RecursiveMode::Recursive)
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl Quiet {
+    // Never held while the stream restarts: that waits for the handler.
+    fn wanted(&self) -> MutexGuard<'_, Wanted> {
+        self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Watcher for Quiet {
+    fn new<F: EventHandler>(mut handler: F, config: notify::Config) -> notify::Result<Self> {
+        let wanted = Arc::new(Mutex::new(Wanted::new()));
+        let asked = wanted.clone();
+        let quiet = move |mut event: notify::Result<Event>| {
+            if let Ok(event) = &mut event
+                && !event.need_rescan()
+            {
+                if event.kind.is_access() {
+                    return;
+                }
+                let wanted = asked.lock().unwrap_or_else(PoisonError::into_inner);
+                event.paths.retain(|path| asked_for(&wanted, path));
+                if event.paths.is_empty() {
+                    return;
+                }
+            }
+            handler.handle_event(event);
+        };
+        Ok(Quiet {
+            system: RecommendedWatcher::new(quiet, config)?,
+            trees: HashSet::new(),
+            wanted,
+        })
+    }
+
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        self.wanted().insert(path.to_owned(), mode);
+        if path.ancestors().any(|dir| self.trees.contains(dir)) {
+            return Ok(());
+        }
+        if let Err(error) = self.system.watch(path, RecursiveMode::Recursive) {
+            self.wanted().remove(path);
+            return Err(error);
+        }
+        self.trees.insert(path.to_owned());
+        Ok(())
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.wanted().remove(path);
+        if self.trees.remove(path) {
+            self.system.unwatch(path)?;
+        }
+        Ok(())
     }
 
     fn kind() -> WatcherKind {

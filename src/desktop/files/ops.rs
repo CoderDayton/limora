@@ -232,6 +232,8 @@ mod tests {
         assert!(rename(&upper, "c.txt").expect("plain").ends_with("c.txt"));
     }
 
+    // A Mac's disk takes both names for one file.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn rename_never_overwrites_a_different_file_that_differs_only_in_case() {
         let root = dir();

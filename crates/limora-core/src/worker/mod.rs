@@ -1470,11 +1470,9 @@ fn spawn_control(
                     .spawn(move || {
                         let _slot = slot;
                         let mut stream = stream;
-                        let result = stream
-                            .set_read_timeout(Some(Duration::from_millis(250)))
-                            .and_then(|()| {
-                                stream.set_write_timeout(Some(Duration::from_millis(250)))
-                            })
+                        let limit = Some(Duration::from_millis(250));
+                        let result = protocol::time_limit(stream.set_read_timeout(limit))
+                            .and_then(|()| protocol::time_limit(stream.set_write_timeout(limit)))
                             .map_err(anyhow::Error::from)
                             .and_then(|()| relay(&mut stream, &jobs, &wake));
                         // Disconnecting or malformed clients must not end a session.

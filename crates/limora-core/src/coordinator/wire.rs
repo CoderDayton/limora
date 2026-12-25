@@ -11,7 +11,7 @@ use crate::limits::limits;
 use crate::storage::JournalEvent;
 use crate::terminal::Size;
 use crate::terminal::marks::Mark;
-use crate::worker::protocol::Request as WorkerRequest;
+use crate::worker::protocol::{Request as WorkerRequest, time_limit};
 
 pub const VERSION: u16 = 1;
 
@@ -295,12 +295,11 @@ fn read_body(stream: &mut UnixStream, request: bool, timeout: Duration) -> Resul
 
 fn read_before(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant) -> Result<()> {
     while !bytes.is_empty() {
-        stream.set_read_timeout(Some(
-            deadline
-                .checked_duration_since(Instant::now())
-                .context("coordinator read deadline")?
-                .max(Duration::from_millis(1)),
-        ))?;
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .context("coordinator read deadline")?
+            .max(Duration::from_millis(1));
+        time_limit(stream.set_read_timeout(Some(left)))?;
         match stream.read(bytes) {
             Ok(0) => bail!("coordinator disconnected"),
             Ok(count) => bytes = &mut bytes[count..],
@@ -313,12 +312,11 @@ fn read_before(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant)
 
 fn write_before(stream: &mut UnixStream, mut bytes: &[u8], deadline: Instant) -> Result<()> {
     while !bytes.is_empty() {
-        stream.set_write_timeout(Some(
-            deadline
-                .checked_duration_since(Instant::now())
-                .context("coordinator write deadline")?
-                .max(Duration::from_millis(1)),
-        ))?;
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .context("coordinator write deadline")?
+            .max(Duration::from_millis(1));
+        time_limit(stream.set_write_timeout(Some(left)))?;
         match stream.write(bytes) {
             Ok(0) => bail!("coordinator stream closed"),
             Ok(count) => bytes = &bytes[count..],

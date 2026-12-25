@@ -98,6 +98,8 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
         return Ok(());
     }
     logger::init(&settings::load().text("advanced.log_level"));
+    #[cfg(target_os = "macos")]
+    platform::raise_open_files();
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
