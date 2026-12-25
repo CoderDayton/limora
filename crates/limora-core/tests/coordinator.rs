@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
@@ -357,9 +359,7 @@ fn a_burst_under_small_queue_limits_reaches_every_viewer_complete_and_in_order()
                 scope.spawn(move || -> Result<()> {
                     let (mut bytes, mut last) = (Vec::new(), None);
                     let deadline = Instant::now() + Duration::from_secs(60);
-                    // A snapshot taken before the prompt commits streams it too.
-                    while bytes.strip_prefix(b"ready\r\n").unwrap_or(&bytes).len() < expected.len()
-                    {
+                    while !bytes.ends_with(b"END-MARK\r\n") {
                         ensure!(Instant::now() < deadline, "burst did not arrive");
                         if let Packet::Event { event } = wire::read::<Packet>(&mut stream, false)? {
                             if let Some(last) = last {
@@ -371,9 +371,9 @@ fn a_burst_under_small_queue_limits_reaches_every_viewer_complete_and_in_order()
                             }
                         }
                     }
+                    // A snapshot taken before the prompt commits streams it too.
                     let body = bytes.strip_prefix(b"ready\r\n").unwrap_or(&bytes);
-                    ensure!(body == expected.as_bytes(), "output differs");
-                    Ok(())
+                    common::same_output(body, expected.as_bytes())
                 })
             })
             .collect();
@@ -1525,32 +1525,37 @@ fn lc_shell(root: &Path, bin: &Path, shell: &Path, args: &[&str]) -> Result<Valu
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+#[cfg(target_os = "linux")]
+fn pids() -> Result<Vec<i32>> {
+    let entries = std::fs::read_dir("/proc")?;
+    Ok(entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect())
+}
+
+/// Every number macOS gives a process.
+#[cfg(target_os = "macos")]
+fn pids() -> Result<std::ops::Range<i32>> {
+    Ok(1..100_000)
+}
+
 /// What a reboot does to a session: its worker and every process in its
 /// terminal die at once, with no chance to record an exit.
 fn kill_session(directory: &Path) -> Result<()> {
     let info = limora_core::worker::status(directory)?;
     let process = &info["process"];
     let worker = process["worker_pid"].as_i64().context("worker pid")? as i32;
-    let leader = process["child_pid"].as_i64().context("child pid")?;
+    let leader = process["child_pid"].as_i64().context("child pid")? as i32;
+    let leader = nix::unistd::Pid::from_raw(leader);
     // The worker first, so it never sees its program end.
     nix::sys::signal::kill(
         nix::unistd::Pid::from_raw(worker),
         nix::sys::signal::Signal::SIGKILL,
     )?;
-    for entry in std::fs::read_dir("/proc")? {
-        let Ok(pid) = entry?.file_name().to_string_lossy().parse::<i32>() else {
-            continue;
-        };
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            continue;
-        };
-        let session: Option<i64> =
-            limora_core::agents::stat_field(&stat, 3).and_then(|field| field.parse().ok());
-        if session == Some(leader) {
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
+    for pid in pids()? {
+        let pid = nix::unistd::Pid::from_raw(pid);
+        if nix::unistd::getsid(Some(pid)).is_ok_and(|session| session == leader) {
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
         }
     }
     wait(|| Ok(protocol::request(directory, WorkerRequest::Status).is_err()))
@@ -1983,6 +1988,7 @@ fn only_listed_commands_run_again_after_a_reboot_or_a_crash() -> Result<()> {
 /// Tests run debug builds, which leave the control groups alone: what is
 /// checked here is whose limit is kept where, and that a pane says when its
 /// limit is not in force.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_session_starts_with_the_default_limit_and_a_revived_one_keeps_its_own() -> Result<()> {
     let root = LcRoot::new()?;
