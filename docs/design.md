@@ -22,7 +22,7 @@ Each session is a detached Unix PTY worker started in its own OS session. The wo
 
 A worker whose `session.db` is deleted ends its program, as `end` does, and exits within a second: with the recording gone, nothing can attach to the session, read its history or revive it. The worker checks the link count of the recording it holds open, so moving the folder or trashing it, which keeps the file, leaves the session running.
 
-A release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and each worker moves into one of its own, `limora-session-<pid>.scope` (the worker's pid), before it starts the program. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. A scope per session also matters under memory pressure: systemd-oomd ends a whole unit, so it ends only the session using the memory instead of all of them. Moving costs about 5 ms when a session starts. Without a systemd user bus the core and its workers stay where they started. Debug builds stay put, so a test run keeps its own limits.
+On Linux, a release core moves itself into its own systemd user scope, `limora-core-<pid>.scope`, when it starts, and each worker moves into one of its own, `limora-session-<pid>.scope` (the worker's pid), before it starts the program. Without this the core and every session would sit in the unit of whatever started the core (a terminal app, the window), counted in that unit's memory and ended if it is killed. A scope per session also matters under memory pressure: systemd-oomd ends a whole unit, so it ends only the session using the memory instead of all of them. Moving costs about 5 ms when a session starts. Without a systemd user bus the core and its workers stay where they started. Debug builds stay put, so a test run keeps its own limits.
 
 A session's scope is delegated to its worker, which splits it into two control groups: `worker` for itself and `programs` for the shell and everything started from it. A [session limit](cli.md#session-limits) is set on `programs` only (`memory.max` with `memory.swap.max` at 0, and `cpu.max`), so a program that runs out of memory cannot take the worker, and with it the recording, along. The shell is started inside `programs`, so the limit holds from its first instruction and for every process it starts itself. The worker reads the group's `oom_kill` count to say in the terminal that a program was stopped.
 
@@ -142,7 +142,7 @@ The cost is about 1 ms for each small save and 0.5 ms for each new session, meas
 - Worker survival is tested across launcher exit. A worker's death or a reboot preserves committed history, not the running program; a revive then starts a shell and resumes a known agent's conversation or runs a listed command again from its start, and nothing else. Revival is tested with a stand-in agent and checked by hand against Claude Code, Codex, OpenCode and omp.
 - Forced-termination tests establish process-crash behavior. Safety against power loss is [argued](#when-the-power-fails), not tested, and needs a drive that honours `fsync`.
 - Recovery is tested for the listed fixtures. Full graphics, glyph and terminal feature compatibility remains to be established before a release claim.
-- Linux is the tested platform.
+- Linux is the platform it is used on. On Apple Silicon Macs only the automated tests have run.
 
 ## Out of scope
 

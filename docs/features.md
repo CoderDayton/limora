@@ -11,7 +11,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 ## Sessions
 
 - **Terminals outlive the window.** Each session is a detached PTY worker that records with no viewer attached. Closing the window, killing the coordinator or losing a client leaves the shell running. [Design](design.md#workers-own-the-shells)
-- **One unit per session.** A release worker runs in its own systemd user scope, so systemd-oomd under memory pressure ends only the session using the memory; the other sessions and the core keep running. [Design](design.md#workers-own-the-shells)
+- **One unit per session.** On Linux, a release worker runs in its own systemd user scope, so systemd-oomd under memory pressure ends only the session using the memory; the other sessions and the core keep running. [Design](design.md#workers-own-the-shells)
 - **Memory and CPU limits.** None until you set one: a default for new sessions, and one per session that can change while it runs. At the memory limit the program is stopped and the pane says so; the shell and its history stay. [CLI](cli.md#session-limits)
 - **Deleting a folder ends its session.** Within a second its worker ends the program and exits; moving the folder or trashing it keeps the session running. [CLI](cli.md#session-behavior)
 - **Reattach where you left off.** An attachment restores a binary snapshot, then the committed journal after its last applied event. [Design](design.md#snapshots-pin-the-engine)
@@ -61,7 +61,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Keyboard shortcuts.** 18 for tabs, panes, panels and zoom, each of which can be rebound. [Desktop](desktop.md#keyboard-shortcuts)
 - **Settings.** Fonts, density, corners, cursor, scrolling, pane sizes, shortcuts and more, applied at once and saved as JSON. [Desktop](desktop.md#settings)
 - **Fonts built in.** Geist, JetBrains Mono and Symbols Nerd Font ship in the app; nothing needs installing. [Desktop](desktop.md#the-terminal)
-- **Limits.** Tested on Linux only, on native Wayland (KDE Plasma) and X11 (XWayland). [Desktop](desktop.md#platform-notes)
+- **Platforms.** Linux, on native Wayland (tested on KDE Plasma) and X11 (XWayland), and Apple Silicon Macs, where only the automated tests have run. On a Mac the shortcuts use Cmd. [Desktop](desktop.md#platform-notes)
 
 ## The CLI and the core
 

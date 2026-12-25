@@ -10,7 +10,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
-The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits.
+The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status. It runs on Linux, on native Wayland (tested on KDE Plasma) and under X11 (XWayland), and on Apple Silicon Macs, where the automated tests pass but nobody has used it by hand yet. It is early software with prototype resource limits.
 
 ```
 shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
@@ -29,14 +29,16 @@ Everything else, with its limits, is in [Features](docs/features.md); the full b
 
 ## Install
 
-For x86-64 Linux with glibc 2.35 or newer. The script installs into `~/.local` without root; `--core` installs only `lc`, which is statically linked and runs on any x86-64 Linux:
+For x86-64 Linux with glibc 2.35 or newer, and Apple Silicon Macs with macOS 14 or newer. The script installs without root, into `~/.local` on Linux and `~/Applications` on a Mac; `--core` installs only `lc`, which on Linux is statically linked and runs on any x86-64 system:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/CoderDayton/limora/main/install.sh | sh -s -- --core
 ```
 
-It also takes `--version VERSION`, `--prefix DIR` (an absolute path) and `--uninstall`, which leaves your sessions and settings. It needs `curl`, `tar` and `sha256sum`, and the app needs `libxkbcommon-x11`.
+It also takes `--version VERSION`, `--prefix DIR` (an absolute path) and `--uninstall`, which leaves your sessions and settings. On Linux it needs `curl`, `tar` and `sha256sum`, and the app needs `libxkbcommon-x11`. On a Mac it links `limora` and `lc` into `~/.local/bin`.
+
+On a Mac you can also download the `.dmg` from the [releases page](https://github.com/CoderDayton/limora/releases) and drag Limora to Applications. It is not signed with an Apple account, so macOS refuses the first start: open it once, then choose **Open Anyway** in System Settings → Privacy & Security. The script's copy opens straight away. `lc` is inside the app, in `Limora.app/Contents/MacOS`.
 
 Flatpak, updated with your other Flatpaks:
 
@@ -51,7 +53,7 @@ nix run github:CoderDayton/limora -- .
 nix profile install github:CoderDayton/limora#limora-core   # only lc
 ```
 
-The [releases page](https://github.com/CoderDayton/limora/releases) has deb, rpm and pacman packages, as `limora` (the app with `lc`) and `limora-core` (only `lc`), plus an AppImage, a Flatpak file, tarballs and `SHA256SUMS`. The packages conflict with mono, which also installs `/usr/bin/lc`. In the AppImage and the Flatpak, `lc` is the first argument: `flatpak run io.github.CoderDayton.limora lc ls`. Without arguments, both open your home folder.
+The [releases page](https://github.com/CoderDayton/limora/releases) has deb, rpm and pacman packages, as `limora` (the app with `lc`) and `limora-core` (only `lc`), plus an AppImage, a Flatpak file, the Mac `.dmg`, tarballs for Linux and macOS, and `SHA256SUMS`. The packages conflict with mono, which also installs `/usr/bin/lc`. In the AppImage and the Flatpak, `lc` is the first argument: `flatpak run io.github.CoderDayton.limora lc ls`. Without arguments, both open your home folder.
 
 ## Build
 
@@ -66,7 +68,7 @@ cargo build --locked -p limora-core   # core and CLI only
 cargo run -p limora-core --bin lc -- --help
 ```
 
-The desktop build needs GPUI's system libraries. On Debian and Ubuntu:
+On a Mac, the desktop build needs Xcode with its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). On Linux it needs GPUI's system libraries. On Debian and Ubuntu:
 
 ```sh
 sudo apt-get install build-essential cmake curl git pkg-config libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
@@ -112,7 +114,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 
 ## Contributing
 
-Results from platforms other than Linux, and from Wayland compositors other than KDE Plasma, are the most useful help.
+Results from Macs, and from Wayland compositors other than KDE Plasma, are the most useful help.
 
 ```sh
 cargo fmt --all -- --check

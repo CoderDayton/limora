@@ -1,6 +1,6 @@
 # Contributing
 
-Results and bug reports from platforms other than Linux, and runs of the desktop window on Wayland compositors other than KDE Plasma, are the most useful help right now.
+Results and bug reports from Macs, and runs of the desktop window on Wayland compositors other than KDE Plasma, are the most useful help right now.
 
 ## Checks
 
@@ -9,6 +9,8 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+On a Mac, run the tests as `TMPDIR=/tmp cargo test --workspace`: its own temporary folder makes the tests' socket paths too long.
 
 These cover the whole workspace, the desktop app included. To check the core without it:
 
@@ -58,7 +60,7 @@ The first build needs network access: the Ghostty binding downloads its pinned, 
 ## Releasing
 
 1. Set `version` in `Cargo.toml` and the two crates, update `Cargo.lock` with it (the builds use `--locked`), and merge it to `main`.
-2. Push the tag, `v` and that version, on a commit of `main`. `release.yml` runs the checks and builds every package. It installs the deb, rpm and pacman packages, the core tarball and `install.sh` in containers of their distributions and starts a session in each; the AppImage and the Flatpak are built but not run. Then it drafts a release.
+2. Push the tag, `v` and that version, on a commit of `main`. `release.yml` runs the checks and builds every package. It installs the deb, rpm and pacman packages, the core tarball and `install.sh` in containers of their distributions and starts a session in each, and does the same on a Mac with the core tarball, `install.sh` and the `.dmg`; the AppImage and the Flatpak are built but not run. Then it drafts a release.
 3. Publish the draft. `pages.yml` adds it to the signed Flatpak repo and the site on GitHub Pages; pre-releases (`v1.2.0-rc.1`) stay out of it.
 
 Running `release.yml` by hand builds and tests everything without drafting. The scripts are in `packaging/`. When `ghostty-vt` changes, update the Ghostty release files in `packaging/nix/package.nix` too.

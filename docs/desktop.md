@@ -43,9 +43,9 @@ The packages and `install.sh` add the launcher entry and the service. To keep th
 systemctl --user enable --now limora-core
 ```
 
-The AppImage and the Flatpak have no service; the window starts the core.
+The AppImage, the Flatpak and the Mac app have no service; the window starts the core.
 
-From a source checkout, install both by hand:
+From a source checkout on Linux, install both by hand:
 
 ```sh
 cargo install --locked --path crates/limora-core --path .
@@ -56,7 +56,7 @@ cp assets/limora.desktop ~/.local/share/applications/
 cp -r assets/icons/hicolor ~/.local/share/icons/
 ```
 
-The service stops only the core (`KillMode=process`), so shells keep running across restarts. The launcher opens your home folder. App icons for macOS (`.icns`) and Windows (`.ico`) are in `assets/icons/`.
+The service stops only the core (`KillMode=process`), so shells keep running across restarts. The launcher opens your home folder. On a Mac, `packaging/macos.sh` builds the app and its `.dmg`. An icon for Windows (`.ico`) is in `assets/icons/`.
 
 ## Layout
 
@@ -132,7 +132,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
   - **PRs**: the pull requests of the folder's GitHub repository (`upstream` when there is one, else `origin`). A card at the top is for the branch checked out: its pull request with checks, review and Merge…, or, with commits its base lacks, **Create pull request** (**Push and create** when the branch is not pushed yet). Below are the **Open**, **Merged** and **Closed** ones, the open ones grouped as **Needs your review**, **Yours** and **Others**, each with its lines, comments, review and checks. The search field matches number, title, author, branch and label. The first 50 load; **Load more** goes to 100. While it shows and Limora is in front, the list reloads every 90 seconds, or 30 while checks run. Right-click one for Open, Open on GitHub, Check out its branch, Copy link, Copy branch name and, where GitHub allows it, Merge…, Convert to draft or Mark as ready, Close… or Reopen.
 - A pull request opens in a tab, which splits and moves like any other and comes back after a restart. **Conversation** has whether it can merge, the description, comments, reviews and review threads (a resolved thread is folded; its file name opens the file at that line). **Files** is its whole diff, **Commits** opens each commit's diff, and **Checks** lists up to 100 checks and can run the failed ones again. What is left out of the comments, commits or checks is counted, with a note that it is on GitHub. The buttons on top check out its branch, merge it (merge commit, squash or rebase, as the repository allows), merge it once ready, or update its branch. At the bottom, **Write a comment** and **Review** open a box that sends a comment, an approval or a request for changes, each with its own button; Ctrl+Enter always sends a comment. Reply and Resolve are in each thread.
 - Pull requests need a GitHub login: `GH_TOKEN` or `GITHUB_TOKEN`, else the login of GitHub's `gh` command, else a token pasted in the PRs tab or the Clone from URL dialog, which is kept in the system keyring. The whole app shares it. `gh` itself is not needed. Requests go through `curl`.
-- Right-click a row in Files for **New file**, **New folder**, **Copy path**, **Copy relative path**, **Duplicate**, **Open**, **Open containing folder**, **Rename** and **Move to trash…**; right-click empty space for the folder itself. New entries and renames are typed in place (Enter keeps, Escape cancels); a new file opens in a tab. Renaming or dragging a file or folder that has tabs open saves their edits first, then the tabs follow it to the new path; if a save fails, nothing moves. Nothing is overwritten: a taken name is refused and the reason shows above the list. Duplicates are named `name copy.ext`, then `name copy 2.ext`. Trash goes through `gio trash`, so it can be restored; tabs open on what was trashed are saved first, then closed.
+- Right-click a row in Files for **New file**, **New folder**, **Copy path**, **Copy relative path**, **Duplicate**, **Open**, **Open containing folder**, **Rename** and **Move to trash…**; right-click empty space for the folder itself. New entries and renames are typed in place (Enter keeps, Escape cancels); a new file opens in a tab. Renaming or dragging a file or folder that has tabs open saves their edits first, then the tabs follow it to the new path; if a save fails, nothing moves. Nothing is overwritten: a taken name is refused and the reason shows above the list. Duplicates are named `name copy.ext`, then `name copy 2.ext`. Trash goes through `gio trash` (`/usr/bin/trash` on a Mac), so it can be restored; tabs open on what was trashed are saved first, then closed.
 - Drag a row onto a folder in Files to move it there, onto a file to move it beside that file, or onto empty space to move it to the top folder. A folder cannot go inside itself, and a move between drives is refused.
 - Drag a file from Files onto the tab strip to open it as a new tab where it lands; a row from Changes or a commit opens its diff, a pull request opens its tab, and a folder opens a terminal in it. A file already open is focused instead. Dropped anywhere on a terminal, the path is typed, or a commit's short id, or a pull request's address. **Settings → Editor → Open files and diffs as** picks a new tab (the default) or a split beside the focused pane; a split with no room left opens a tab.
 - **Settings → Editor → Open files in** set to Editor command opens files clicked in Files or in a terminal with your own editor instead. **Editor command** (default `$EDITOR {file}`) is the command; `{file}`, `{line}` and `{column}` are filled in, and a command without `{file}` gets the path last. Images still open in Limora, and with no editor set the file opens in its default app.
@@ -152,7 +152,7 @@ Each tab holds one or more panes, one session per pane. Every running session ge
 - Ctrl+Shift+I or Format Document in the right-click menu formats the file as one undo step, replacing only the span that changed. JavaScript, TypeScript, JSON, CSS, HTML, YAML, Markdown, Vue, Svelte and GraphQL go through Oxfmt (the project's own from `node_modules/.bin` when it has one, as formatting is asked for), with the nearest `.oxfmtrc.json` or `.oxfmtrc.jsonc` in the project; Python goes through Ruff, with its own config lookup; everything else through the language server. A formatter's error (a syntax error, say) shows above the file and leaves the text alone; the next edit clears it. `editor.formatter` in `settings.json` set to `"server"` sends every file to its language server instead. **Format on save** (off) formats before Ctrl+S saves, waiting at most 2 seconds; a slower format is dropped, the file is saved as it was, and the banner says so. Auto saves are never formatted.
 - **Use language servers** (on) gives errors, completion (as you type, or Ctrl+Space), hover and formatting, for Rust, Python, TypeScript and JavaScript, Go, C and C++, Lua, shell, JSON, CSS, HTML, TOML, YAML, Zig and Nix. Each language has servers in order of preference, and a file gets the first one that is installed or can be downloaded. A server is looked for on PATH, then in `$XDG_DATA_HOME/limora/language-servers/bin`, then among Limora's downloads; a rustup `rust-analyzer` whose component is missing is skipped. Programs in a project's `node_modules` never start as servers, so opening a file never runs the project's own code. A server starts when the first file of its language opens and is shared by every file of that project; one that supports several workspace folders serves every project. It runs at nice 10 so indexing never slows typing, and stops two minutes after its last file closes, so reopening a file does not index again. Files over 4 MB get no language server. Turning the setting off or on applies to open files at once.
 - **Settings → Editor → Language tools** lists what each language uses: rust-analyzer for Rust, TypeScript 7 (`tsc --lsp`, no Node needed) for JavaScript and TypeScript, Pyrefly for Python, Ruff for Python formatting and Oxfmt for web files. Each row says whether your own install is used (with its path), Limora's download (version and size, with **Remove**; a file open in it fetches it again, or falls back to what else is installed), or neither yet; the foot shows the space downloads take and **Show folder**. The list is worked out each time Settings opens.
-- **Download missing tools** (on) fetches one of those the first time a file needs it and nothing it stands in for is installed. Each is a pinned version, from GitHub releases or npm, checked against its SHA-256 before it is unpacked into `$XDG_DATA_HOME/limora/language-servers/<name>/<version>`; a new Limora version that pins a newer one removes the old. The status bar shows **installing** meanwhile, and a failed download shows **failed** with the reason; Restart in its menu tries again. The menu's **Source** says where a server came from: Limora's download or the system. With the setting off, copies already downloaded are still used. Downloads need `curl` and an x86-64 or ARM64 glibc system.
+- **Download missing tools** (on) fetches one of those the first time a file needs it and nothing it stands in for is installed. Each is a pinned version, from GitHub releases or npm, checked against its SHA-256 before it is unpacked into `$XDG_DATA_HOME/limora/language-servers/<name>/<version>`; a new Limora version that pins a newer one removes the old. The status bar shows **installing** meanwhile, and a failed download shows **failed** with the reason; Restart in its menu tries again. The menu's **Source** says where a server came from: Limora's download or the system. With the setting off, copies already downloaded are still used. Downloads need `curl` and an x86-64 or ARM64 glibc system, or an Apple Silicon Mac.
 - A search in Files runs again when a searched file is added, removed or written, checked with the workspace refresh every 3 seconds while the sidebar is shown.
 - **The status bar** starts with the [agents](#agent-status), then shows the current directory (shortened to 32 characters; hover for the full path, click to copy it), the git state of the repository that directory is in, and any error. The git state shows the branch, then `⇡` commits to push and `⇣` to pull, `~` changed files with lines added and removed, a bold red `!` for conflicts and a box icon for stashes, each only when non-zero. Clicking the branch opens a menu above it: a filter, the current branch with what it tracks and its last commit, then the other local branches, most recently committed first, with the age of each one's last commit. A long list scrolls. Type to narrow it, ↑/↓ to pick, Enter or a click to switch, Esc to close. Switching works like `git switch`: changes come along unless they would be overwritten, and then nothing changes and the menu shows git's reason. Clicking the counts after the branch opens the changes menu: how many files changed and the lines added and removed, View all changes (the uncommitted diff) and Show in Changes panel, then Stage all (`git add --all` for the whole repository), Stash changes (new files included), Push when there are commits to push, and Discard all changes…. Discard asks first: tracked files go back to the last commit and new files are deleted unless **Keep new files** is on, in which case they stay, unstaged. Ignored files are never touched. A failed action leaves the menu open with git's message. Esc steps back from the confirmation, then closes the menu. With a file focused, it shows that file's language server and its state: a green dot when running, amber while starting, red with **failed**, grey when stopped. Clicking it opens a menu above it with the project, language, command, the reason a server failed (its exit code and last error line) and its recent output, with Restart (or Start), Stop and Copy log; restarting or stopping acts on every open file sharing that server. Its right end shows [plan usage](#plan-usage). **Settings → Status bar** turns the folder, branch, changed files, agents, usage meters and a clock (off by default) on or off, and makes the bar compact or hides it.
 
@@ -187,42 +187,45 @@ PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA, DDS and SVG files open in a view
 - **Zoom** scales the whole window, terminal text included: Ctrl+= and Ctrl+-, also while a terminal has focus. **Settings → Terminal → Keep size when zooming** (off) leaves terminal text out of it. Zoom runs from 50% to 250% in steps of 10%. It is remembered per monitor unless **Remember zoom per monitor** is off; Ctrl+0 returns to the default.
 - Ctrl+Shift+= / Ctrl+Shift+- change the terminal text size a point at a time, and that of files and diffs unless they have their own; Ctrl+Shift+0 puts it back.
 - **Default size** follows the monitor's physical density on Wayland and X11, so text keeps the same apparent size: 100% at about 110 logical pixels per inch on a desktop monitor (135 on a laptop panel, 30.5 on a TV), between 80% and 160%. The terminal font starts at 17px times that factor.
-- When a monitor reports no believable physical size, Wayland falls back to logical height (100% at 1440 pixels tall, between 85% and 160%) and X11 to 100%.
+- When a monitor reports no believable physical size, Wayland falls back to logical height (100% at 1440 pixels tall, between 85% and 160%) and X11 to 100%. On a Mac it is always 100%.
 
 ## Keyboard shortcuts
 
 These are the defaults. Each can be rebound in **Settings → Keyboard**, takes effect at once and works from a terminal, a file or a diff; programs in the terminal never see it.
 
-| Keys | Action |
-| --- | --- |
-| Ctrl+Shift+T | New tab |
-| Ctrl+Shift+Tab | Previous tab |
-| Ctrl+Shift+D | Split to the right |
-| Ctrl+Shift+S | Split below |
-| Ctrl+Shift+W | End the session and close its pane |
-| Ctrl+Shift+[ and Ctrl+Shift+] | Focus the previous or next pane |
-| Ctrl+Shift+L | Tiled or scrolling layout |
-| Ctrl+Shift+B | Show or hide the sidebar |
-| Ctrl+Shift+E | Show or hide the Files panel |
-| Ctrl+Shift+F | Find in the terminal |
-| Ctrl+=, Ctrl+- and Ctrl+0 | Zoom in, out, back to the default |
-| Ctrl+Shift+=, Ctrl+Shift+- and Ctrl+Shift+0 | Terminal text bigger, smaller, back to the default |
-| Ctrl+, | Settings |
+On a Mac the app's shortcuts use Cmd, and Ctrl goes to the program in the terminal. The rest of this page names the Linux keys: on a Mac, look them up here, and read any other Ctrl as Cmd and Alt as Option.
+
+| Linux | Mac | Action |
+| --- | --- | --- |
+| Ctrl+Shift+T | Cmd+T | New tab |
+| Ctrl+Shift+Tab | Cmd+Shift+[ | Previous tab |
+| Ctrl+Shift+D | Cmd+D | Split to the right |
+| Ctrl+Shift+S | Cmd+Shift+D | Split below |
+| Ctrl+Shift+W | Cmd+W | End the session and close its pane |
+| Ctrl+Shift+[ and Ctrl+Shift+] | Cmd+[ and Cmd+] | Focus the previous or next pane |
+| Ctrl+Shift+L | Cmd+Shift+L | Tiled or scrolling layout |
+| Ctrl+Shift+B | Cmd+B | Show or hide the sidebar |
+| Ctrl+Shift+E | Cmd+Shift+E | Show or hide the Files panel |
+| Ctrl+Shift+F | Cmd+F | Find in the terminal |
+| Ctrl+=, Ctrl+- and Ctrl+0 | Cmd+=, Cmd+- and Cmd+0 | Zoom in, out, back to the default |
+| Ctrl+Shift+=, Ctrl+Shift+- and Ctrl+Shift+0 | Cmd+Shift+=, Cmd+Shift+- and Cmd+Shift+0 | Terminal text bigger, smaller, back to the default |
+| Ctrl+, | Cmd+, | Settings |
 
 These are fixed:
 
-| Where | Keys | Action |
-| --- | --- | --- |
-| Any pane | Ctrl+Tab | Next tab |
-| Terminal | Ctrl+Shift+C and Ctrl+Shift+V | Copy, paste |
-| Terminal | Shift+PageUp and Shift+PageDown | Scroll a page |
-| File | Ctrl+S | Save |
-| File | Ctrl+F and Ctrl+H | Find, find and replace |
-| File | F3 and Shift+F3 | Next and previous match |
-| File | Ctrl+Z and Ctrl+Shift+Z | Undo, redo |
-| File | Ctrl+Space | Completion |
-| File | F12 and Shift+F12 | Go to definition, list the uses |
-| File | Ctrl+Shift+I | Format |
+| Where | Linux | Mac | Action |
+| --- | --- | --- | --- |
+| Any pane | Ctrl+Tab | Cmd+Shift+] | Next tab |
+| Terminal | Ctrl+Shift+C and Ctrl+Shift+V | Cmd+C and Cmd+V | Copy, paste |
+| Terminal | Shift+PageUp and Shift+PageDown | the same | Scroll a page |
+| File | Ctrl+S | Cmd+S | Save |
+| File | Ctrl+F and Ctrl+H | Cmd+F and Cmd+Option+F | Find, find and replace |
+| File | F3 and Shift+F3 | the same | Next and previous match |
+| File | Ctrl+Z and Ctrl+Shift+Z | Cmd+Z and Cmd+Shift+Z | Undo, redo |
+| File | Ctrl+Space | the same | Completion |
+| File | F12 and Shift+F12 | the same | Go to definition, list the uses |
+| File | Ctrl+Shift+I | Cmd+Shift+I | Format |
+| App | | Cmd+H, Cmd+M and Cmd+Q | Hide, minimize, quit |
 
 The image viewer's keys are under [Images](#images).
 
@@ -256,7 +259,7 @@ Each setting is saved under its own key, such as `terminal.cursor`. Three sizes 
 | `ui_zoom` | 0.5 to 2.5, used where no monitor zoom is saved, or everywhere with **Remember zoom per monitor** off |
 | `terminal_font_size` | 8 to 40 |
 
-- **Animations** on Auto follows KDE's animation speed or, where that is not set, GNOME's animation setting, read once at launch.
+- **Animations** on Auto follows KDE's animation speed or, where that is not set, GNOME's animation setting, read once at launch. On a Mac, Auto leaves them on.
 - **Check for updates automatically** (on) asks GitHub for a newer release once at launch, through `curl`. One it finds shows in the status bar as a link to its page; nothing is downloaded. Beta and Nightly both include pre-releases. **About** checks on demand.
 
 ## Light and dark mode
@@ -358,6 +361,9 @@ The right end of the status bar shows the plan usage of the accounts Claude Code
 ## Platform notes
 
 - The window runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland), which it uses when `WAYLAND_DISPLAY` is unset.
+- On a Mac it needs Apple Silicon and macOS 14 or newer. The automated tests run there; nobody has used the window by hand yet.
+- On a Mac, an app opened from Finder or the Dock gets almost no environment, so Limora takes `PATH` from your login shell. The window raises its own open-file limit to 10,240 to watch folders; programs in your sessions keep the system's limit.
+- A Mac cannot limit a session's memory or CPU use, and **Settings → Core** says so.
 - A running coordinator keeps launching workers from the build it started with, even after a rebuild replaces the binary (on Linux). Run `lc restart` to pick up a new build.
 - Native mouse reporting, drag-to-copy and real IME composition have unit or headless coverage but no automated native-window test.
 - Keys follow the Kitty keyboard protocol when a program turns it on. A selection follows its rows as output scrolls and is dropped once either end leaves the screen; copy takes only what is visible. A failed resize is retried only after the window size or connection changes.
