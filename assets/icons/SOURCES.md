@@ -12,7 +12,7 @@ A smiling lemur with a ringed tail, drawn for Limora as a flat silhouette:
 | `limora-macos.png`, `limora.icns` | macOS: tile at 824/1024 with a soft shadow, 16–1024px |
 | `limora.ico`                      | Windows: 16–256px                                     |
 | `hicolor/NxN/apps/limora.png`     | Linux icon theme, 16–512px                            |
-| `limora-mark.png`                 | 256px render of `limora-small.svg`, for the sidebar   |
+| `../ui/lemur.svg`                 | Sidebar: the head alone, with a thicker smile         |
 
 Windows and Linux sizes above 32px use the tile at 92%; 32px and under use
 the full tile so the face stays legible.

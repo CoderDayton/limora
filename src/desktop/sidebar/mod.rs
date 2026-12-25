@@ -26,7 +26,7 @@ use crate::desktop::{
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     MouseDownEvent, ParentElement, Pixels, Point, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use rows::{Row, TabRow};
 use std::path::PathBuf;
@@ -298,7 +298,7 @@ impl Shell {
             .pl(zpx(20.))
             .pr(zpx(space::S12))
             .gap(zpx(space::S12))
-            .child(img(program_icons::logo()).size(zpx(24.)).flex_none())
+            .child(program_icons::logo(18.))
             .child(drag_region(
                 div()
                     .flex_1()

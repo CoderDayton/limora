@@ -2,8 +2,8 @@
 //! the program in front on a terminal. The icons are SVGs under
 //! `assets/programs`, drawn on a 16-unit grid at 64px so they stay sharp
 //! when GPUI rasterises them at their own size and scales down.
-use super::theme::look;
-use gpui::{Image, ImageFormat};
+use super::{components::zpx, theme::look};
+use gpui::{Image, ImageFormat, IntoElement, ParentElement, Styled, div, rgb, svg};
 use std::sync::{Arc, OnceLock};
 
 macro_rules! icon {
@@ -48,17 +48,20 @@ const PALE: [&str; 4] = ["#E6E6EA", "#EEEEEE", "#DCDCE2", "#C0C1C8"];
 /// The icon for anything not listed: other shells and programs.
 const TERMINAL: &[u8] = icon!("terminal.svg");
 
-/// Limora's own logo: the lemur on its off-white tile.
-pub(crate) fn logo() -> Arc<Image> {
-    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
-    LOGO.get_or_init(|| {
-        let png = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/icons/limora-mark.png"
-        ));
-        Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
-    })
-    .clone()
+/// Limora's own logo: the lemur on its off-white tile, `size` wide. Both
+/// are drawn as shapes, so it is as sharp as the screen allows.
+pub(crate) fn logo(size: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(zpx(size))
+        .rounded(zpx(size * 112. / 512.))
+        .bg(rgb(0xf6f1e7))
+        .child(
+            svg()
+                .path("ui/lemur.svg")
+                .size_full()
+                .text_color(rgb(0x2a2522)),
+        )
 }
 
 /// The icon for the program called `name`, or the terminal icon. Each icon

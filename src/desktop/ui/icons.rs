@@ -112,6 +112,7 @@ icons!(
     "flare-left-line",
     "flare-right-fill",
     "flare-right-line",
+    "lemur",
     "spinner",
     "zoom-in",
 );
