@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -386,6 +388,26 @@ fn slow_frame_cannot_indefinitely_block_recording() -> Result<()> {
     Ok(())
 }
 
+/// macOS takes the terminal from every program once the first one exits, so
+/// the session ends there and then, and what it left behind ends with it.
+#[cfg(target_os = "macos")]
+#[test]
+fn descendants_end_with_the_original_leader() -> Result<()> {
+    let live = Live::start(r#"trap '' HUP; sleep 60 & printf 'descendant:%s\n' "$!"; exit 0"#)?;
+    live.wait_exit()?;
+    let view = live.view()?;
+    assert_eq!(view.last_process.as_ref().unwrap()["exit_code"], 0);
+    let (_, rest) = view
+        .terminal
+        .text
+        .split_once("descendant:")
+        .context("descendant pid")?;
+    let pid = rest.split_whitespace().next().context("missing pid")?;
+    let descendant = nix::unistd::Pid::from_raw(pid.parse()?);
+    wait(|| Ok(nix::sys::signal::kill(descendant, None).is_err()))
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn terminate_reaches_descendants_after_the_original_leader_exits() -> Result<()> {
     let live = Live::start(r#"trap '' HUP; sleep 60 & printf 'descendant:%s\n' "$!"; exit 0"#)?;
@@ -818,9 +840,5 @@ fn a_burst_is_committed_complete_and_in_order() -> Result<()> {
         expected.push_str(&format!("{line}\r\n"));
     }
     expected.push_str("end-marker\r\n");
-    assert!(
-        bytes == expected.as_bytes(),
-        "output differs from the burst"
-    );
-    Ok(())
+    common::same_output(&bytes, expected.as_bytes())
 }

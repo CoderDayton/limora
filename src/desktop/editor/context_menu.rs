@@ -3,7 +3,10 @@ use super::{
     core::{LineType, Rope, buffer::Selection, motion::word_at, syntax::Token},
     input::{Copy as CopyText, Cut, Paste, SelectAll},
 };
-use crate::desktop::ui::components::{menu, menu_command, menu_separator, zpx};
+use crate::desktop::{
+    platform::keys::keys,
+    ui::components::{menu, menu_command, menu_separator, zpx},
+};
 use gpui::{prelude::*, *};
 
 type Command = fn(&mut CodeEditor, &mut Window, &mut Context<CodeEditor>);
@@ -167,32 +170,41 @@ impl CodeEditor {
                 .child(menu_separator())
             })
             .when((selection || line) && editable, |menu| {
-                menu.child(command("cut", cut, "Ctrl+X", |this, window, cx| {
-                    this.cut(&Cut, window, cx)
-                }))
+                menu.child(command(
+                    "cut",
+                    cut,
+                    keys("Cmd+X", "Ctrl+X"),
+                    |this, window, cx| this.cut(&Cut, window, cx),
+                ))
             })
             .when(selection || line, |menu| {
-                menu.child(command("copy", copy, "Ctrl+C", |this, window, cx| {
-                    this.copy(&CopyText, window, cx)
-                }))
+                menu.child(command(
+                    "copy",
+                    copy,
+                    keys("Cmd+C", "Ctrl+C"),
+                    |this, window, cx| this.copy(&CopyText, window, cx),
+                ))
             })
             .when(editable && open.clipboard, |menu| {
-                menu.child(command("paste", "Paste", "Ctrl+V", |this, window, cx| {
-                    this.paste(&Paste, window, cx)
-                }))
+                menu.child(command(
+                    "paste",
+                    "Paste",
+                    keys("Cmd+V", "Ctrl+V"),
+                    |this, window, cx| this.paste(&Paste, window, cx),
+                ))
             })
             .child(menu_separator())
             .child(command(
                 "select-all",
                 "Select All",
-                "Ctrl+A",
+                keys("Cmd+A", "Ctrl+A"),
                 |this, window, cx| this.select_all(&SelectAll, window, cx),
             ))
             .when(editable && self.can_format(), |menu| {
                 menu.child(command(
                     "format",
                     "Format Document",
-                    "Ctrl+Shift+I",
+                    keys("Cmd+Shift+I", "Ctrl+Shift+I"),
                     |this, window, cx| this.format(window, cx).detach(),
                 ))
             })

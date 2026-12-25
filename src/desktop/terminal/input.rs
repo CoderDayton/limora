@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::platform::keys::{MAC, held, keys};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::ops::Range;
 
@@ -34,7 +35,8 @@ impl TerminalView {
             Some(Shortcut::Pane(command)) => Some(command),
             None => None,
         };
-        if command.is_none() && key.modifiers.control && key.modifiers.shift {
+        // Ctrl+C is the program's, so elsewhere than on a Mac these take Shift.
+        if command.is_none() && held(key.modifiers) && (MAC || key.modifiers.shift) {
             match key.key.as_str() {
                 "c" | "C" => {
                     self.copy(cx);
@@ -50,13 +52,14 @@ impl TerminalView {
             }
         }
         // Legacy terminal encodings cannot carry Ctrl+Tab, so the app can own it.
-        let command = command.or_else(|| {
-            (key.modifiers.control && !key.modifiers.shift && key.key == "tab")
-                .then_some(PaneCommand::CycleTab(1))
-        });
+        let command = command.or_else(|| next_tab(key).then_some(PaneCommand::CycleTab(1)));
         if let Some(command) = command {
             cx.emit(command);
             cx.stop_propagation();
+            return;
+        }
+        // Cmd is never the program's.
+        if MAC && key.modifiers.platform {
             return;
         }
         if key.modifiers.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
@@ -70,13 +73,15 @@ impl TerminalView {
         if !self.preedit.is_empty() {
             return;
         }
-        // Printable text is committed by the platform input handler, including IME.
+        let alt_escape = cx.try_global::<Keys>().is_none_or(|keys| keys.alt_escape);
+        // Printable text is committed by the platform input handler, including
+        // IME and the characters a Mac types with Option.
         if key
             .key_char
             .as_ref()
             .is_some_and(|text| text.chars().all(|ch| !ch.is_control()))
             && !key.modifiers.control
-            && !key.modifiers.alt
+            && (!key.modifiers.alt || MAC && !alt_escape)
             && !key.modifiers.platform
         {
             return;
@@ -122,7 +127,6 @@ impl TerminalView {
             KeyEventKind::Press
         };
         let event = KeyEvent::new_with_kind(code, modifiers, kind);
-        let alt_escape = cx.try_global::<Keys>().is_none_or(|keys| keys.alt_escape);
         self.send_with(
             move |mirror| match mirror.engine() {
                 Some(engine) => presentation::encode_key_with(engine, event, alt_escape),
@@ -140,9 +144,9 @@ pub(crate) fn shortcut_text(keystroke: &gpui::Keystroke) -> String {
     let mut text = String::new();
     for (held, name) in [
         (modifiers.control, "Ctrl+"),
-        (modifiers.alt, "Alt+"),
+        (modifiers.alt, keys("Option+", "Alt+")),
         (modifiers.shift, "Shift+"),
-        (modifiers.platform, "Super+"),
+        (modifiers.platform, keys("Cmd+", "Super+")),
     ] {
         if held {
             text.push_str(name);
@@ -245,13 +249,19 @@ impl Chord {
             let held = if let Some(after) = rest.strip_prefix("Ctrl+") {
                 modifiers.control = true;
                 after
-            } else if let Some(after) = rest.strip_prefix("Alt+") {
+            } else if let Some(after) = rest
+                .strip_prefix("Alt+")
+                .or_else(|| rest.strip_prefix("Option+"))
+            {
                 modifiers.alt = true;
                 after
             } else if let Some(after) = rest.strip_prefix("Shift+") {
                 modifiers.shift = true;
                 after
-            } else if let Some(after) = rest.strip_prefix("Super+") {
+            } else if let Some(after) = rest
+                .strip_prefix("Super+")
+                .or_else(|| rest.strip_prefix("Cmd+"))
+            {
                 modifiers.platform = true;
                 after
             } else {
@@ -293,15 +303,21 @@ pub(crate) fn shortcut(key: &gpui::Keystroke, cx: &App) -> Option<Shortcut> {
         .map(|&(_, action)| action)
 }
 
+/// The fixed key for the next tab: Ctrl+Tab, or Cmd+Shift+] on a Mac, where
+/// Ctrl is the program's.
+fn next_tab(key: &gpui::Keystroke) -> bool {
+    if MAC {
+        Chord::parse("Cmd+Shift+]") == Some(Chord::new(key.modifiers, &key.key))
+    } else {
+        key.modifiers.control && !key.modifiers.shift && key.key == "tab"
+    }
+}
+
 pub(crate) fn pane_shortcut(key: &gpui::Keystroke, cx: &App) -> Option<PaneCommand> {
     match shortcut(key, cx) {
         Some(Shortcut::Pane(command)) => Some(command),
         Some(Shortcut::Find) => None,
-        None => (key.modifiers.control
-            && !key.modifiers.shift
-            && !key.modifiers.alt
-            && key.key == "tab")
-            .then_some(PaneCommand::CycleTab(1)),
+        None => (!key.modifiers.alt && next_tab(key)).then_some(PaneCommand::CycleTab(1)),
     }
 }
 
@@ -489,6 +505,13 @@ mod tests {
     }
 
     #[test]
+    fn mac_key_names_are_read_too() {
+        let parse = |text| Chord::parse(text).unwrap();
+        assert_eq!(parse("Cmd+Option+F"), parse("Super+Alt+F"));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
     fn default_shortcuts_are_the_old_bindings() {
         use crate::desktop::settings::catalog;
         let bound = |name: &str| {

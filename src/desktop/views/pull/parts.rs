@@ -257,7 +257,9 @@ impl PullView {
                 .gap(zpx(space::S8))
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                     let stroke = &event.keystroke;
-                    if stroke.key == "enter" && stroke.modifiers.control {
+                    if stroke.key == "enter"
+                        && crate::desktop::platform::keys::held(stroke.modifiers)
+                    {
                         this.send(None, cx);
                         cx.stop_propagation();
                     }

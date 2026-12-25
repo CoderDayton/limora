@@ -1,7 +1,7 @@
 use super::Space;
 use crate::terminal::status::Records;
-use limora_core::agents;
 use limora_core::api::{Recording, RecordingState};
+use limora_core::{agents, process};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -176,7 +176,7 @@ pub(super) fn session(entry: &Recording) -> Option<Session> {
         .as_u64()
         .filter(|_| state == State::Live)
         .and_then(|pid| u32::try_from(pid).ok());
-    let cwd = pid.and_then(process_cwd).unwrap_or_else(|| start.clone());
+    let cwd = pid.and_then(process::cwd).unwrap_or_else(|| start.clone());
     let foreground = pid.and_then(foreground);
     let program = process["command"][0]
         .as_str()
@@ -224,27 +224,7 @@ pub(super) fn session(entry: &Recording) -> Option<Session> {
 /// The program in front on `pid`'s terminal: its foreground process group's
 /// leader, by name.
 pub fn foreground(pid: u32) -> Option<String> {
-    let group = foreground_leader(pid)?;
-    let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
-    agents::program_name(&cmdline)
-}
-
-/// The leader of the process group in front on `pid`'s terminal.
-pub fn foreground_leader(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    foreground_group(&stat)
-}
-
-/// `tpgid` from `/proc/PID/stat`, the sixth field after the bracketed name
-/// (which may itself hold spaces and brackets).
-fn foreground_group(stat: &str) -> Option<u32> {
-    let group: i64 = agents::stat_field(stat, 5)?.parse().ok()?;
-    u32::try_from(group).ok().filter(|group| *group > 0)
-}
-
-/// A local process's current directory, from /proc.
-pub fn process_cwd(pid: u32) -> Option<PathBuf> {
-    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    agents::program_name(&process::arguments(process::foreground_group(pid)?)?)
 }
 
 #[cfg(test)]
@@ -268,13 +248,6 @@ mod tests {
         assert_eq!(cwds.observe("old", start, src, at(0), at(60_000)), src);
         cwds.retain(|selector| selector == "old");
         assert_eq!(cwds.observe("s", start, plugin, at(0), at(5_000)), start);
-    }
-
-    #[test]
-    fn foreground_group_reads_past_a_name_with_brackets() {
-        let stat = "1234 (my (odd) prog) S 1 1234 1234 34816 5678 4194560 0 0";
-        assert_eq!(foreground_group(stat), Some(5678));
-        assert_eq!(foreground_group("1 (init) S 0 1 1 0 -1 4194560"), None);
     }
 
     #[test]

@@ -555,6 +555,7 @@ impl TerminalView {
                 Effect::Clipboard { text, primary } if self.text.osc52 => {
                     let item = ClipboardItem::new_string(text);
                     if primary {
+                        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                         cx.write_to_primary(item);
                     } else {
                         cx.write_to_clipboard(item);
@@ -627,6 +628,7 @@ impl TerminalView {
     }
 
     /// Paste the primary selection, as a middle click does on Linux.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn paste_primary(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
             self.paste_text(&text, cx);
@@ -757,6 +759,7 @@ impl TerminalView {
                 cx,
             );
         } else if event.button == MouseButton::Middle {
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             self.paste_primary(cx);
         } else if event.button == MouseButton::Left
             && let Some(anchor) = self.anchor(event.position)
@@ -789,6 +792,7 @@ impl TerminalView {
             self.selecting = false;
             self.press = None;
             // A selection is the primary selection, as Linux apps expect.
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if let Some(text) = self.selected_text() {
                 cx.write_to_primary(ClipboardItem::new_string(text));
             }

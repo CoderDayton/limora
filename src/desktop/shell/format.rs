@@ -153,8 +153,14 @@ mod tests {
     fn the_offset_follows_daylight_saving_at_each_moment() {
         // January and July 2026: zones with daylight saving differ.
         for at in [1_768_478_400u64, 1_784_116_800] {
+            let moment = if cfg!(target_os = "macos") {
+                ["-r".to_owned(), at.to_string()]
+            } else {
+                ["-d".to_owned(), format!("@{at}")]
+            };
             let date = std::process::Command::new("date")
-                .args(["-d", &format!("@{at}"), "+%z"])
+                .args(moment)
+                .arg("+%z")
                 .output()
                 .expect("date runs");
             let expected = super::parse_offset(String::from_utf8_lossy(&date.stdout).trim());

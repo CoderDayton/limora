@@ -6,6 +6,7 @@
 set -eu
 
 repo=CoderDayton/limora
+app=$HOME/Applications/Limora.app
 
 usage() {
     cat <<'EOF'
@@ -15,6 +16,8 @@ Usage: install.sh [--core] [--version VERSION] [--prefix DIR] [--uninstall]
   --version VERSION   a release such as 1.2.3 (default: the latest)
   --prefix DIR        install under DIR (default: ~/.local)
   --uninstall         remove the installed files; sessions and settings stay
+
+On a Mac the app goes in ~/Applications, and DIR gets links to it.
 EOF
 }
 
@@ -67,11 +70,25 @@ main() {
         exit 0
     fi
 
-    [ "$(uname -s)" = Linux ] || fail "Limora only has builds for Linux"
-    [ "$(uname -m)" = x86_64 ] || fail "Limora only has builds for x86_64, not $(uname -m)"
-    for tool in curl tar sha256sum; do
+    case $(uname -s) in
+    Linux)
+        [ "$(uname -m)" = x86_64 ] || fail "Limora only has Linux builds for x86_64, not $(uname -m)"
+        platform=x86_64-linux
+        sha256=sha256sum
+        ;;
+    Darwin)
+        [ "$(uname -m)" = arm64 ] || fail "Limora only has Mac builds for Apple Silicon"
+        macos=$(sw_vers -productVersion)
+        [ "${macos%%.*}" -ge 14 ] || fail "Limora needs macOS 14 or newer, not $macos"
+        platform=arm64-macos
+        sha256=shasum
+        ;;
+    *) fail "Limora only has builds for Linux and macOS" ;;
+    esac
+    for tool in curl tar "$sha256"; do
         command -v "$tool" >/dev/null || fail "$tool is needed"
     done
+    [ "$sha256" = sha256sum ] || sha256="shasum -a 256"
 
     if [ -z "$version" ]; then
         latest=$(fetch -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
@@ -91,16 +108,17 @@ main() {
 
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
-    folder=$name-$version-x86_64-linux
+    folder=$name-$version-$platform
     base=${LIMORA_DOWNLOADS:-https://github.com/$repo/releases/download/v$version}
     echo "Downloading $folder"
     download "$folder.tar.gz"
     download SHA256SUMS
     line=$(grep -F "  $folder.tar.gz" "$work/SHA256SUMS") || fail "SHA256SUMS does not list $folder.tar.gz"
-    (cd "$work" && printf '%s\n' "$line" | sha256sum -c - >/dev/null) || fail "the download does not match its checksum"
+    # shellcheck disable=SC2086 # the command and its options
+    (cd "$work" && printf '%s\n' "$line" | $sha256 -c - >/dev/null) || fail "the download does not match its checksum"
     tar -xzf "$work/$folder.tar.gz" -C "$work"
 
-    if [ "$name" = limora ]; then
+    if [ "$name" = limora ] && [ "$platform" = x86_64-linux ]; then
         "$work/$folder/bin/limora" --version >/dev/null ||
             fail "limora does not run here; it needs glibc 2.35 or newer and libxkbcommon-x11"
     fi
@@ -109,9 +127,13 @@ main() {
     fi
 
     source=$work/$folder
-    (cd "$source" && find . -type f) | while IFS= read -r file; do
-        place "${file#./}"
-    done
+    if [ -d "$source/Limora.app" ]; then
+        place_app
+    else
+        (cd "$source" && find . -type f) | while IFS= read -r file; do
+            place "${file#./}"
+        done
+    fi
     if [ "$name" = limora ]; then
         rm -rf -- "$prefix/share/licenses/limora-core"
     fi
@@ -121,7 +143,9 @@ main() {
     *":$prefix/bin:"*) ;;
     *) echo "Add $prefix/bin to your PATH to run it by name." ;;
     esac
-    if [ "$name" = limora ]; then
+    if [ -d "$source/Limora.app" ]; then
+        echo "Open Limora from ~/Applications, or run: limora ."
+    elif [ "$name" = limora ]; then
         echo "Open Limora from the app launcher, or run: limora ."
     else
         echo "Start it with: lc restart"
@@ -153,8 +177,24 @@ place() {
     mv -f -- "$target.new" "$target"
 }
 
+# The Mac app, with links to its programs in $prefix/bin.
+place_app() {
+    "$source/Limora.app/Contents/MacOS/limora" --version >/dev/null || fail "limora does not run here"
+    mkdir -p "$HOME/Applications" "$prefix/bin"
+    rm -rf -- "$app.new"
+    cp -R "$source/Limora.app" "$app.new"
+    rm -rf -- "$app"
+    mv -- "$app.new" "$app"
+    for program in limora lc; do
+        ln -sf "$app/Contents/MacOS/$program" "$prefix/bin/$program"
+    done
+}
+
 uninstall() {
-    [ -e "$prefix/bin/lc" ] || fail "Limora is not installed in $prefix"
+    [ -e "$prefix/bin/lc" ] || [ -L "$prefix/bin/lc" ] || fail "Limora is not installed in $prefix"
+    if [ "$(readlink "$prefix/bin/limora" || true)" = "$app/Contents/MacOS/limora" ]; then
+        rm -rf -- "$app"
+    fi
     rm -f -- "$prefix/bin/limora" "$prefix/bin/lc" \
         "$prefix/share/applications/limora.desktop" \
         "$prefix/share/systemd/user/limora-core.service"

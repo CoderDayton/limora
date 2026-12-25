@@ -543,8 +543,34 @@ impl Store {
 }
 
 fn lock_writer(file: &File) -> Result<()> {
-    file.try_lock().context("recording already has a writer or live worker; use read-only inspection or the worker controls")?;
-    Ok(())
+    try_lock(file).context("recording already has a writer or live worker; use read-only inspection or the worker controls")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn try_lock(file: &File) -> std::io::Result<()> {
+    Ok(file.try_lock()?)
+}
+
+/// Locks one byte far past any database. macOS keeps `flock` and `fcntl`
+/// locks in one list, so locking the whole file would lock SQLite out.
+#[cfg(target_os = "macos")]
+fn try_lock(file: &File) -> std::io::Result<()> {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+
+    let byte = libc::flock {
+        l_start: 1 << 62,
+        l_len: 1,
+        l_pid: 0,
+        l_type: libc::F_WRLCK,
+        l_whence: libc::SEEK_SET as libc::c_short,
+    };
+    // SAFETY: the descriptor is open and `byte` outlives the call.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &byte) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 fn read_runtime(connection: &Connection) -> Result<Option<serde_json::Value>> {
@@ -678,6 +704,9 @@ fn configure_writer(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "synchronous", "FULL")?;
     let sync: i64 = connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
     ensure!(sync == 2, "SQLite FULL synchronization is required");
+    // On macOS `fsync` leaves the data in the drive's cache; this gets it out.
+    #[cfg(target_os = "macos")]
+    connection.pragma_update(None, "fullfsync", true)?;
     Ok(())
 }
 

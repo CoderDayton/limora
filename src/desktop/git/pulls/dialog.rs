@@ -351,7 +351,7 @@ impl Shell {
             .on_key_down(cx.listener(Self::pull_dialog_key))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "enter" && stroke.modifiers.control {
+                if stroke.key == "enter" && crate::desktop::platform::keys::held(stroke.modifiers) {
                     this.send_form(window, cx);
                     cx.stop_propagation();
                 }

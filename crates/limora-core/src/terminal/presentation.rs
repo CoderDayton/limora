@@ -194,6 +194,9 @@ pub fn encode_key_with(engine: &Engine, event: KeyEvent, alt_escape: bool) -> Re
     encoder.set_options_from_terminal(&engine.terminal);
     if !alt_escape {
         encoder.set_alt_esc_prefix(false);
+    } else if cfg!(target_os = "macos") {
+        // Otherwise Option only types characters there.
+        encoder.set_macos_option_as_alt(key::OptionAsAlt::True);
     }
     let mut key_event = key::Event::new()?;
     let mut mods = key::Mods::empty();

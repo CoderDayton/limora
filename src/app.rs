@@ -21,6 +21,8 @@ struct Cli {
 pub fn run() -> Result<()> {
     match Cli::parse().folder {
         Some(folder) => open_folder(&folder),
+        #[cfg(target_os = "macos")]
+        None if crate::desktop::finder::started() => crate::desktop::finder::restart(),
         None => {
             Cli::command().print_help()?;
             println!();
@@ -75,8 +77,14 @@ fn open_folder(folder: &Path) -> Result<()> {
             crate::desktop::new_pane_command(),
         )?)?,
     };
+    // No terminal waits for a start from Finder, and the Dock follows this process.
+    #[cfg(target_os = "macos")]
+    if crate::desktop::finder::started() {
+        crate::desktop::sync_agent_hooks();
+        return crate::desktop::run(&root, &selector, &folder);
+    }
     // The window runs in a detached copy, so the terminal gets its prompt back.
-    std::process::Command::new(std::env::current_exe()?)
+    std::process::Command::new(executable()?)
         .arg(&folder)
         .env(WINDOW_SESSION, selector)
         .stdin(Stdio::null())
@@ -88,9 +96,16 @@ fn open_folder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// This executable, past any link to it: macOS reports the link, and an app
+/// only counts as one when started inside its bundle.
+pub(crate) fn executable() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.canonicalize().unwrap_or(exe))
+}
+
 /// The core binary: `lc` beside this executable, else the first `lc` on PATH.
 pub(crate) fn core_binary() -> PathBuf {
-    std::env::current_exe()
+    executable()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("lc")))
         .filter(|path| path.is_file())

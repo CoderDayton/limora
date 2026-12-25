@@ -70,7 +70,7 @@ impl Shell {
         })
     }
 
-    fn on_left(&self, edge: DraggedEdge) -> bool {
+    pub(crate) fn on_left(&self, edge: DraggedEdge) -> bool {
         let swapped = self.settings.text("sidebar.side") == "right";
         matches!(edge, DraggedEdge::Sidebar) != swapped
     }
@@ -205,7 +205,7 @@ impl Render for Shell {
                         cards.flex_row_reverse()
                     })
                     .when(self.sidebar, |cards| {
-                        let sidebar = self.sidebar(cx).into_any_element();
+                        let sidebar = self.sidebar(window, cx).into_any_element();
                         cards.child(self.with_edge(sidebar, DraggedEdge::Sidebar, cx))
                     })
                     .child(self.terminal_card(window, cx))

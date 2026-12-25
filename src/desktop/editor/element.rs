@@ -392,7 +392,8 @@ impl Element for EditorElement {
         window.on_modifiers_changed(move |event, window, cx| {
             let at = window.mouse_position();
             let inside = bounds.contains(&at) && !overview.is_some_and(|o| o.contains(at));
-            let at = (event.modifiers.control && inside).then_some(at);
+            let at =
+                (crate::desktop::platform::keys::held(event.modifiers) && inside).then_some(at);
             watched.update(cx, |editor, cx| editor.point_link(at, cx));
         });
         window.handle_input(

@@ -168,15 +168,19 @@ pub(crate) fn move_into(path: &Path, folder: &Path) -> Outcome<Option<PathBuf>> 
 }
 
 pub(crate) fn trash(path: &Path) -> Outcome<()> {
-    let status = Command::new("gio")
-        .arg("trash")
-        .arg("--")
+    let (program, args): (_, &[&str]) = if cfg!(target_os = "macos") {
+        ("/usr/bin/trash", &[])
+    } else {
+        ("gio", &["trash", "--"])
+    };
+    let status = Command::new(program)
+        .args(args)
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|_| "Moving to the trash needs gio, which is not installed.".to_owned())?;
+        .map_err(|_| format!("Moving to the trash needs {program}, which is not installed."))?;
     if status.success() {
         Ok(())
     } else {
@@ -228,6 +232,8 @@ mod tests {
         assert!(rename(&upper, "c.txt").expect("plain").ends_with("c.txt"));
     }
 
+    // A Mac's disk takes both names for one file.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn rename_never_overwrites_a_different_file_that_differs_only_in_case() {
         let root = dir();

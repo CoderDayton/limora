@@ -5,6 +5,7 @@
 use super::{CodeEditor, Content, FileView};
 use crate::desktop::{
     editor::core::search::SearchOptions,
+    platform::keys::{MAC, held, keys},
     ui::{
         components::{
             Changed, Input, InputState, Tooltip, divider, find_controls, find_field, glyph,
@@ -183,7 +184,7 @@ impl FileView {
                 self.focus(window, cx);
             }
             ("enter", false) => self.find_again(!mods.shift, window, cx),
-            ("enter", true) if mods.alt || mods.control => self.replace_all(window, cx),
+            ("enter", true) if mods.alt || held(mods) => self.replace_all(window, cx),
             ("enter", true) => self.replace_one(window, cx),
             ("tab", _) if self.find.replace => {
                 let other = if replacing {
@@ -193,8 +194,10 @@ impl FileView {
                 };
                 InputState::focus(other, window, cx);
             }
-            ("f", _) if mods.control => InputState::focus(&self.find.query, window, cx),
-            ("h", _) if mods.control => {
+            ("f", _) if held(mods) && !(MAC && mods.alt) => {
+                InputState::focus(&self.find.query, window, cx)
+            }
+            ("f" | "h", _) if held(mods) => {
                 self.find.replace = !self.find.replace;
                 cx.notify();
             }
@@ -251,7 +254,7 @@ impl FileView {
                     } else {
                         icon::CHEVRON_RIGHT
                     },
-                    Tooltip::new("Replace").keys("Ctrl+H"),
+                    Tooltip::new("Replace").keys(keys("Cmd+Alt+F", "Ctrl+H")),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.find.replace = !this.find.replace;
@@ -324,7 +327,7 @@ impl FileView {
                         .child(input_toggle(
                             "replace-all",
                             "All",
-                            Tooltip::new("Replace all").keys("Ctrl+Enter"),
+                            Tooltip::new("Replace all").keys(keys("Cmd+Enter", "Ctrl+Enter")),
                             false,
                             cx.listener(|this, _, window, cx| this.replace_all(window, cx)),
                         )),

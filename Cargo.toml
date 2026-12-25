@@ -36,7 +36,7 @@ gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features 
 # Wakes the native view on output instead of polling; already locked via GPUI.
 async-channel = "2.5"
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
-nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
+nix = { version = "0.31", features = ["fs", "process", "resource", "signal", "socket", "user"] }
 # The built-in code editor (src/desktop/editor): rope text, grammars and
 # language-server messages.
 futures-lite = "2"
@@ -52,6 +52,10 @@ regex = "1.13"
 # Log records from GPUI and other libraries, at the Log level setting;
 # already locked via GPUI.
 log = "0.4"
+
+# Fonts on a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["font-kit"] }
 
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.

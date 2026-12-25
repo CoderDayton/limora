@@ -1,4 +1,5 @@
 use crate::desktop::{
+    platform::keys::keys,
     shell::Shell,
     ui::{
         components::{
@@ -58,7 +59,9 @@ impl Shell {
                                 anchor.child(deferred(below).with_priority(1))
                             }),
                     )
-                    .child(meta("or press Ctrl+Shift+T").mt(zpx(space::S6))),
+                    .child(
+                        meta(keys("or press Cmd+T", "or press Ctrl+Shift+T")).mt(zpx(space::S6)),
+                    ),
             )
             .into_any_element()
     }

@@ -1,5 +1,6 @@
 use super::launch::{self, DEFAULT_KEY, Launcher};
 use crate::desktop::{
+    platform::keys::keys,
     sessions::Place,
     settings::catalog::Item,
     shell::Shell,
@@ -194,7 +195,7 @@ impl Shell {
                     false,
                 )
                 .child(div().flex_1())
-                .child(meta("Ctrl+Shift+T"))
+                .child(meta(keys("Cmd+T", "Ctrl+Shift+T")))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.new_tab_menu = false;
                     this.new_tab(window, cx);

@@ -7,6 +7,8 @@ mod git;
 mod github;
 mod logger;
 mod platform;
+#[cfg(target_os = "macos")]
+pub(crate) use platform::finder;
 mod sessions;
 mod settings;
 mod shell;
@@ -96,6 +98,8 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
         return Ok(());
     }
     logger::init(&settings::load().text("advanced.log_level"));
+    #[cfg(target_os = "macos")]
+    platform::raise_open_files();
     let selector = selector.to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failed = failure.clone();
@@ -105,6 +109,20 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
             if let Err(error) = cx.text_system().add_fonts(ui::fonts::all()) {
                 eprintln!("limora: bundled fonts not loaded: {error:#}");
             }
+            #[cfg(target_os = "macos")]
+            platform::menu::install(cx);
+            #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+            cx.on_system_notification_response(|clicked, cx| {
+                let shell = cx
+                    .windows()
+                    .into_iter()
+                    .find_map(|window| window.downcast::<shell::Shell>());
+                if let Some(shell) = shell {
+                    let _ = shell.update(cx, |shell, window, cx| {
+                        shell.open_from_notice(clicked.tag.to_string(), None, window, cx)
+                    });
+                }
+            });
             let saved = shell::Saved::load(&root).opening(&folder);
             let bounds = saved.bounds(cx).unwrap_or_else(|| {
                 WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(880.)), cx))
@@ -114,8 +132,12 @@ pub fn run(root: &Path, selector: &str, folder: &Path) -> Result<()> {
                     window_bounds: Some(bounds),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Limora".into()),
-                        ..Default::default()
+                        // Only a Mac reads these: its buttons sit in the app's top row.
+                        appears_transparent: platform::keys::MAC,
+                        traffic_light_position: platform::keys::MAC
+                            .then(|| gpui::point(px(16.), px(17.))),
                     }),
+                    app_owns_titlebar_drag: platform::keys::MAC,
                     // The app draws its own title bar and window controls. Asked for
                     // at open: turning the system's off later can shrink the window.
                     window_decorations: Some(gpui::WindowDecorations::Client),

@@ -1,5 +1,8 @@
 use super::{line, menu::POP, zpx};
-use crate::desktop::ui::theme::{self, look, radius, size, space, token};
+use crate::desktop::{
+    platform::keys,
+    ui::theme::{self, look, radius, size, space, token},
+};
 use gpui::{prelude::*, *};
 use std::{
     cell::{Cell, RefCell},
@@ -147,20 +150,23 @@ fn surfaces() -> (Hsla, Hsla) {
 }
 
 /// The keys of a chord. A `+` at the end is a key itself, as in `Ctrl++`.
-fn chord(keys: &str) -> Vec<SharedString> {
-    let split = keys
+fn chord(text: &str) -> Vec<SharedString> {
+    let split = text
         .char_indices()
         .rev()
         .skip(1)
         .find(|(_, letter)| *letter == '+');
     let (held, last) = match split {
-        Some((at, _)) => (&keys[..at], &keys[at + 1..]),
-        None => ("", keys),
+        Some((at, _)) => (&text[..at], &text[at + 1..]),
+        None => ("", text),
     };
     held.split('+')
         .chain([last])
         .filter(|key| !key.is_empty())
-        .map(|key| key.to_owned().into())
+        .map(|key| match key {
+            "Alt" => keys::keys("Option", "Alt").into(),
+            key => key.to_owned().into(),
+        })
         .collect()
 }
 

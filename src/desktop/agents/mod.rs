@@ -7,10 +7,7 @@ mod summary;
 
 use crate::{
     desktop::{
-        platform::{
-            activation,
-            sound::{self, Sound},
-        },
+        platform::{activation, sound::Sound},
         settings::Settings,
         shell::Shell,
         terminal::TerminalView,
@@ -482,7 +479,31 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let notice = sound::notify(title, body);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        self.show_popup(selector, title, body, window, cx);
+        // Its click reaches `open_from_notice` through `desktop::run`.
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        {
+            let _ = window;
+            cx.show_system_notification(gpui::SystemNotification {
+                tag: selector.to_owned().into(),
+                title: title.to_owned().into(),
+                body: body.to_owned().into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn show_popup(
+        &mut self,
+        selector: &str,
+        title: &str,
+        body: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notice = crate::desktop::platform::notice::notify(title, body);
         let selector = selector.to_owned();
         // One popup a pane: this drops, and so closes, the one before it.
         self.popups.insert(selector.clone(), notice.keep);
@@ -498,7 +519,7 @@ impl Shell {
         .detach();
     }
 
-    fn open_from_notice(
+    pub(crate) fn open_from_notice(
         &mut self,
         selector: String,
         token: Option<String>,

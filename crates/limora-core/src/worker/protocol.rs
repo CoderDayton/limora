@@ -95,15 +95,21 @@ pub(crate) fn sample_status(directory: &Path, deadline: Instant) -> Result<Value
 
     remaining(deadline)?;
     let address = UnixAddr::new(&directory.join(WORKER_SOCKET))?;
-    let socket = socket(
-        AddressFamily::Unix,
-        SockType::Stream,
-        SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC,
-        None,
-    )
-    .map_err(std::io::Error::from)?;
-    let connection = connect(socket.as_raw_fd(), &address);
+    #[cfg(not(target_os = "macos"))]
+    let flags = SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC;
+    #[cfg(target_os = "macos")]
+    let flags = SockFlag::empty();
+    let socket =
+        socket(AddressFamily::Unix, SockType::Stream, flags, None).map_err(std::io::Error::from)?;
+    #[cfg(target_os = "macos")]
+    {
+        use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+        fcntl(&socket, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).map_err(std::io::Error::from)?;
+    }
     let mut stream = UnixStream::from(socket);
+    #[cfg(target_os = "macos")]
+    stream.set_nonblocking(true)?;
+    let connection = connect(stream.as_raw_fd(), &address);
     match connection {
         Ok(()) => {}
         Err(nix::errno::Errno::EINPROGRESS) => {
@@ -218,7 +224,7 @@ fn read_until<T: serde::de::DeserializeOwned>(
 
 fn read_before(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant) -> Result<()> {
     while !bytes.is_empty() {
-        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        time_limit(stream.set_read_timeout(Some(remaining(deadline)?)))?;
         match stream.read(bytes) {
             Ok(0) => bail!("worker connection ended before a complete frame"),
             Ok(count) => bytes = &mut bytes[count..],
@@ -227,6 +233,19 @@ fn read_before(stream: &mut UnixStream, mut bytes: &mut [u8], deadline: Instant)
         }
     }
     Ok(())
+}
+
+/// The outcome of setting a socket's timeout. macOS refuses once the other
+/// side has closed; nothing blocks then, and what it sent can still be read.
+pub(crate) fn time_limit(set: std::io::Result<()>) -> std::io::Result<()> {
+    match set {
+        Err(error)
+            if cfg!(target_os = "macos") && error.raw_os_error() == Some(nix::libc::EINVAL) =>
+        {
+            Ok(())
+        }
+        set => set,
+    }
 }
 
 fn remaining(deadline: Instant) -> Result<Duration> {
@@ -239,7 +258,7 @@ fn remaining(deadline: Instant) -> Result<Duration> {
 
 fn write_before(stream: &mut UnixStream, mut bytes: &[u8], deadline: Instant) -> Result<()> {
     while !bytes.is_empty() {
-        stream.set_write_timeout(Some(remaining(deadline)?))?;
+        time_limit(stream.set_write_timeout(Some(remaining(deadline)?)))?;
         match stream.write(bytes) {
             Ok(0) => bail!("worker connection ended before a complete frame"),
             Ok(count) => bytes = &bytes[count..],

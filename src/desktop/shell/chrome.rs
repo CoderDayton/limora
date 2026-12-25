@@ -1,14 +1,19 @@
 //! The window's own title bar parts, drawn when the compositor leaves the
 //! decorations to the app: empty parts of the top row drag the window, buttons
 //! minimize, maximize and close it, and thin strips along its edges resize it.
+//! On a Mac the system keeps its own buttons and edges; the top row leaves room
+//! for the buttons and drags the window.
 use super::Shell;
-use crate::desktop::ui::{
-    components::{icon_button, zpx},
-    theme::icon,
+use crate::desktop::{
+    platform::keys::MAC,
+    ui::{
+        components::{icon_button, zpx},
+        theme::icon,
+    },
 };
 use gpui::{
     AnyElement, Context, Decorations, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, ResizeEdge, Styled, Window, div,
+    ParentElement, ResizeEdge, Styled, Window, div, px,
 };
 
 /// How wide the strips that grab the window's edges are, in pixels.
@@ -25,14 +30,22 @@ pub(crate) fn app_drawn(window: &Window) -> bool {
 /// Only for parts with nothing clickable in them.
 pub(crate) fn drag_region(part: Div) -> Div {
     part.on_mouse_down(MouseButton::Left, |event, window, _| {
-        if !app_drawn(window) {
+        if !MAC && !app_drawn(window) {
             return;
         }
         match event.click_count {
+            // What System Settings says a double click does.
+            2 if MAC => window.titlebar_double_click(),
             2 => window.zoom_window(),
             _ => window.start_window_move(),
         }
     })
+}
+
+/// Room for the Mac's close, minimize and zoom buttons at the start of the top
+/// left header. In real pixels: they don't grow with the UI zoom.
+pub(crate) fn lights_room(window: &Window) -> Option<Div> {
+    (MAC && !window.is_fullscreen()).then(|| drag_region(div().flex_none().h_full().w(px(60.))))
 }
 
 impl Shell {

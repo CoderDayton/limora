@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use crate::agents::{self, Conversation};
 use crate::caps::Caps;
 use crate::limits::limits;
+use crate::process;
 use crate::restore::Running;
 use crate::session::{DATABASE, Session, default_shell};
 use crate::storage::{Store, parent_directory, sync_folder};
@@ -583,7 +584,7 @@ struct Owner<'a> {
     report_seen: Option<(SystemTime, u32)>,
     /// The program in front whose conversation `runtime.agent` holds.
     agent_leader: Option<u32>,
-    /// The session's terminal, as `/proc/PID/fd` names it.
+    /// The session's terminal, as [`process::stdio_on`] names it.
     tty: Option<PathBuf>,
     /// The login shell's name.
     login: Option<String>,
@@ -1049,7 +1050,7 @@ impl Owner<'_> {
         self.sampled = Instant::now();
         let leader = self.leader();
         let mut changed = false;
-        let cmdline = leader.and_then(|group| fs::read(format!("/proc/{group}/cmdline")).ok());
+        let cmdline = leader.and_then(process::arguments);
         if let Some(leader) = leader
             && self.typing.is_none()
         {
@@ -1067,10 +1068,7 @@ impl Owner<'_> {
             self.runtime.foreground = foreground;
             changed = true;
         }
-        let directory = self
-            .runtime
-            .child_pid
-            .and_then(|pid| fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        let directory = self.runtime.child_pid.and_then(process::cwd);
         if directory.is_some() && directory != self.runtime.directory {
             self.runtime.directory = directory;
             changed = true;
@@ -1125,9 +1123,8 @@ impl Owner<'_> {
         if self.front.as_ref().is_some_and(|(pid, _)| *pid == leader) {
             return false;
         }
-        let first = fs::read(format!("/proc/{leader}/cmdline"))
-            .ok()
-            .and_then(|cmdline| self.read_running(leader, &cmdline));
+        let first =
+            process::arguments(leader).and_then(|cmdline| self.read_running(leader, &cmdline));
         if first.is_none() && self.runtime.child_pid != Some(leader) {
             // Another shell, or a child that has not become its program yet.
             return self.runtime.running.is_some();
@@ -1150,8 +1147,7 @@ impl Owner<'_> {
 
     fn read_running(&self, leader: u32, cmdline: &[u8]) -> Option<Running> {
         // A pipe or redirection puts something else in one of these.
-        let whole = self.tty.is_some()
-            && (0..3).all(|fd| fs::read_link(format!("/proc/{leader}/fd/{fd}")).ok() == self.tty);
+        let whole = (self.tty.as_deref()).is_some_and(|tty| process::stdio_on(leader, tty));
         Running::read(cmdline, self.login.as_deref(), whole)
     }
 
@@ -1167,7 +1163,7 @@ impl Owner<'_> {
         self.report_seen = Some((modified, leader));
         let bytes = fs::read(&self.report).ok()?;
         let (conversation, pid) = agents::parse_report(&bytes)?;
-        (pid == leader || parent(pid) == Some(leader)).then_some(conversation)
+        (pid == leader || process::parent(pid) == Some(leader)).then_some(conversation)
     }
 
     /// Whether the shell reads a command line now, by its terminal modes.
@@ -1395,6 +1391,7 @@ fn spawn_reader(
 }
 
 /// Wait up to `millis` for the PTY to be readable or hung up.
+#[cfg(not(target_os = "macos"))]
 fn wait_readable(raw: RawFd, millis: i32) -> bool {
     let mut poll = nix::libc::pollfd {
         fd: raw,
@@ -1404,6 +1401,25 @@ fn wait_readable(raw: RawFd, millis: i32) -> bool {
     // SAFETY: `poll` is valid storage for one entry for this call; the
     // owner's master keeps `raw` open until the process ends.
     unsafe { nix::libc::poll(&mut poll, 1, millis) > 0 }
+}
+
+/// The same with `select`: `poll` on macOS does not support devices.
+#[cfg(target_os = "macos")]
+fn wait_readable(raw: RawFd, millis: i32) -> bool {
+    use nix::libc;
+    let none = std::ptr::null_mut();
+    let mut timeout = libc::timeval {
+        tv_sec: (millis / 1000).into(),
+        tv_usec: millis % 1000 * 1000,
+    };
+    // SAFETY: an all-zero set is an empty one, the worker opens far fewer
+    // files than a set holds, and the owner's master keeps `raw` open until
+    // the process ends.
+    unsafe {
+        let mut readable: libc::fd_set = std::mem::zeroed();
+        libc::FD_SET(raw, &mut readable);
+        libc::select(raw + 1, &mut readable, none, none, &mut timeout) > 0
+    }
 }
 
 /// The group credited with output just read: the one in front, or, with the
@@ -1454,11 +1470,9 @@ fn spawn_control(
                     .spawn(move || {
                         let _slot = slot;
                         let mut stream = stream;
-                        let result = stream
-                            .set_read_timeout(Some(Duration::from_millis(250)))
-                            .and_then(|()| {
-                                stream.set_write_timeout(Some(Duration::from_millis(250)))
-                            })
+                        let limit = Some(Duration::from_millis(250));
+                        let result = protocol::time_limit(stream.set_read_timeout(limit))
+                            .and_then(|()| protocol::time_limit(stream.set_write_timeout(limit)))
                             .map_err(anyhow::Error::from)
                             .and_then(|()| relay(&mut stream, &jobs, &wake));
                         // Disconnecting or malformed clients must not end a session.
@@ -1495,6 +1509,11 @@ fn relay(
             "worker peer belongs to a different user"
         );
     }
+    #[cfg(target_os = "macos")]
+    ensure!(
+        nix::unistd::getpeereid(&*stream)?.0 == nix::unistd::getuid(),
+        "worker peer belongs to a different user"
+    );
     let request = protocol::receive(stream)?;
     let wait = if matches!(request, Request::Input { .. }) {
         INPUT_REPLY
@@ -1512,12 +1531,6 @@ fn relay(
     answer
         .recv_timeout(wait)
         .context("worker did not answer in time")?
-}
-
-/// A process's parent, from `/proc/PID/stat`.
-fn parent(pid: u32) -> Option<u32> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    agents::stat_field(&stat, 1)?.parse().ok()
 }
 
 fn unix_millis() -> u64 {

@@ -5,6 +5,7 @@ mod load;
 mod viewport;
 
 use crate::desktop::{
+    platform::keys::held,
     terminal::{PaneCommand, input::pane_shortcut},
     ui::{
         components::{
@@ -242,7 +243,7 @@ impl ImageView {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let ctrl = key.modifiers.control;
+        let ctrl = held(key.modifiers);
         if let Some(command) = pane_shortcut(key, cx) {
             cx.emit(command);
             cx.stop_propagation();

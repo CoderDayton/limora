@@ -220,16 +220,7 @@ impl Limits {
         if self.memory_budget > 0 {
             return self.memory_budget;
         }
-        let total_kib = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|text| {
-                text.lines()
-                    .find_map(|line| line.strip_prefix("MemTotal:"))
-                    .and_then(|rest| rest.split_whitespace().next())
-                    .and_then(|kib| kib.parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        (total_kib * 1024 / 8).max(256 << 20)
+        (crate::process::memory().unwrap_or(0) / 8).max(256 << 20)
     }
 
     /// Concurrent terminal rebuilds: the configured count, else half the

@@ -22,6 +22,7 @@ pub(crate) struct Tool {
 
 #[derive(Debug)]
 struct Build {
+    os: &'static str,
     arch: &'static str,
     url: &'static str,
     sha256: &'static str,
@@ -43,6 +44,7 @@ pub(crate) static RUST_ANALYZER: Tool = Tool {
     version: "2026-11-23",
     builds: &[
         Build {
+            os: "linux",
             arch: "x86_64",
             url: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-23/rust-analyzer-x86_64-unknown-linux-gnu.gz",
             sha256: "99748126069cc1360e2729e45ae7b563a2b885def41c0d600de8e5977a7adf13",
@@ -51,10 +53,20 @@ pub(crate) static RUST_ANALYZER: Tool = Tool {
             binary: "rust-analyzer",
         },
         Build {
+            os: "linux",
             arch: "aarch64",
             url: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-23/rust-analyzer-aarch64-unknown-linux-gnu.gz",
             sha256: "cf7e9c2cd34540da92473d47f0866c9515425da01116e7aaca988c9b19408285",
             size: 15_161_142,
+            archive: Archive::Gzip,
+            binary: "rust-analyzer",
+        },
+        Build {
+            os: "macos",
+            arch: "aarch64",
+            url: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-23/rust-analyzer-aarch64-apple-darwin.gz",
+            sha256: "9d996784c9bc811642edd9d993c8c85e12c7111463a8e426d5e74c27da1bc0a5",
+            size: 14_346_545,
             archive: Archive::Gzip,
             binary: "rust-analyzer",
         },
@@ -68,6 +80,7 @@ pub(crate) static TYPESCRIPT: Tool = Tool {
     version: "7.0.2",
     builds: &[
         Build {
+            os: "linux",
             arch: "x86_64",
             url: "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
             sha256: "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3",
@@ -76,10 +89,20 @@ pub(crate) static TYPESCRIPT: Tool = Tool {
             binary: "package/lib/tsc",
         },
         Build {
+            os: "linux",
             arch: "aarch64",
             url: "https://registry.npmjs.org/@typescript/typescript-linux-arm64/-/typescript-linux-arm64-7.0.2.tgz",
             sha256: "c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea",
             size: 8_900_516,
+            archive: Archive::TarGz,
+            binary: "package/lib/tsc",
+        },
+        Build {
+            os: "macos",
+            arch: "aarch64",
+            url: "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.0.2.tgz",
+            sha256: "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd",
+            size: 9_270_373,
             archive: Archive::TarGz,
             binary: "package/lib/tsc",
         },
@@ -93,6 +116,7 @@ pub(crate) static PYREFLY: Tool = Tool {
     version: "1.5.0",
     builds: &[
         Build {
+            os: "linux",
             arch: "x86_64",
             url: "https://github.com/facebook/pyrefly/releases/download/1.5.0/pyrefly-linux-x86_64.tar.gz",
             sha256: "9ed9fe93a035c94aaf0934ec4246955b340d13031b01731b4d30091a19a5138c",
@@ -101,10 +125,20 @@ pub(crate) static PYREFLY: Tool = Tool {
             binary: "pyrefly",
         },
         Build {
+            os: "linux",
             arch: "aarch64",
             url: "https://github.com/facebook/pyrefly/releases/download/1.5.0/pyrefly-linux-arm64.tar.gz",
             sha256: "352e46f708963b23545a009a23c2f4e471e14f8d1bf08c0900e1e08b346893b5",
             size: 15_903_547,
+            archive: Archive::TarGz,
+            binary: "pyrefly",
+        },
+        Build {
+            os: "macos",
+            arch: "aarch64",
+            url: "https://github.com/facebook/pyrefly/releases/download/1.5.0/pyrefly-macos-arm64.tar.gz",
+            sha256: "c8637fd8ef859facbe70a647ce77fa82b26394d49b5f37c0246fb22b7b5b265e",
+            size: 15_472_477,
             archive: Archive::TarGz,
             binary: "pyrefly",
         },
@@ -118,6 +152,7 @@ pub(crate) static RUFF: Tool = Tool {
     version: "0.17.6",
     builds: &[
         Build {
+            os: "linux",
             arch: "x86_64",
             url: "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-gnu.tar.gz",
             sha256: "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3",
@@ -126,12 +161,22 @@ pub(crate) static RUFF: Tool = Tool {
             binary: "ruff-x86_64-unknown-linux-gnu/ruff",
         },
         Build {
+            os: "linux",
             arch: "aarch64",
             url: "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-gnu.tar.gz",
             sha256: "d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f",
             size: 9_747_726,
             archive: Archive::TarGz,
             binary: "ruff-aarch64-unknown-linux-gnu/ruff",
+        },
+        Build {
+            os: "macos",
+            arch: "aarch64",
+            url: "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-apple-darwin.tar.gz",
+            sha256: "72a886253072cd1bb6a5978a33a5a7add848ee315a8b0f1589f164a11c26328d",
+            size: 9_496_139,
+            archive: Archive::TarGz,
+            binary: "ruff-aarch64-apple-darwin/ruff",
         },
     ],
 };
@@ -143,6 +188,7 @@ pub(crate) static OXFMT: Tool = Tool {
     version: "0.80.0",
     builds: &[
         Build {
+            os: "linux",
             arch: "x86_64",
             url: "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-x86_64-unknown-linux-gnu.tar.gz",
             sha256: "e393d1d65cff7f051cc5eb21fca7e29691dd4e9fdbb9bde09f73cd50cd8ec22d",
@@ -151,12 +197,22 @@ pub(crate) static OXFMT: Tool = Tool {
             binary: "oxfmt-x86_64-unknown-linux-gnu",
         },
         Build {
+            os: "linux",
             arch: "aarch64",
             url: "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-unknown-linux-gnu.tar.gz",
             sha256: "5170d9c9072c1e2da6970524306aeccd107aa1d237f81cff5e2a6011844fb483",
             size: 3_109_510,
             archive: Archive::TarGz,
             binary: "oxfmt-aarch64-unknown-linux-gnu",
+        },
+        Build {
+            os: "macos",
+            arch: "aarch64",
+            url: "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-apple-darwin.tar.gz",
+            sha256: "32a03838f50d2417b55eae71226c940da9d7964b77e49648a51957795527b479",
+            size: 2_901_912,
+            archive: Archive::TarGz,
+            binary: "oxfmt-aarch64-apple-darwin",
         },
     ],
 };
@@ -244,9 +300,10 @@ pub(crate) fn folder() -> Option<PathBuf> {
 
 impl Tool {
     fn build(&self) -> Option<&Build> {
+        use std::env::consts::{ARCH, OS};
         self.builds
             .iter()
-            .find(|build| build.arch == std::env::consts::ARCH)
+            .find(|build| build.os == OS && build.arch == ARCH)
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -313,7 +370,7 @@ pub(crate) fn source(program: &Path) -> String {
 }
 
 fn fetch(tool: &'static Tool, base: &Path) -> Result<PathBuf> {
-    let build = tool.build().context("no download for this processor")?;
+    let build = tool.build().context("no download for this system")?;
     let target = base.join(tool.name).join(tool.version);
     let staging = base.join(format!(".staging-{}-{}", tool.name, std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
