@@ -10,7 +10,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
-The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status. It runs on Linux, on native Wayland (tested on KDE Plasma) and under X11 (XWayland), and on Apple Silicon Macs, where the automated tests pass but nobody has used it by hand yet. It is early software with prototype resource limits.
+The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status. It runs on Linux, on native Wayland (tested on KDE Plasma) and under X11 (XWayland), and on Apple Silicon Macs. It is early software with prototype resource limits.
 
 ```
 shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
