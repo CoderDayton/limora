@@ -23,7 +23,8 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 - **After a reboot.** Each pane of the saved layout returns to its tab and split with its history and a `restored after restart` line, in a shell in the folder it was last in. Panes are revived side by side, not one after another. [Desktop](desktop.md#coming-back-after-a-restart)
 - **Agents resume their own conversation.** The agent that was in front is restarted with its exact conversation id, never the folder's latest. 13 agents are known; Claude Code, Codex, OpenCode and omp are checked against the real CLI. [Desktop](desktop.md#coming-back-after-a-restart)
-- **Not everything.** Other programs (`npm run dev`, `vim`) are not re-run, one-shot agent runs (`claude -p`) are not kept, and an agent with no reported id gets a shell and a note.
+- **Commands you list run again.** `lc restore add "npm run dev"`, or **Settings → Advanced**, has the core start that command again after a reboot or a worker crash, with or without a window. [CLI](cli.md#commands-to-run-again)
+- **Not everything.** Programs that are not listed get a shell and a note naming them, one-shot agent runs (`claude -p`) are not kept, and an agent with no reported id gets a shell and a note.
 - **Removable.** The session hooks and plugins Limora adds to each agent's settings come out again when the setting is turned off, leaving each file as it was.
 
 ## Agents

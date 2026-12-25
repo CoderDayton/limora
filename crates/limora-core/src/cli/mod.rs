@@ -112,6 +112,10 @@ enum Command {
     /// Saved spaces and their live sessions.
     #[cfg(unix)]
     Spaces,
+    /// Commands to run again after a reboot or a worker crash.
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Restore(RestoreCommand),
     /// Inspect or repair a recording file (a session's session.db).
     #[command(subcommand)]
     Recording(RecordingCommand),
@@ -135,6 +139,17 @@ enum Command {
         #[arg(last = true)]
         command: Vec<String>,
     },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum RestoreCommand {
+    /// List the commands.
+    Ls,
+    /// Add COMMAND in one pair of quotes, like "npm run dev". A `*` stands for any arguments.
+    Add { command: String },
+    /// Remove COMMAND, written as `lc restore ls` shows it.
+    Rm { command: String },
 }
 
 #[derive(Subcommand)]
@@ -327,6 +342,7 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
             output.value(&worker::status(&target.directory)?)?
         }
         Command::Spaces => list_spaces(root, output)?,
+        Command::Restore(command) => restore(root, command, output)?,
         Command::Worker {
             directory,
             cwd,
@@ -369,6 +385,46 @@ fn list_sessions(root: &Path, all: bool, output: Output) -> Result<()> {
         print_sessions(&shown, &spaces::load(root));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn restore(root: &Path, command: RestoreCommand, output: Output) -> Result<()> {
+    use crate::coordinator::wire::Request;
+    let commands = restore_commands(
+        root,
+        match command {
+            RestoreCommand::Ls => Request::RestoreList,
+            RestoreCommand::Add { command } => Request::RestoreAdd { command },
+            RestoreCommand::Rm { command } => Request::RestoreRemove { command },
+        },
+    )?;
+    if output.json {
+        return print_json(&json!({ "commands": commands }));
+    }
+    if commands.is_empty() {
+        println!("no commands; add one with `lc restore add \"npm run dev\"`");
+    }
+    for command in commands {
+        println!("{command}");
+    }
+    Ok(())
+}
+
+/// Ask the core for its restore list with one of the `Restore` requests;
+/// a change answers with the list after it.
+#[cfg(unix)]
+pub fn restore_commands(
+    root: &Path,
+    request: crate::coordinator::wire::Request,
+) -> Result<Vec<String>> {
+    let mut reply = crate::coordinator::request(root, request).map_err(|error| {
+        if format!("{error:#}").contains("unknown variant `restore_") {
+            anyhow::anyhow!("the running core is older than this; run `lc restart`")
+        } else {
+            error
+        }
+    })?;
+    serde_json::from_value(reply["commands"].take()).context("the restore list's shape")
 }
 
 #[cfg(unix)]

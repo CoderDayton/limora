@@ -5,6 +5,7 @@ Every command of `lc`, the core's binary (the `limora-core` crate): running the 
 - [Commands](#commands)
 - [The core](#the-core)
 - [Sessions](#sessions)
+- [Commands to run again](#commands-to-run-again)
 - [Limits](#limits)
 - [Session behavior](#session-behavior)
 - [Recording files](#recording-files)
@@ -35,12 +36,17 @@ Sessions
   lc info SESSION           its process, size and folders
   lc spaces                 the window's spaces and their live sessions
 
+Commands to run again after a reboot or a crash
+  lc restore ls             the list
+  lc restore add COMMAND    add one, in quotes; * matches anything
+  lc restore rm COMMAND     remove one, as ls shows it
+
 Recording files
   lc recording show|verify|checkpoint|compact|init|record|resize FILE
 ```
 
 - `--root DIR` picks the data folder. It defaults to `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`, the same folder the window uses. It goes before or after the command, but not after `--`.
-- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking; only `attach` needs the flag in a pipe. `ls`, `status`, `new`, `read`, `spaces`, `stop` and `restart` print text for a person, `attach` draws the terminal, and the rest print JSON.
+- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking; only `attach` needs the flag in a pipe. `ls`, `status`, `new`, `read`, `spaces`, `restore`, `stop` and `restart` print text for a person, `attach` draws the terminal, and the rest print JSON.
 - `SESSION` is a session's id, any unique start of one (8 characters is what `ls` shows), its terminal title (or program name), or the path of a session's folder. An exact id beats a prefix, a prefix beats a title, and a live session beats an ended one with the same title. A name that matches several sessions lists them. Titles ignore case. Anything with a `/` is read as a path, never a title. A folder path works with no core running.
 
 ## The core
@@ -74,6 +80,25 @@ lc attach a1b2c3d4
 - `info` separates a connected worker from a recovered recording. Recorded process details are historical evidence, not a liveness check; read-only inspection never restarts a command.
 - `spaces` reads `ROOT/spaces.json`, which the window writes; `lc` never changes it. A session belongs to the space whose folder, or one of whose worktrees, is the deepest one holding the folder it started in.
 - The CLI renders emulator cells; it does not replay raw program output or terminal effects onto the host terminal. It supports basic keyboard input, colors, Unicode, resizing and bracketed paste. Selection, scrollback navigation and mouse reporting exist only in the desktop window.
+
+## Commands to run again
+
+```sh
+lc restore add "npm run dev"
+lc restore add "cargo run *"
+lc restore ls
+lc restore rm "npm run dev"
+```
+
+A session whose shell was running a listed command when the machine or its worker went down comes back with that command typed into its shell. The list starts empty. It is kept in `ROOT/restore.json` by the core, which must be running to show or change it; a change counts at once. **Settings → Advanced** in the window edits the same list.
+
+- The core brings these sessions back itself, with or without a window: all of them when it starts, and one whose worker crashed within about 10 s. One that is lost again within a minute of coming back is left as it is.
+- An entry matches the whole command, word for word. `*` stands for any text, spaces included, and `npm run dev *` also matches `npm run dev`. An entry cannot start with `*`.
+- Variables are not compared, and the entry decides what runs: `PORT=3000 npm run dev` matches `npm run dev` and comes back as `npm run dev`, while the entry `PORT=3000 npm run dev` comes back with the variable.
+- Only a single command can be listed or run again. One in a pipeline or with its output redirected is not run.
+- A program that is not run again is named in the restored session: `restored after restart · npm run dev was running`.
+- A command that ends on its own is not started again.
+- Sessions started by an older build do not record their command, so theirs is not run again.
 
 ## Limits
 
@@ -116,7 +141,7 @@ Limits that change what a recording means (terminal size, image storage, output 
 - A writer lease stops offline changes or a competing worker from interleaving events with the live owner. `recording show` and `recording verify` work during recording; recording, resizing, checkpointing and compacting a file need the lease, so run them after the worker exits.
 - Live storage failures pause consumption of new PTY output, keep the pending batch, and show the error in `info`. Fixing storage resumes the batch without duplicating it. Ending stays available while paused.
 - Every program in a session sees `LIMORA_SESSION`, the session's folder. At most once a second, after output or when a report lands while the screen is quiet, the worker records the program in front (`process.foreground`), the shell's folder (`process.directory`) and the agent's conversation (`process.agent`). A script run by an interpreter is named by the script, and a `sh` or `bash` launcher of a known agent by the agent; any other shell script or `-c` string stays the shell. The conversation comes from `agent.json`, which an agent's hook or plugin writes (the window adds them, see the desktop docs), and counts only when the process that wrote it is the program in front or its direct child; subagents, Cursor running another agent's hooks and a Codex nested in another Codex are ignored. An agent started with its resume arguments (`claude --resume ID`, `codex resume ID`, and the like) names its conversation without a hook, unless what follows is `latest` or a list index, which name a conversation by its place. A run that answers and quits (`claude -p`, `codex exec`) keeps no conversation.
-- A `lost` session can be revived through the core's `revive` request (launching the window does this for the sessions in its saved layout). The new session's first snapshot is the old recording's terminal, then a `restored after restart` line; it runs the same shell (or `$SHELL` if the session ran something else) in the folder the resumed agent reported, else the last recorded one (`process.directory`), else the starting folder, else its space's folder or your home folder, whichever still exists, while keeping the old session's `process.cwd`, which names its space, and, when a coding agent it knows (listed in the [desktop docs](desktop.md#coming-back-after-a-restart)) was in front with a recorded conversation, types that agent's resume command, such as `claude --resume ID` or `codex resume ID`. Its id is derived from the old one, so asking twice returns the same session. The old recording is marked `replaced` with `replaced_by`. Taking the old recording's writer lease proves its worker is gone; a session whose worker still holds it is refused.
+- A `lost` session can be revived through the core's `revive` request (launching the window does this for the sessions in its saved layout, and the core itself for those that ran a [listed command](#commands-to-run-again)). The new session's first snapshot is the old recording's terminal, then a `restored after restart` line; it runs the same shell (or `$SHELL` if the session ran something else) in the folder the resumed agent reported, else the last recorded one (`process.directory`), else the starting folder, else its space's folder or your home folder, whichever still exists, while keeping the old session's `process.cwd`, which names its space, and, when a coding agent it knows (listed in the [desktop docs](desktop.md#coming-back-after-a-restart)) was in front with a recorded conversation, types that agent's resume command, such as `claude --resume ID` or `codex resume ID`, or else the listed command that was in front. Its id is derived from the old one, so asking twice returns the same session. The old recording is marked `replaced` with `replaced_by`. Taking the old recording's writer lease proves its worker is gone; a session whose worker still holds it is refused.
 - Final checkpoint and exit-metadata failures also pause and retry. The worker stays connected, keeps the observed exit code and publishes `exited` only after the final writes succeed; an already saved checkpoint is not written again.
 
 ## Recording files

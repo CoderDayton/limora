@@ -19,7 +19,7 @@ shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
 ## Features
 
 - **Terminals outlive the window.** Closing the window, killing the coordinator or losing a client leaves the shells running. Reattaching picks up after the last applied event, from a binary snapshot plus the committed journal. See [design](docs/design.md).
-- **Comes back after a reboot.** Each pane returns to its tab and split with its history, a shell in the folder it was in, and the coding agent that was in front resumed in its own conversation by exact id (`claude --resume ID`, `codex resume ID`). 13 agents are known; 4 are checked against the real CLI. Other programs are not re-run. See [Coming back after a restart](docs/desktop.md#coming-back-after-a-restart).
+- **Comes back after a reboot.** Each pane returns to its tab and split with its history, a shell in the folder it was in, and the coding agent that was in front resumed in its own conversation by exact id (`claude --resume ID`, `codex resume ID`). 13 agents are known; 4 are checked against the real CLI. Other commands (`npm run dev`, a server) run again if you list them with `lc restore add`. See [Coming back after a restart](docs/desktop.md#coming-back-after-a-restart).
 - **Agent status.** Claude Code (2.1.295 and later), Codex and OpenCode 2 report idle, working, blocked, done or error over the Program Status Protocol, shown per session and per tab.
 - **Plan usage.** The status bar shows the 5-hour and weekly usage of the Claude Code and Codex accounts you are signed in with, refreshed every five minutes.
 - **Git and pull requests.** Stage, commit, browse history and switch branches beside the terminal, and open, review and merge GitHub pull requests in a tab. See [Files and the status bar](docs/desktop.md#files-and-the-status-bar).
@@ -104,6 +104,7 @@ Press Ctrl-] to detach; the shell keeps running.
 | `lc ls`, `new [DIR] [-- CMD]`, `attach` | List sessions, start one in a folder, use one in this terminal (`--json` observes) |
 | `lc read`, `send`, `receipt`, `resize`, `end`, `info` | Print a session's text, type into it, check a send, resize it, end it, inspect it |
 | `lc spaces` | The window's spaces and their live sessions |
+| `lc restore ls`, `add`, `rm` | The commands to run again after a reboot or a worker crash |
 | `lc recording show\|verify\|checkpoint\|compact\|...` | Inspect or repair a recording file |
 
 Operational notes: `--root DIR` picks another data folder, which must be owned by you with mode 0700; output is JSON when piped; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
@@ -112,7 +113,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 
 | Situation | Use instead | Why |
 | --- | --- | --- |
-| You need a server or a build to keep running across a reboot or a worker crash | A process supervisor such as systemd | A reboot brings back history, a shell and a known agent's conversation; other programs (`npm run dev`, `vim`) are not re-run |
+| You need a service kept up at all times | A process supervisor such as systemd | A listed command runs again after a reboot or a worker crash, from its start and once the core runs; one that exits on its own is not restarted |
 | You need power-loss guarantees | A system with a journaled workflow of its own | Tests cover process crashes, not power loss |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
 | You scroll pagers such as `less` or `man` with the wheel | Another terminal for now | Alternate-scroll mode is not supported, so the wheel does nothing in a full-screen program that does not ask for mouse reports |

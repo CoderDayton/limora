@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::agents::{self, Conversation};
 use crate::limits::limits;
+use crate::restore::Running;
 use crate::session::{DATABASE, Session, default_shell};
 use crate::storage::{Store, parent_directory};
 use crate::terminal::{
@@ -109,6 +110,12 @@ const STATUS_SAVE: Duration = Duration::from_millis(100);
 /// How often, at most, to note the program in front, its folder and its
 /// agent report while output flows.
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+/// How long after output to look for a new program in front on every tick:
+/// a command's first command line can be gone in tens of milliseconds.
+const FRONT_WATCH: Duration = Duration::from_millis(500);
+/// Quiet samples taken after a new program came to the front, which may
+/// still rename itself.
+const FRONT_SETTLE: u8 = 3;
 const RECORDING_CHECK: Duration = Duration::from_secs(1);
 /// A revived shell gets its typed command at its first prompt mark, or once
 /// it reads a command line (see [`reads_command`]) and has printed and gone
@@ -147,6 +154,12 @@ fn space_of(from: &Path) -> Option<PathBuf> {
     cwd.is_dir().then_some(cwd)
 }
 
+/// What ran in `from`'s session, kept until its command is typed again.
+fn running_of(from: &Path) -> Option<Running> {
+    let (_, process) = Store::open(&from.join(DATABASE), false).ok()?.head().ok()?;
+    serde_json::from_value(process?["running"].clone()).ok()
+}
+
 /// Whether a shell with these terminal modes reads a command line, not an
 /// answer to something its startup asked (an update prompt, a passphrase).
 /// A line editor (zsh, bash, fish) reads keys raw and draws them itself. A
@@ -183,6 +196,9 @@ struct Runtime {
     /// The conversation the agent in front last reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<Conversation>,
+    /// The command in front, for the core's restore list; none at a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    running: Option<Running>,
 }
 
 /// A session that continues an earlier one's recording.
@@ -360,6 +376,10 @@ pub fn run(
         foreground: None,
         directory: seed.is_some().then(|| cwd.into()),
         agent: None,
+        running: seed
+            .as_ref()
+            .filter(|_| typed.is_some())
+            .and_then(|seed| running_of(&seed.from)),
     };
     session.set_runtime(&runtime)?;
     let typed = typed.map(String::into_bytes);
@@ -467,6 +487,10 @@ fn run_inner(
         report: directory.join(agents::REPORT),
         report_seen: None,
         agent_leader: None,
+        tty: None,
+        login: default_shell().rsplit('/').next().map(str::to_owned),
+        front: None,
+        settle: 0,
         sample_due: true,
         sampled: Instant::now(),
         typing: typed.map(|bytes| TypeAhead {
@@ -477,6 +501,7 @@ fn run_inner(
         }),
         recording_checked: Instant::now(),
     };
+    owner.tty = owner.master.tty_name();
     owner.serve()
 }
 
@@ -530,6 +555,15 @@ struct Owner<'a> {
     report_seen: Option<(SystemTime, u32)>,
     /// The program in front whose conversation `runtime.agent` holds.
     agent_leader: Option<u32>,
+    /// The session's terminal, as `/proc/PID/fd` names it.
+    tty: Option<PathBuf>,
+    /// The login shell's name.
+    login: Option<String>,
+    /// The program last seen in front and its first command line, none for
+    /// the session's own shell.
+    front: Option<(u32, Option<Running>)>,
+    /// Quiet samples still to take, see [`FRONT_SETTLE`].
+    settle: u8,
     /// Output arrived since the last sample.
     sample_due: bool,
     sampled: Instant,
@@ -948,10 +982,16 @@ impl Owner<'_> {
     /// report lands while the screen is quiet. They say what to bring back
     /// if the worker dies with the machine.
     fn sample(&mut self) {
-        if self.sampled.elapsed() < SAMPLE_EVERY || self.exited {
+        if self.exited {
             return;
         }
-        if !self.sample_due {
+        if self.output_at.elapsed() < FRONT_WATCH {
+            self.watch_front();
+        }
+        if self.sampled.elapsed() < SAMPLE_EVERY {
+            return;
+        }
+        if !self.sample_due && self.settle == 0 && !self.watch_front() {
             // Quiet: one stat a second, for a hook that wrote after the
             // agent's last output.
             self.sampled = Instant::now();
@@ -963,14 +1003,23 @@ impl Owner<'_> {
             }
         }
         self.sample_due = false;
+        self.settle = self.settle.saturating_sub(1);
         self.sampled = Instant::now();
-        let leader = self
-            .master
-            .process_group_leader()
-            .and_then(|group| u32::try_from(group).ok())
-            .filter(|group| *group > 0);
+        let leader = self.leader();
         let mut changed = false;
         let cmdline = leader.and_then(|group| fs::read(format!("/proc/{group}/cmdline")).ok());
+        if let Some(leader) = leader
+            && self.typing.is_none()
+        {
+            // The first program of a pipeline can end before the rest.
+            let running = cmdline
+                .as_deref()
+                .and_then(|cmdline| self.running(leader, cmdline));
+            if running != self.runtime.running {
+                self.runtime.running = running;
+                changed = true;
+            }
+        }
         let foreground = cmdline.as_deref().and_then(agents::program_name);
         if foreground.is_some() && foreground != self.runtime.foreground {
             self.runtime.foreground = foreground;
@@ -1016,6 +1065,52 @@ impl Owner<'_> {
             }
         }
         self.status_dirty |= changed;
+    }
+
+    /// The process leading the terminal's foreground group.
+    fn leader(&self) -> Option<u32> {
+        self.master
+            .process_group_leader()
+            .and_then(|group| u32::try_from(group).ok())
+            .filter(|group| *group > 0)
+    }
+
+    /// Keep the first command line of a program new in front; whether one is.
+    fn watch_front(&mut self) -> bool {
+        let Some(leader) = self.leader() else {
+            return false;
+        };
+        if self.front.as_ref().is_some_and(|(pid, _)| *pid == leader) {
+            return false;
+        }
+        let first = fs::read(format!("/proc/{leader}/cmdline"))
+            .ok()
+            .and_then(|cmdline| self.read_running(leader, &cmdline));
+        if first.is_none() && self.runtime.child_pid != Some(leader) {
+            // Another shell, or a child that has not become its program yet.
+            return self.runtime.running.is_some();
+        }
+        self.front = Some((leader, first));
+        self.settle = FRONT_SETTLE;
+        true
+    }
+
+    fn running(&self, leader: u32, cmdline: &[u8]) -> Option<Running> {
+        let mut running = self.read_running(leader, cmdline)?;
+        if let Some((_, Some(first))) = self.front.as_ref().filter(|(pid, _)| *pid == leader)
+            && first.args != running.args
+        {
+            running.started = first.args.clone();
+            running.whole &= first.whole;
+        }
+        Some(running)
+    }
+
+    fn read_running(&self, leader: u32, cmdline: &[u8]) -> Option<Running> {
+        // A pipe or redirection puts something else in one of these.
+        let whole = self.tty.is_some()
+            && (0..3).all(|fd| fs::read_link(format!("/proc/{leader}/fd/{fd}")).ok() == self.tty);
+        Running::read(cmdline, self.login.as_deref(), whole)
     }
 
     /// A report written since the last read, when the agent that wrote it

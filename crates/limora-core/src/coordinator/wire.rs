@@ -36,6 +36,14 @@ pub enum Request {
         session: String,
         size: Size,
     },
+    /// The commands run again after a reboot or a worker crash.
+    RestoreList,
+    RestoreAdd {
+        command: String,
+    },
+    RestoreRemove {
+        command: String,
+    },
     Control {
         session: String,
         token: Option<String>,

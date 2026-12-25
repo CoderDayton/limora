@@ -475,7 +475,7 @@ impl Shell {
 }
 
 /// A bordered field that lights up while it is in use.
-fn field(id: SharedString, active: bool) -> Stateful<Div> {
+pub(super) fn field(id: SharedString, active: bool) -> Stateful<Div> {
     outlined(theme::radius::MD, theme::token::raised())
         .id(id)
         .h(zpx(34.))

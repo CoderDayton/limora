@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::restore::{self, Rule, Running};
+
 /// The file an agent's hook writes in its session's folder.
 pub const REPORT: &str = "agent.json";
 /// Set in every session's environment to the session's folder.
@@ -332,12 +334,13 @@ pub struct Revival {
 
 /// How to bring back a session from its last recorded runtime: the same
 /// shell in the folder it was last in, and the agent that was in front
-/// resumed in its own conversation. `exists` checks a folder, `shell` is
-/// `$SHELL`.
+/// resumed in its own conversation, or the command that was in front run
+/// again when `rules` list it. `exists` checks a folder, `shell` is `$SHELL`.
 pub fn revival(
     process: &Value,
     shell: &str,
     home: &Path,
+    rules: &[Rule],
     exists: impl Fn(&Path) -> bool,
 ) -> Revival {
     let strings = |value: &Value| -> Vec<String> {
@@ -385,16 +388,26 @@ pub fn revival(
         .flatten()
         .find(|path| path.is_absolute() && exists(path))
         .unwrap_or_else(|| home.to_owned());
-    let banner = match (&resume, front.filter(|name| by_program(name).is_some())) {
-        (Some(_), _) | (None, None) => "restored after restart".to_owned(),
-        (None, Some(name)) => {
-            format!("restored after restart · {name} had no recorded conversation to resume")
-        }
+    let running: Option<Running> = serde_json::from_value(process["running"].clone()).ok();
+    let typed = match &resume {
+        Some((argv, _)) => Some(argv.join(" ")),
+        None => running
+            .as_ref()
+            .and_then(|running| restore::command(rules, running)),
     };
+    let agent = front.filter(|name| by_program(name).is_some());
+    let mut banner = "restored after restart".to_owned();
+    if typed.is_none() {
+        if let Some(name) = agent {
+            banner += &format!(" · {name} had no recorded conversation to resume");
+        } else if let Some(running) = &running {
+            banner += &format!(" · {} was running", running.label());
+        }
+    }
     Revival {
         cwd,
         command,
-        typed: resume.map(|(argv, _)| argv.join(" ") + "\r"),
+        typed: typed.map(|line| line + "\r"),
         banner,
     }
 }
@@ -600,7 +613,7 @@ mod tests {
             "agent": { "agent": "claude", "id": "c-1", "cwd": "/project" }
         });
         assert_eq!(
-            revival(&process, shell, home, everywhere),
+            revival(&process, shell, home, &[], everywhere),
             Revival {
                 cwd: "/project".into(),
                 command: vec!["/bin/zsh".into(), "-l".into()],
@@ -611,21 +624,48 @@ mod tests {
         // Quit before the restart: a shell in the last folder, nothing typed.
         let mut quit = process.clone();
         quit["foreground"] = json!("zsh");
-        let back = revival(&quit, shell, home, everywhere);
+        let back = revival(&quit, shell, home, &[], everywhere);
         assert_eq!((back.cwd.as_path(), back.typed), (Path::new("/now"), None));
         // In front, but its report is another agent's.
         let mut other = process.clone();
         other["foreground"] = json!("codex");
-        let back = revival(&other, shell, home, everywhere);
+        let back = revival(&other, shell, home, &[], everywhere);
         assert_eq!(back.typed, None);
         assert!(back.banner.contains("codex had no recorded conversation"));
         // A program that is not a shell comes back as the login shell.
         let program = json!({ "command": ["npm", "run", "dev"], "cwd": "/start" });
-        let back = revival(&program, shell, home, everywhere);
+        let back = revival(&program, shell, home, &[], everywhere);
         assert_eq!(back.command, vec!["/bin/zsh".to_owned()]);
         assert_eq!(back.cwd, Path::new("/start"));
         // Folders that are gone fall back to home.
-        let back = revival(&process, shell, home, |_| false);
+        let back = revival(&process, shell, home, &[], |_| false);
         assert_eq!(back.cwd, home);
+    }
+
+    #[test]
+    fn a_revival_runs_only_a_listed_command_again() {
+        let rules = [Rule::parse("PORT=1 npm run dev").unwrap()];
+        let back = |running: Value, front: &str| {
+            let process = json!({
+                "command": ["/bin/zsh"], "directory": "/now",
+                "foreground": front, "running": running
+            });
+            let back = revival(&process, "/bin/zsh", Path::new("/home/u"), &rules, |_| true);
+            (back.typed, back.banner)
+        };
+        let dev = json!({ "args": ["npm", "run", "dev"], "whole": true });
+        assert_eq!(
+            back(dev, "npm"),
+            (
+                Some("PORT=1 npm run dev\r".into()),
+                "restored after restart".into()
+            )
+        );
+        let piped = json!({ "args": ["npm", "run", "dev"], "whole": false });
+        let note = "restored after restart · npm run dev was running";
+        assert_eq!(back(piped, "npm"), (None, note.into()));
+        let vim = json!({ "args": ["vim", "a.rs"], "whole": true });
+        let note = "restored after restart · vim a.rs was running";
+        assert_eq!(back(vim, "vim"), (None, note.into()));
     }
 }

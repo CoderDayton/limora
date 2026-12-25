@@ -17,7 +17,11 @@ pub use sessions::{
 };
 use spaces::spaces;
 pub use spaces::{Space, folder_name};
-use std::{collections::HashSet, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Duration,
+};
 pub(crate) use worktrees::clear_cache;
 pub use worktrees::{Signals, Worktree};
 
@@ -29,6 +33,8 @@ pub struct Snapshot {
     pub space_git: Option<(PathBuf, Option<SpaceGit>)>,
     pub cwd_git: Option<SpaceGit>,
     pub core_error: Option<String>,
+    /// Sessions the core continued in another, and which.
+    pub replaced: HashMap<String, String>,
     /// The focused session's current directory.
     pub cwd: Option<PathBuf>,
     pub git: Git,
@@ -90,7 +96,10 @@ pub fn sessions(request: &Query) -> Snapshot {
     match coordinator::request_within(&request.root, Request::List, Duration::from_secs(2))
         .and_then(limora_core::api::entries)
     {
-        Ok(list) => snapshot.spaces = spaces(&request.root, &list, &gather),
+        Ok(list) => {
+            snapshot.spaces = spaces(&request.root, &list, &gather);
+            snapshot.replaced = sessions::replaced(&list);
+        }
         Err(error) => {
             // Saved spaces still show while the core is down.
             snapshot.spaces = spaces(&request.root, &[], &gather);

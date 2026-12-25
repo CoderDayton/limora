@@ -3,7 +3,7 @@ pub(crate) mod menu;
 pub(crate) mod revive;
 pub(crate) mod startup;
 
-use super::tabs::{Axis, Mode, Tab};
+use super::tabs::{Axis, Mode, Tab, names};
 use crate::{
     client::Phase,
     desktop::{
@@ -15,6 +15,7 @@ use crate::{
     worker::protocol::{self, Request},
 };
 use gpui::{Context, Window};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 impl Shell {
@@ -257,6 +258,7 @@ impl Shell {
                     .or_else(|| here.clone());
             }
         }
+        self.follow_replaced(&snapshot.replaced, cx);
         self.drop_ended_shells();
         self.tab_new_sessions();
         self.drop_ended_panes();
@@ -785,6 +787,100 @@ impl Shell {
                 self.panes.remove(pane);
                 self.editors.remove(pane);
             }
+        }
+        cx.notify();
+    }
+
+    /// Panes of sessions the core brought back while the window was open go
+    /// on with the sessions that continue them.
+    fn follow_replaced(&mut self, replaced: &HashMap<String, String>, cx: &mut Context<Self>) {
+        let snapshot = &self.snapshot;
+        // Also those of sessions the launch brought back.
+        if names::follow(&mut self.names, replaced, |new| {
+            snapshot.session(new).is_some()
+        }) && let Err(error) = names::save(&self.root, &self.names)
+        {
+            eprintln!("limora: names of restored sessions not saved: {error:#}");
+        }
+        let held: Vec<String> = self
+            .tabs
+            .iter()
+            .flat_map(Tab::panes)
+            .map(str::to_owned)
+            .chain(self.closed.iter().cloned())
+            .filter(|pane| replaced.contains_key(pane))
+            .collect();
+        let mut moved = false;
+        for old in held {
+            let new = names::successor(replaced, &old);
+            // An earlier refresh may have seen it before the old one was
+            // marked, and given it a tab; one the user moved to stays there.
+            if self.snapshot.session(new).is_none() || self.focus == new {
+                continue;
+            }
+            let new = new.to_owned();
+            if self.closed.remove(&old) {
+                self.closed.insert(new);
+                continue;
+            }
+            self.forget(&new);
+            self.rename_session(&old, &new);
+            moved = true;
+        }
+        if !moved {
+            return;
+        }
+        // Attaching needs the window, which a refresh does not have.
+        let (shell, handle) = (cx.entity().downgrade(), self.window);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = shell.update(cx, |this, cx| this.attach_shown(window, cx));
+            });
+        });
+    }
+
+    fn rename_session(&mut self, old: &str, new: &str) {
+        for tab in &mut self.tabs {
+            tab.rename(old, new);
+        }
+        for pane in std::iter::once(&mut self.focus)
+            .chain(self.maximized.as_mut())
+            .chain(self.space_focus.values_mut())
+        {
+            if pane == old {
+                *pane = new.to_owned();
+            }
+        }
+        if let Some(seen) = self.seen.remove(old) {
+            self.seen.insert(new.to_owned(), seen);
+        }
+        self.panes.remove(old);
+    }
+
+    /// Attach the panes on screen that lost their view to [`Self::rename_session`].
+    /// The keyboard stays where it was, or moves on with the pane that had it.
+    fn attach_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = window.focused(cx);
+        let typing = self
+            .terminal
+            .as_ref()
+            .is_some_and(|view| view.read(cx).focus.contains_focused(window, cx));
+        for pane in self.shown_panes() {
+            self.mount(&pane, window, cx);
+        }
+        if let Some(view) = self.panes.get(&self.focus).map(|pane| pane.view.clone())
+            && self.terminal.as_ref() != Some(&view)
+        {
+            self.status = view.read(cx).status();
+            self.terminal = Some(view);
+            if typing || held.is_none() {
+                self.focus_pane(window, cx);
+                cx.notify();
+                return;
+            }
+        }
+        if let Some(held) = held {
+            held.focus(window, cx);
         }
         cx.notify();
     }

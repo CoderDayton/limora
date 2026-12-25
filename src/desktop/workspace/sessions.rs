@@ -149,6 +149,17 @@ pub(super) fn settle(spaces: &mut [Space], cwds: &std::sync::Mutex<Cwds>) {
     cwds.retain(|selector| live.contains(selector));
 }
 
+/// Each replaced session and the one that continues it.
+pub(super) fn replaced(list: &[Recording]) -> std::collections::HashMap<String, String> {
+    list.iter()
+        .filter(|entry| entry.state() == RecordingState::Replaced)
+        .filter_map(|entry| {
+            let by = entry.last_process["replaced_by"].as_str()?;
+            Some((entry.name.clone()?, by.to_owned()))
+        })
+        .collect()
+}
+
 pub(super) fn session(entry: &Recording) -> Option<Session> {
     let selector = entry.name.clone()?;
     let process = &entry.last_process;

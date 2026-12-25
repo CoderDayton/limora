@@ -2,7 +2,7 @@
 //! Rows come from `catalog`; their controls are in `controls`.
 use super::{
     catalog::{self, CATEGORIES, Category, Control, Extra, Group, Item},
-    gallery, themes,
+    gallery, restore, themes,
 };
 use crate::desktop::{
     settings,
@@ -46,6 +46,7 @@ pub(crate) struct SettingsUi {
     pub(crate) all_themes: bool,
     pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
     pub(crate) tools_task: Option<gpui::Task<()>>,
+    pub(crate) restore: restore::RestoreUi,
     /// What an action button last reported: its key, text and a link to open.
     pub(crate) note: Option<(&'static str, String, Option<String>)>,
 }
@@ -75,6 +76,7 @@ impl SettingsUi {
             all_themes: false,
             tools: Vec::new(),
             tools_task: None,
+            restore: Default::default(),
             note: None,
         }
     }
@@ -227,7 +229,9 @@ impl Shell {
             return;
         };
         let text = editing.input.read(cx).text();
-        if self.settings_ui.open_select == Some(editing.key) {
+        if key == restore::NEW {
+            self.add_restore(text, cx);
+        } else if self.settings_ui.open_select == Some(editing.key) {
             self.pick_first_match(key, &text, window, cx);
         } else if let Some(item) = catalog::item(key) {
             self.change_pref(item, Some(text.into()), window, cx);
@@ -404,7 +408,8 @@ impl Shell {
                 let query = ui.query.read(cx).text();
                 let found = search(&query);
                 let themes = gallery::search(&self.themes.library, &query);
-                let results = found.len() + themes.len();
+                let restore = restore_group(&query);
+                let results = found.len() + themes.len() + restore.iter().len();
                 let count = format!(
                     "{results} result{} for “{}”",
                     if results == 1 { "" } else { "s" },
@@ -427,7 +432,8 @@ impl Shell {
                             .child(self.theme_cards(Some("Themes"), &themes, cx))
                             .into_any_element()
                     });
-                    settings.into_iter().chain(themes).collect()
+                    let restore = restore.map(|group| self.settings_group(group, cx));
+                    settings.into_iter().chain(themes).chain(restore).collect()
                 };
                 ("Search".into(), count.into(), body)
             };
@@ -517,6 +523,7 @@ impl Shell {
             )
             .map(|card| match group.extra {
                 Extra::LanguageTools => card.child(self.language_tools(cx)),
+                Extra::RestoreList => card.child(self.restore_list(cx)),
                 Extra::ThemePicker => card.child(self.theme_picker(cx)),
                 Extra::ThemeProblems => card.children(self.theme_problems(cx)),
                 Extra::None | Extra::TerminalPreview => card,
@@ -640,6 +647,20 @@ fn search(query: &str) -> Vec<(&'static Category, &'static Item)> {
         }
     }
     found
+}
+
+/// The restore list's group, which has no rows [`search`] could find, when
+/// it mentions every word of `query`.
+fn restore_group(query: &str) -> Option<&'static Group> {
+    let group = CATEGORIES
+        .iter()
+        .flat_map(|category| category.groups)
+        .find(|group| group.extra == Extra::RestoreList)?;
+    let text = format!("{} {}", group.title, group.hint).to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| text.contains(&word.to_lowercase()))
+        .then_some(group)
 }
 
 #[cfg(test)]

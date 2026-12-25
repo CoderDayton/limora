@@ -112,6 +112,7 @@ impl Pane {
 
 pub(super) struct Shell {
     pub(crate) root: PathBuf,
+    pub(crate) window: gpui::AnyWindowHandle,
     pub(crate) focus: String,
     /// The visible pane; none once the last tab is closed.
     pub(crate) terminal: Option<Entity<TerminalView>>,
@@ -425,6 +426,7 @@ impl Shell {
                 theme::size::FILES,
                 state::MIN_FILES,
             ),
+            window: window.window_handle(),
             refreshes: 0,
             space_path: None,
             unfolded: saved.unfolded.into_iter().collect(),

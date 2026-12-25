@@ -1713,3 +1713,89 @@ fn a_session_killed_with_the_machine_comes_back_with_its_history_and_agent() -> 
     lc_json(root, &["stop"])?;
     Ok(())
 }
+
+/// The session that replaced `name`, once the core brought it back.
+fn successor(root: &Path, name: &str) -> Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let listed = lc_json(root, &["ls", "--all"])?;
+        let entry = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["name"] == name);
+        if let Some(by) = entry.and_then(|entry| entry["last_process"]["replaced_by"].as_str()) {
+            return Ok(by.to_owned());
+        }
+        ensure!(Instant::now() < deadline, "{name} never came back");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn only_listed_commands_run_again_after_a_reboot_or_a_crash() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin)?;
+    // Becomes another program soon, as `cargo run` does.
+    let serve = "#!/bin/sh\necho \"serving:$PORT:$*\"\nsleep 0.1\nexec sleep 300\n";
+    std::fs::write(bin.join("serve"), serve)?;
+    std::fs::set_permissions(bin.join("serve"), std::fs::Permissions::from_mode(0o755))?;
+    let here = root.to_str().context("utf-8 root")?;
+
+    lc_in(root, &bin, &["restart"])?;
+    assert!(
+        !lc(root, &["restore", "add", "serve | cat"])?
+            .status
+            .success()
+    );
+    lc_json(root, &["restore", "add", "PORT=7 serve web *"])?;
+    lc_json(root, &["restore", "add", "vim"])?;
+    lc_json(root, &["restore", "rm", "vim"])?;
+    let list = json!({ "commands": ["PORT=7 serve web *"] });
+    assert_eq!(lc_json(root, &["restore", "ls"])?, list);
+
+    let start = |line: &str| -> Result<(PathBuf, String)> {
+        let (directory, name) = session_name(&lc_in(root, &bin, &["new", here])?)?;
+        lc_json(root, &["send", &name, line])?;
+        wait(|| {
+            let process = &limora_core::worker::status(&directory)?["process"];
+            let running = process["running"]["args"].as_array();
+            Ok(running.is_some_and(|args| args.iter().any(|arg| arg == "300")))
+        })
+        .with_context(|| format!("{line}: {:?}", limora_core::worker::status(&directory)))?;
+        Ok((directory, name))
+    };
+    let (listed_dir, listed) = start("serve web 'a b'")?;
+    let (other_dir, other) = start("serve api")?;
+    let (piped_dir, piped) = start("serve web x | cat")?;
+
+    lc_json(root, &["stop"])?;
+    for directory in [&listed_dir, &other_dir, &piped_dir] {
+        kill_session(directory)?;
+    }
+    lc_in(root, &bin, &["restart"])?;
+
+    let back = successor(root, &listed)?;
+    wait(|| Ok(screen_text(root, &back)?.contains("serving:7:web a b")))?;
+
+    for (name, command) in [(&other, "serve api"), (&piped, "serve web x")] {
+        let revived = limora_core::cli::revive_session(root, name, Size::new(100, 30)?)?;
+        assert_eq!(revived["reused"], Value::Null, "the core left it alone");
+        let (_, new) = session_name(&revived)?;
+        lc_json(root, &["send", &new, "echo at-$((40 + 2))"])?;
+        wait(|| Ok(screen_text(root, &new)?.contains("at-42")))?;
+        let text = screen_text(root, &new)?;
+        let note = format!("restored after restart · {command} was running");
+        assert!(text.contains(&note), "{text}");
+        assert_eq!(text.matches("serving:").count(), 1, "{text}");
+    }
+
+    // A worker that dies while the core runs.
+    let (crashed_dir, crashed) = start("serve web y")?;
+    kill_session(&crashed_dir)?;
+    let back = successor(root, &crashed)?;
+    wait(|| Ok(screen_text(root, &back)?.contains("serving:7:web y")))?;
+    Ok(())
+}

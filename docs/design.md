@@ -67,6 +67,8 @@ The new recording's first snapshot is the old one's terminal state, so history c
 
 An agent is resumed by its exact conversation id, never by "the latest in this folder", which reopens the wrong conversation as soon as two agents share a folder. A running agent exposes no id in its environment or open files, so the id is reported: every program sees `LIMORA_SESSION`, and a session hook or plugin in the agent's own settings writes the id there. The worker accepts a report only from the program in front or its direct child, which leaves out subagents and nested agents, and it records which program is in front, which is what tells an agent that was running from one that had been quit. The resume command is typed into the shell rather than run in its place, so quitting the agent leaves a prompt, and it is typed only once the shell reads a command line.
 
+Other programs run again only when the user listed them, since starting a server or a build nobody asked for can do harm. The list is the core's (`ROOT/restore.json`), so it works with no window. The worker records the command line of the program in front, both as it started and as it is now, because `npm` and others rewrite theirs. A pipeline or a redirection cannot be rebuilt from its processes, so it gets a note instead of a command. A listed command is typed into the shell like an agent's, and the core types what the list says, not what it saw: variables set for the command are not recorded.
+
 Workers stay one per session. One process for all of them would save about 1 to 3 MiB a session (a worker's own memory is 0.2 to 2.6 MiB) and make every shell die with it.
 
 The cost is that Limora edits other programs' settings files. It adds only its own entries, to the session-start and prompt events only, and takes them out again when the setting is turned off ([Desktop](desktop.md#coming-back-after-a-restart)).
@@ -87,14 +89,14 @@ The cost is that Limora edits other programs' settings files. It adds only its o
 - Terminal dimensions reserve at least 132 columns within the 1,000,000-cell limit, including for narrow grids. That caps height at 7,575 rows so output can switch between the legacy 80- and 132-column modes.
 - Memory use grows with scrollback; disk-backed paging and retention are pending. The worker compresses cold scrollback pages with ghostty's `Terminal::compress` every 4 MiB of applied output and after 2 s idle; this changes storage only ([Performance](performance.md#worker-memory-after-a-burst)). The window's replica engine does the same on its mirror thread, within a 1 ms budget per tick ([Performance](performance.md#window-replica-memory)). Scrollback is not pre-allocated: the pinned ghostty-vt 0.9.0 exposes only `set_scrollback_max_bytes` and `set_scrollback_max_lines` and no capacity reservation, so the worker reserves only its read buffer and reply queue.
 - Snapshots require the pinned engine, so a recording made with another engine version is refused and listed as `broken`; its file is left as it is. A migration or legacy-decoder path is pending.
-- Worker survival is tested across launcher exit. A worker's death or a reboot preserves committed history, not the running program; a revive then starts a shell and resumes a known agent's conversation, and re-runs nothing else. Revival is tested with a stand-in agent and checked by hand against Claude Code, Codex, OpenCode and omp.
+- Worker survival is tested across launcher exit. A worker's death or a reboot preserves committed history, not the running program; a revive then starts a shell and resumes a known agent's conversation or runs a listed command again from its start, and nothing else. Revival is tested with a stand-in agent and checked by hand against Claude Code, Codex, OpenCode and omp.
 - Forced-termination tests establish process-crash behavior, not power-loss safety.
 - Recovery is tested for the listed fixtures. Full graphics, glyph and terminal feature compatibility remains to be established before a release claim.
 - Linux is the tested platform.
 
 ## Out of scope
 
-- Re-running a program after the worker or machine dies, other than a shell and a known coding agent's conversation.
+- Re-running a program after the worker or machine dies, other than a shell, a known coding agent's conversation and a listed command.
 - Automatic compaction or history deletion.
 - Replaying raw program output or terminal effects onto the host terminal.
 - Clipboard and notification effects from recorded or replayed sessions.

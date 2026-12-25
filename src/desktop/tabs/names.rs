@@ -20,6 +20,37 @@ pub(crate) fn save(root: &Path, names: &HashMap<String, String>) -> Result<()> {
     )
 }
 
+/// The session `replaced` leads to from `old`, through any in between.
+pub(crate) fn successor<'a>(replaced: &'a HashMap<String, String>, old: &'a str) -> &'a str {
+    let mut now = old;
+    // Bounded, so a damaged chain cannot loop.
+    for _ in 0..replaced.len() {
+        now = replaced.get(now).map_or(now, String::as_str);
+    }
+    now
+}
+
+/// Move the names of replaced sessions to the ones that continue them, if
+/// `listed`. True when one moved.
+pub(crate) fn follow(
+    names: &mut HashMap<String, String>,
+    replaced: &HashMap<String, String>,
+    listed: impl Fn(&str) -> bool,
+) -> bool {
+    let moves: Vec<(String, String)> = names
+        .keys()
+        .map(|old| (old.clone(), successor(replaced, old).to_owned()))
+        .filter(|(old, new)| old != new && listed(new))
+        .collect();
+    for (old, new) in &moves {
+        if let Some(name) = names.remove(old) {
+            // One given since stays.
+            names.entry(new.clone()).or_insert(name);
+        }
+    }
+    !moves.is_empty()
+}
+
 /// The label to show. Titles that are only a path are skipped.
 pub(crate) fn label<'a>(
     custom: Option<&'a str>,
@@ -105,6 +136,29 @@ mod tests {
             label(None, Some("Fix: /tmp issue"), "zsh"),
             "Fix: /tmp issue"
         );
+    }
+
+    #[test]
+    fn a_name_follows_its_session_to_the_one_that_continues_it() {
+        let map = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+                .collect()
+        };
+        let replaced = map(&[("a", "b"), ("b", "c"), ("d", "gone"), ("e", "f")]);
+        let mut names = map(&[
+            ("a", "api"),
+            ("d", "db"),
+            ("e", "old"),
+            ("f", "new"),
+            ("g", "git"),
+        ]);
+        let listed = |name: &str| name != "gone";
+        assert!(follow(&mut names, &replaced, listed));
+        let moved = map(&[("c", "api"), ("d", "db"), ("f", "new"), ("g", "git")]);
+        assert_eq!(names, moved);
+        assert!(!follow(&mut names, &replaced, listed));
     }
 
     #[test]

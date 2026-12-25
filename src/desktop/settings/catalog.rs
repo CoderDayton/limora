@@ -68,6 +68,8 @@ pub(crate) enum Extra {
     /// Theme files that did not load.
     ThemeProblems,
     LanguageTools,
+    /// The core's commands to run again.
+    RestoreList,
 }
 
 #[derive(Debug)]
@@ -1566,6 +1568,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     ),
                 ],
             ),
+            Group {
+                title: "Commands to restore",
+                hint: "Run again in their pane after a reboot or a crash. A * stands for any arguments. Also edited with lc restore.",
+                extra: Extra::RestoreList,
+                items: &[],
+            },
             group(
                 "Data",
                 "",

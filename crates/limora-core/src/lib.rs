@@ -12,6 +12,7 @@ pub mod client;
 #[cfg(unix)]
 pub mod coordinator;
 pub mod limits;
+pub mod restore;
 pub mod session;
 pub mod storage;
 pub mod terminal;

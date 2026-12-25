@@ -8,6 +8,7 @@
 mod heads;
 mod hub;
 mod registry;
+mod restart;
 pub(crate) mod unit;
 mod viewer;
 pub mod wire;
@@ -30,6 +31,7 @@ use tokio::sync::Semaphore;
 use crate::agents;
 use crate::api::Recording;
 use crate::limits::{self, limits};
+use crate::restore;
 use crate::session::{DATABASE, default_shell};
 use crate::storage::Store;
 use crate::worker::{self, protocol};
@@ -91,6 +93,8 @@ struct ContextState {
     /// Folders of sessions being started, counted once against the
     /// recording limit whether or not they exist yet.
     reserved: Mutex<HashSet<String>>,
+    /// Held while the restore list is changed.
+    restore: Mutex<()>,
     requests: Arc<AtomicUsize>,
     attached: Arc<AtomicUsize>,
     hubs: Arc<Hubs>,
@@ -174,6 +178,7 @@ pub fn serve(root: &Path) -> Result<()> {
         controllers: Mutex::new(HashMap::new()),
         starts: Mutex::new(HashMap::new()),
         reserved: Mutex::new(HashSet::new()),
+        restore: Mutex::new(()),
         requests: Arc::new(AtomicUsize::new(0)),
         attached: Arc::new(AtomicUsize::new(0)),
         hubs: Arc::new(Hubs::default()),
@@ -201,6 +206,7 @@ pub fn serve(root: &Path) -> Result<()> {
         if let Some(hints) = hints {
             tokio::spawn(hint_loop(hints, Arc::clone(&state)));
         }
+        tokio::spawn(restart::run(Arc::clone(&state)));
         accept(listener, state, &socket).await
     })
 }
@@ -296,14 +302,18 @@ async fn on_state<T: Send + 'static>(
     blocking(move || work(&state)).await
 }
 
+fn head(heads: &Heads, database: &Path) -> Result<heads::Head> {
+    heads.get(database, |database| {
+        let mut store = Store::open(database, false)?;
+        let (sequence, process) = store.head()?;
+        Ok((store.id, sequence, process))
+    })
+}
+
 /// One listing entry: the recording's head and whether its worker answers.
 fn inspect(heads: &Heads, path: &Path, probe_deadline: Instant) -> Recording {
     let read = || -> Result<Recording> {
-        let (id, sequence, process) = heads.get(&path.join(DATABASE), |database| {
-            let mut store = Store::open(database, false)?;
-            let (sequence, process) = store.head()?;
-            Ok((store.id, sequence, process))
-        })?;
+        let (id, sequence, process) = head(heads, &path.join(DATABASE))?;
         let status = protocol::sample_status(
             path,
             probe_deadline.min(Instant::now() + STATUS_PROBE_BUDGET),
@@ -508,7 +518,8 @@ fn revive_alone(
     {
         process["agent"] = Value::Null;
     }
-    let plan = agents::revival(&process, &shell, &home, Path::is_dir);
+    let rules = restore::rules(state.registry.root());
+    let plan = agents::revival(&process, &shell, &home, &rules, Path::is_dir);
     let seed = worker::Seed {
         from: old.to_path_buf(),
         banner: plan.banner,
@@ -518,6 +529,18 @@ fn revive_alone(
     mark_replaced(&mut previous, process, id)?;
     receipt["revived_from"] = json!(name);
     Ok(receipt)
+}
+
+/// Change or read the restore list, answering with what it holds after.
+fn restore_list(
+    state: &ContextState,
+    change: impl FnOnce(&Path) -> Result<Vec<String>>,
+) -> Result<Value> {
+    let _held = state
+        .restore
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(json!({ "commands": change(state.registry.root())? }))
 }
 
 fn space_home(root: &Path, process: &Value) -> Option<std::path::PathBuf> {
@@ -604,6 +627,21 @@ async fn handle(
         }
         Request::Revive { session, size } => {
             on_state(state, move |state| revive(state, &session, size)).await?
+        }
+        Request::RestoreList => {
+            on_state(state, |state| restore_list(state, restore::commands)).await?
+        }
+        Request::RestoreAdd { command } => {
+            on_state(state, move |state| {
+                restore_list(state, |root| restore::add(root, &command))
+            })
+            .await?
+        }
+        Request::RestoreRemove { command } => {
+            on_state(state, move |state| {
+                restore_list(state, |root| restore::remove(root, &command))
+            })
+            .await?
         }
         Request::Control {
             session,

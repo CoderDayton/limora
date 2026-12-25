@@ -5,6 +5,7 @@ pub(crate) mod catalog;
 pub(crate) mod controls;
 mod gallery;
 mod licenses;
+mod restore;
 pub(crate) mod themes;
 mod tools;
 pub(crate) mod view;
