@@ -12,9 +12,7 @@ use files::files;
 pub use limora_git::{Badge, Git, Summary as SpaceGit};
 use limora_git::{summary as space_git, toplevel};
 use sessions::settle;
-pub use sessions::{
-    Cwds, SETTLE, Session, State, foreground, foreground_leader, login_shell, process_cwd,
-};
+pub use sessions::{Cwds, SETTLE, Session, State, foreground, login_shell};
 use spaces::spaces;
 pub use spaces::{Space, folder_name};
 use std::{

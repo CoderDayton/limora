@@ -102,7 +102,7 @@ fn marked_path(output: &str) -> Option<&str> {
         .find_map(|line| line.trim_end().strip_prefix(PATH_MARK))
 }
 
-fn login_path(shell: &str) -> Option<String> {
+pub(crate) fn login_path(shell: &str) -> Option<String> {
     login_path_within(shell, PROBE_LIMIT)
 }
 

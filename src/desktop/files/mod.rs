@@ -10,7 +10,12 @@ pub(crate) mod tabs;
 
 use crate::desktop::{
     settings::catalog,
-    shell::{Shell, chrome::drag_region, format::folder_name},
+    shell::{
+        Shell,
+        chrome::{drag_region, lights_room},
+        format::folder_name,
+        layout::DraggedEdge,
+    },
     ui::{
         components::{
             InputState, SNAPPY, SearchBox, Tip, card_header, chevron, dot, glyph, keyed, line,
@@ -321,6 +326,7 @@ impl Shell {
             .pl(zpx(space::S10))
             .pr(zpx(space::S8))
             .gap(zpx(space::S2))
+            .children(lights_room(window).filter(|_| self.on_left(DraggedEdge::Files)))
             .child(self.action_button(
                 "hide-files",
                 icon::PANEL,

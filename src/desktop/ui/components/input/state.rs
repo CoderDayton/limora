@@ -81,6 +81,26 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-z", Redo, at),
         KeyBinding::new("ctrl-y", Redo, at),
     ]);
+    if crate::desktop::platform::keys::MAC {
+        cx.bind_keys([
+            KeyBinding::new("alt-backspace", DeleteWordLeft, at),
+            KeyBinding::new("alt-delete", DeleteWordRight, at),
+            KeyBinding::new("alt-left", WordLeft, at),
+            KeyBinding::new("alt-right", WordRight, at),
+            KeyBinding::new("alt-shift-left", SelectWordLeft, at),
+            KeyBinding::new("alt-shift-right", SelectWordRight, at),
+            KeyBinding::new("cmd-left", Home, at),
+            KeyBinding::new("cmd-right", End, at),
+            KeyBinding::new("cmd-shift-left", SelectHome, at),
+            KeyBinding::new("cmd-shift-right", SelectEnd, at),
+            KeyBinding::new("cmd-a", SelectAll, at),
+            KeyBinding::new("cmd-c", Copy, at),
+            KeyBinding::new("cmd-x", Cut, at),
+            KeyBinding::new("cmd-v", Paste, at),
+            KeyBinding::new("cmd-z", Undo, at),
+            KeyBinding::new("cmd-shift-z", Redo, at),
+        ]);
+    }
 }
 
 /// The text changed by typing, pasting, undo or the clear button; not by

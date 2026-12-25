@@ -3,6 +3,7 @@ use super::{
     core::{LineType, buffer::Selection, motion, pairs},
     overview::Drag as ScrollDrag,
 };
+use crate::desktop::platform::keys::{MAC, held};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -122,6 +123,21 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, Some("FastCodeEditor")),
         KeyBinding::new("cmd-v", Paste, Some("FastCodeEditor")),
     ]);
+    if MAC {
+        let at = Some("FastCodeEditor");
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, at),
+            KeyBinding::new("cmd-right", End, at),
+            KeyBinding::new("cmd-shift-left", SelectHome, at),
+            KeyBinding::new("cmd-shift-right", SelectEnd, at),
+            KeyBinding::new("cmd-up", DocumentStart, at),
+            KeyBinding::new("cmd-down", DocumentEnd, at),
+            KeyBinding::new("cmd-shift-up", SelectDocumentStart, at),
+            KeyBinding::new("cmd-shift-down", SelectDocumentEnd, at),
+            KeyBinding::new("alt-delete", DeleteWordRight, at),
+            KeyBinding::new("cmd-shift-i", Format, at),
+        ]);
+    }
 }
 impl CodeEditor {
     fn move_horizontal(
@@ -784,7 +800,7 @@ impl CodeEditor {
         let _ = self.buffer.set_selections(selections);
         self.preferred_x = None;
         self.notify_selection(w, cx);
-        let plain_ctrl = e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt;
+        let plain_ctrl = held(e.modifiers) && !e.modifiers.shift && !e.modifiers.alt;
         if plain_ctrl && e.click_count == 1 && self.link.is_some() {
             self.dragging = false;
             cx.emit(EditorEvent::Follow { byte });
@@ -846,7 +862,7 @@ impl CodeEditor {
             return;
         }
         let over = self.overview.is_some_and(|o| o.contains(e.position));
-        let linking = e.modifiers.control && !self.dragging && !over;
+        let linking = held(e.modifiers) && !self.dragging && !over;
         self.point_link(linking.then_some(e.position), cx);
         if over != self.overview_hover {
             self.overview_hover = over;

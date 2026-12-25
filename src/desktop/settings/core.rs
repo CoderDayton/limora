@@ -16,7 +16,7 @@ use gpui::{
     Styled, div,
 };
 use limora_core::{
-    caps::{Caps, Change, parse_bytes, show_bytes},
+    caps::{self, Caps, Change, parse_bytes, show_bytes},
     cli::{parse_cpu, parse_memory, service, session_limit},
     limits::Limits,
 };
@@ -411,6 +411,10 @@ impl Shell {
     }
 
     pub(super) fn session_limits(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(reason) = caps::UNAVAILABLE {
+            let text = div().text_color(token::text_secondary()).child(reason);
+            return band().py(zpx(space::S12)).child(text).into_any_element();
+        }
         let ui = &self.settings_ui.core;
         if let Some(Err(error)) = &ui.session {
             return unread(error);

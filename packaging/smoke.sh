@@ -2,14 +2,16 @@
 # Installs one package from dist in a clean container and runs a session.
 #   packaging/smoke.sh IMAGE FILE     such as debian:13 limora_1.0.0-1_amd64.deb,
 #                                     or install.sh, which needs dist/SHA256SUMS
+#   packaging/smoke.sh --inside FILE  the same on this machine, for a Mac's files
 set -eu
 
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+
 if [ "${1-}" != --inside ]; then
-    root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
     exec docker run --rm --init -v "$root:/src:ro" "$1" sh /src/packaging/smoke.sh --inside "$2"
 fi
 
-file=/src/dist/$2
+file=$root/dist/$2
 quiet() { "$@" >/tmp/log 2>&1 || { cat /tmp/log; exit 1; }; }
 case $2 in
 *.deb)
@@ -32,11 +34,22 @@ case $2 in
     tar -xzf "$file" -C /tmp/app --strip-components=1
     PATH=/tmp/app/bin:$PATH
     ;;
+*.dmg)
+    quiet hdiutil attach -nobrowse -mountpoint /tmp/dmg "$file"
+    mkdir /tmp/dragged
+    cp -R /tmp/dmg/Limora.app /tmp/dragged/
+    quiet hdiutil detach /tmp/dmg
+    PATH=/tmp/dragged/Limora.app/Contents/MacOS:$PATH
+    ;;
 install.sh)
-    quiet apt-get update
-    quiet apt-get install -y ca-certificates curl libxkbcommon-x11-0
-    version=$(basename /src/dist/limora-core-*-x86_64-linux.tar.gz -x86_64-linux.tar.gz)
-    LIMORA_DOWNLOADS=/src/dist sh /src/install.sh --version "${version#limora-core-}"
+    platform=arm64-macos
+    if [ "$(uname -s)" = Linux ]; then
+        platform=x86_64-linux
+        quiet apt-get update
+        quiet apt-get install -y ca-certificates curl libxkbcommon-x11-0
+    fi
+    version=$(basename "$root"/dist/limora-core-*-$platform.tar.gz "-$platform.tar.gz")
+    LIMORA_DOWNLOADS=$root/dist sh "$root/install.sh" --version "${version#limora-core-}"
     PATH=$HOME/.local/bin:$PATH
     ;;
 *)

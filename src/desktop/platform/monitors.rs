@@ -36,6 +36,8 @@ impl Probe {
                 return Self::X11(Box::new(session));
             }
         }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
         Self::Unavailable
     }
 

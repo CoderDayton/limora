@@ -1,5 +1,7 @@
 //! Starting and stopping the core process.
-use std::os::unix::{fs::MetadataExt, net::UnixStream, process::CommandExt};
+#[cfg(not(target_os = "macos"))]
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::{net::UnixStream, process::CommandExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,13 +19,18 @@ pub fn running(root: &Path) -> Result<Option<u32>> {
     let Ok(file) = std::fs::File::open(&lock) else {
         return Ok(None);
     };
+    #[cfg(not(target_os = "macos"))]
     let metadata = file.metadata()?;
     let deadline = Instant::now() + Duration::from_millis(100);
     loop {
         if file.try_lock().is_ok() {
             return Ok(None);
         }
-        if let Some(pid) = holder(metadata.dev(), metadata.ino())? {
+        #[cfg(not(target_os = "macos"))]
+        let holder = holder(metadata.dev(), metadata.ino())?;
+        #[cfg(target_os = "macos")]
+        let holder = listener(&root.join(CORE_SOCKET));
+        if let Some(pid) = holder {
             return Ok(Some(pid));
         }
         // During exit /proc can lose the holder's descriptors before
@@ -86,9 +93,19 @@ fn mapped_holder(pid: u32, device: u64, inode: u64, lock: &[&str]) -> bool {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn holder(_: u64, _: u64) -> Result<Option<u32>> {
-    bail!("finding the core's process is only supported on Linux")
+    bail!("finding the core's process is only supported on Linux and macOS")
+}
+
+/// The pid listening on the core's socket: macOS does not say who holds a
+/// lock, and only the lock's holder makes the socket.
+#[cfg(target_os = "macos")]
+fn listener(socket: &Path) -> Option<u32> {
+    use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+    let stream = UnixStream::connect(socket).ok()?;
+    let pid = getsockopt(&stream, LocalPeerPid).ok()?;
+    u32::try_from(pid).ok().filter(|pid| *pid > 0)
 }
 
 /// Ask the core to exit and wait until it has. Workers, and so shells,

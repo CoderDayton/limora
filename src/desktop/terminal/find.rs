@@ -2,6 +2,7 @@ use super::TerminalView;
 use crate::{
     desktop::{
         editor::core::search::{Matcher, SearchOptions},
+        platform::keys::{MAC, held},
         ui::{
             components::{
                 Changed, InputState, Tooltip, divider, find_controls, find_field, glyph,
@@ -110,7 +111,7 @@ impl TerminalView {
             match key.key.as_str() {
                 "escape" => self.close_find(window, cx),
                 "enter" => self.find_step(!mods.shift),
-                "f" | "F" if mods.control && mods.shift => {
+                "f" | "F" if held(mods) && (MAC || mods.shift) => {
                     InputState::focus(&self.find.query, window, cx)
                 }
                 _ => return,

@@ -5,6 +5,7 @@
 //! per session also means a killer that ends whole units under memory
 //! pressure, such as systemd-oomd, ends only the session using the memory. A
 //! session's unit is delegated to its worker, which sets its limits there.
+//! macOS has no such units: everything stays where it started.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -59,7 +60,7 @@ fn start_scope(unit: &str, description: &str, delegate: bool, pids: &[u32]) -> V
 /// user bus the core runs where it was started. Debug builds stay put, so a
 /// test run's cores and sessions keep the limits of the unit running it.
 pub fn detach() {
-    if cfg!(debug_assertions) {
+    if cfg!(any(debug_assertions, target_os = "macos")) {
         return;
     }
     if !enter(&name("core", std::process::id()), "Limora core", false) {
@@ -70,6 +71,9 @@ pub fn detach() {
 /// Move this worker into a unit of its own, split for limits on what it runs.
 /// An error says why there can be none; the session runs without.
 pub(crate) fn isolate(session: &Path) -> Result<Group, String> {
+    if let Some(reason) = crate::caps::UNAVAILABLE {
+        return Err(reason.into());
+    }
     if cfg!(debug_assertions) {
         return Err("a debug build does not limit sessions".into());
     }
@@ -131,6 +135,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn knows_the_unit_it_runs_in() {
         let groups = std::fs::read_to_string("/proc/self/cgroup").unwrap();
         let own = groups

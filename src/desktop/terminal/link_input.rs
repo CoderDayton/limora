@@ -5,9 +5,12 @@ use super::{
     links::{self, Hovered, Target},
     *,
 };
-use crate::desktop::ui::{
-    components::{Tooltip, menu, menu_item, menu_separator, tooltip_at},
-    theme::icon,
+use crate::desktop::{
+    platform::keys::{held, keys},
+    ui::{
+        components::{Tooltip, menu, menu_item, menu_separator, tooltip_at},
+        theme::icon,
+    },
 };
 use gpui::{AnyElement, SharedString, anchored, deferred};
 
@@ -28,13 +31,13 @@ impl TerminalView {
     /// pane, from the record Claude keeps per process; reread only when
     /// that record changes or no folder was found yet.
     fn pasted_images(&mut self) -> Option<PathBuf> {
-        use std::os::unix::fs::MetadataExt;
-        let leader = crate::desktop::workspace::foreground_leader(self.pid?)?;
-        let cmdline = std::fs::read(format!("/proc/{leader}/cmdline")).ok()?;
+        use limora_core::process;
+        let leader = process::foreground_group(self.pid?)?;
+        let cmdline = process::arguments(leader)?;
         if limora_core::agents::program_name(&cmdline).as_deref() != Some("claude") {
             return None;
         }
-        let environ = std::fs::read(format!("/proc/{leader}/environ")).unwrap_or_default();
+        let environ = process::environment(leader).unwrap_or_default();
         let var = |name: &str| links::environ_path(&environ, name, std::env::var_os(name));
         let config = var("CLAUDE_CONFIG_DIR").or_else(|| Some(var("HOME")?.join(".claude")))?;
         let record = config.join("sessions").join(format!("{leader}.json"));
@@ -46,7 +49,7 @@ impl TerminalView {
         {
             return Some(folder.clone());
         }
-        let uid = std::fs::metadata(format!("/proc/{leader}")).ok()?.uid();
+        let uid = process::user(leader)?;
         let tmp = var("TMPDIR").unwrap_or_else(|| PathBuf::from("/tmp"));
         let scratch = tmp.join(format!("claude-{uid}"));
         let folder = std::fs::read(&record)
@@ -101,7 +104,7 @@ impl TerminalView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let next = if self.tracking() && !modifiers.control {
+        let next = if self.tracking() && !held(modifiers) {
             None
         } else {
             self.link_at(position)
@@ -121,7 +124,7 @@ impl TerminalView {
             return false;
         };
         match event.button {
-            MouseButton::Left if event.modifiers.control => {
+            MouseButton::Left if held(event.modifiers) => {
                 self.open_link(&link.target, event.modifiers.shift, cx);
                 true
             }
@@ -249,8 +252,14 @@ impl TerminalView {
 /// What a hovered link is and how to open it.
 fn link_tip(target: &Target) -> Tooltip {
     let hint = match target {
-        Target::Url(_) => "Ctrl+click to open · click for actions",
-        Target::File { .. } => "Ctrl+click to edit · Ctrl+Shift+click for the default app",
+        Target::Url(_) => keys(
+            "Cmd+click to open · click for actions",
+            "Ctrl+click to open · click for actions",
+        ),
+        Target::File { .. } => keys(
+            "Cmd+click to edit · Cmd+Shift+click for the default app",
+            "Ctrl+click to edit · Ctrl+Shift+click for the default app",
+        ),
     };
     Tooltip::new(target.label())
         .mono()

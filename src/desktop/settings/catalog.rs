@@ -1,6 +1,6 @@
 //! Every preference the settings window shows: categories, groups and rows,
 //! each with its key in `settings.json`, its control and its default.
-use crate::desktop::ui::theme::icon;
+use crate::desktop::{platform::keys::keys, ui::theme::icon};
 
 /// How a row is edited.
 #[derive(Clone, Copy, Debug)]
@@ -476,7 +476,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     stepper(
                         ZOOM_KEY,
                         "UI zoom",
-                        "Scales the whole window, terminal text included. Ctrl+= and Ctrl+-.",
+                        keys(
+                            "Scales the whole window, terminal text included. Cmd+= and Cmd+-.",
+                            "Scales the whole window, terminal text included. Ctrl+= and Ctrl+-.",
+                        ),
                         100.,
                         50.,
                         250.,
@@ -755,7 +758,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "terminal.right_click_paste",
                         "Right-click pastes",
-                        "Ctrl+right-click opens the menu.",
+                        keys(
+                            "Cmd+right-click opens the menu.",
+                            "Ctrl+right-click opens the menu.",
+                        ),
                         false,
                     ),
                     toggle(
@@ -791,7 +797,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "terminal.ctrl_click_links",
                         "Links and file paths",
-                        "Ctrl+click opens, a click shows actions, a middle click opens.",
+                        keys(
+                            "Cmd+click opens, a click shows actions, a middle click opens.",
+                            "Ctrl+click opens, a click shows actions, a middle click opens.",
+                        ),
                         true,
                     ),
                 ],
@@ -903,7 +912,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     choice(
                         "panes.layout",
                         "Default layout",
-                        "Ctrl+Shift+L switches a tab.",
+                        keys(
+                            "Cmd+Shift+L switches a tab.",
+                            "Ctrl+Shift+L switches a tab.",
+                        ),
                         "tiled",
                         &[("tiled", "Tiled"), ("scrolling", "Scrolling")],
                     ),
@@ -1249,7 +1261,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     toggle(
                         "editor.format_on_save",
                         "Format on save",
-                        "Through Oxfmt, Ruff or the file's language server; auto saves are not formatted. Ctrl+Shift+I formats any time.",
+                        keys(
+                            "Through Oxfmt, Ruff or the file's language server; auto saves are not formatted. Cmd+Shift+I formats any time.",
+                            "Through Oxfmt, Ruff or the file's language server; auto saves are not formatted. Ctrl+Shift+I formats any time.",
+                        ),
                         false,
                     ),
                 ],
@@ -1272,7 +1287,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     ),
                     toggle(
                         "editor.ctrl_click",
-                        "Ctrl+click goes to definition",
+                        keys(
+                            "Cmd+click goes to definition",
+                            "Ctrl+click goes to definition",
+                        ),
                         "On a definition itself, it lists where the name is used. Shift+F12 lists uses anywhere.",
                         true,
                     ),
@@ -1486,40 +1504,76 @@ pub(crate) const CATEGORIES: &[Category] = &[
                 "Shortcuts",
                 "",
                 &[
-                    shortcut("keys.new_tab", "New tab", "Ctrl+Shift+T"),
-                    shortcut("keys.split_right", "Split to the right", "Ctrl+Shift+D"),
-                    shortcut("keys.split_down", "Split below", "Ctrl+Shift+S"),
-                    shortcut("keys.close_pane", "Close the focused pane", "Ctrl+Shift+W"),
+                    shortcut("keys.new_tab", "New tab", keys("Cmd+T", "Ctrl+Shift+T")),
+                    shortcut(
+                        "keys.split_right",
+                        "Split to the right",
+                        keys("Cmd+D", "Ctrl+Shift+D"),
+                    ),
+                    shortcut(
+                        "keys.split_down",
+                        "Split below",
+                        keys("Cmd+Shift+D", "Ctrl+Shift+S"),
+                    ),
+                    shortcut(
+                        "keys.close_pane",
+                        "Close the focused pane",
+                        keys("Cmd+W", "Ctrl+Shift+W"),
+                    ),
                     shortcut(
                         "keys.focus_previous",
                         "Focus the previous pane",
-                        "Ctrl+Shift+[",
+                        keys("Cmd+[", "Ctrl+Shift+["),
                     ),
-                    shortcut("keys.focus_next", "Focus the next pane", "Ctrl+Shift+]"),
-                    shortcut("keys.previous_tab", "Previous tab", "Ctrl+Shift+Tab"),
-                    shortcut("keys.layout", "Tiled or scrolling layout", "Ctrl+Shift+L"),
-                    shortcut("keys.sidebar", "Show or hide the sidebar", "Ctrl+Shift+B"),
-                    shortcut("keys.files", "Show or hide the files panel", "Ctrl+Shift+E"),
-                    shortcut("keys.find", "Find in the terminal", "Ctrl+Shift+F"),
-                    shortcut("keys.zoom_in", "Zoom in", "Ctrl+="),
-                    shortcut("keys.zoom_out", "Zoom out", "Ctrl+-"),
-                    shortcut("keys.zoom_reset", "Reset zoom", "Ctrl+0"),
+                    shortcut(
+                        "keys.focus_next",
+                        "Focus the next pane",
+                        keys("Cmd+]", "Ctrl+Shift+]"),
+                    ),
+                    shortcut(
+                        "keys.previous_tab",
+                        "Previous tab",
+                        keys("Cmd+Shift+[", "Ctrl+Shift+Tab"),
+                    ),
+                    shortcut(
+                        "keys.layout",
+                        "Tiled or scrolling layout",
+                        keys("Cmd+Shift+L", "Ctrl+Shift+L"),
+                    ),
+                    shortcut(
+                        "keys.sidebar",
+                        "Show or hide the sidebar",
+                        keys("Cmd+B", "Ctrl+Shift+B"),
+                    ),
+                    shortcut(
+                        "keys.files",
+                        "Show or hide the files panel",
+                        keys("Cmd+Shift+E", "Ctrl+Shift+E"),
+                    ),
+                    shortcut(
+                        "keys.find",
+                        "Find in the terminal",
+                        keys("Cmd+F", "Ctrl+Shift+F"),
+                    ),
+                    shortcut("keys.zoom_in", "Zoom in", keys("Cmd+=", "Ctrl+=")),
+                    shortcut("keys.zoom_out", "Zoom out", keys("Cmd+-", "Ctrl+-")),
+                    shortcut("keys.zoom_reset", "Reset zoom", keys("Cmd+0", "Ctrl+0")),
                     shortcut(
                         "keys.terminal_zoom_in",
                         "Bigger terminal text",
-                        "Ctrl+Shift+=",
+                        keys("Cmd+Shift+=", "Ctrl+Shift+="),
                     ),
                     shortcut(
                         "keys.terminal_zoom_out",
                         "Smaller terminal text",
-                        "Ctrl+Shift+-",
+                        keys("Cmd+Shift+-", "Ctrl+Shift+-"),
                     ),
                     shortcut(
                         "keys.terminal_zoom_reset",
                         "Default terminal text size",
-                        "Ctrl+Shift+0",
+                        keys("Cmd+Shift+0", "Ctrl+Shift+0"),
                     ),
-                    shortcut("keys.settings", "Open settings", "Ctrl+,"),
+                    shortcut("keys.settings", "Open settings", keys("Cmd+,", "Ctrl+,")),
                 ],
             ),
             group(
@@ -1527,7 +1581,10 @@ pub(crate) const CATEGORIES: &[Category] = &[
                 "",
                 &[toggle(
                     "keys.alt_escape",
-                    "Alt sends an Escape prefix",
+                    keys(
+                        "Option sends an Escape prefix",
+                        "Alt sends an Escape prefix",
+                    ),
                     "",
                     true,
                 )],

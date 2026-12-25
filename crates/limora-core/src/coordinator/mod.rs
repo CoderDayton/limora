@@ -22,7 +22,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -462,16 +462,9 @@ fn cut_short(path: &Path) -> bool {
     let written = fs::metadata(path).and_then(|folder| folder.modified());
     let old = written
         .ok()
-        .zip(booted())
+        .zip(crate::process::booted())
         .is_some_and(|(written, booted)| written < booted);
     old && !reused(path).is_ok_and(|receipt| receipt["last_process"].is_object())
-}
-
-/// When this machine started, to within a second; Linux only.
-fn booted() -> Option<SystemTime> {
-    let stat = fs::read_to_string("/proc/stat").ok()?;
-    let seconds = stat.lines().find_map(|line| line.strip_prefix("btime "))?;
-    Some(UNIX_EPOCH + Duration::from_secs(seconds.trim().parse().ok()?))
 }
 
 /// Continue a session whose worker is gone, such as after a reboot: a new
@@ -593,6 +586,9 @@ fn limit(state: &ContextState, session: Option<&str>) -> Result<Value> {
 }
 
 fn set_limit(state: &ContextState, session: Option<&str>, change: Change) -> Result<Value> {
+    if let Some(reason) = crate::caps::UNAVAILABLE {
+        bail!("{reason}");
+    }
     let _held = changing(state);
     let Some(session) = session else {
         let root = state.registry.root();
@@ -674,7 +670,7 @@ async fn handle(
     stream: &mut tokio::net::UnixStream,
     slot: Slot,
 ) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     ensure!(
         stream.peer_cred()?.uid() == nix::unistd::geteuid().as_raw(),
         "coordinator peer belongs to another user"

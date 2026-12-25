@@ -12,7 +12,11 @@ pub(super) use rows::hidden_count;
 
 use crate::desktop::{
     sessions::menu::SessionMenu,
-    shell::{Shell, chrome::drag_region},
+    shell::{
+        Shell,
+        chrome::{drag_region, lights_room},
+        layout::DraggedEdge,
+    },
     spaces::drag::DraggedSpace,
     ui::{
         components::{
@@ -270,7 +274,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _bench = crate::desktop::bench::render(crate::desktop::bench::View::Sidebar);
         let layout = SidebarLayout::named(&self.settings.text("sidebar.layout"));
         let model = self.sidebar_model(layout, cx);
@@ -282,7 +286,7 @@ impl Shell {
         panel()
             .bg(token::chrome())
             .id("sidebar-panel")
-            .child(self.brand(cx))
+            .child(self.brand(window, cx))
             .child(body.flex_1().min_h_0())
             .child(self.sidebar_footer(cx))
             .on_drop(
@@ -292,12 +296,13 @@ impl Shell {
             .flex_none()
     }
 
-    fn brand(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn brand(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         card_header()
             .bg(token::chrome())
             .pl(zpx(20.))
             .pr(zpx(space::S12))
             .gap(zpx(space::S12))
+            .children(lights_room(window).filter(|_| self.on_left(DraggedEdge::Sidebar)))
             .child(program_icons::logo(18.))
             .child(drag_region(
                 div()

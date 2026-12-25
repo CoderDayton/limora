@@ -3,7 +3,7 @@ pub(crate) mod chrome;
 mod display;
 pub(crate) mod format;
 pub(crate) mod handoff;
-mod layout;
+pub(crate) mod layout;
 mod reads;
 pub(crate) mod state;
 mod zoom;
@@ -265,6 +265,7 @@ pub(super) struct Shell {
     pub(crate) chimed: HashMap<String, std::time::Instant>,
     pub(crate) notices: agents::Notices,
     /// The popup still up for each pane. Replacing one closes it.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub(crate) popups: HashMap<String, async_channel::Sender<()>>,
     /// Results count as seen only while the window is in front.
     pub(crate) _activation: Subscription,
@@ -497,6 +498,7 @@ impl Shell {
             rang: Default::default(),
             chimed: Default::default(),
             notices: Default::default(),
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             popups: Default::default(),
             _activation: cx.observe_window_activation(window, |this, window, cx| {
                 this.see_focus(window, cx);
@@ -906,7 +908,7 @@ impl Shell {
         else {
             return;
         };
-        let now = super::workspace::process_cwd(pid);
+        let now = limora_core::process::cwd(pid);
         if now.is_some() && now != self.snapshot.cwd && now != self.cwd_seen {
             self.cwd_seen = now;
             self.refresh_sessions(cx);

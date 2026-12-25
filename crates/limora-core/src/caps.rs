@@ -19,6 +19,14 @@ const MIN_MEMORY: u64 = 16 << 20;
 const MIN_CPU: f64 = 0.01;
 const MAX_CPU: f64 = 10_000.;
 
+/// Why no session here can have a limit, on a system without a way to hold
+/// all of a session's programs to one.
+pub const UNAVAILABLE: Option<&str> = if cfg!(target_os = "macos") {
+    Some("macOS cannot limit a session's memory or CPU use")
+} else {
+    None
+};
+
 /// What a session's programs may use together; `None` is no limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

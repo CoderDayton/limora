@@ -10,6 +10,7 @@ use crate::desktop::{
         servers,
     },
     git::diff::common_ends,
+    platform::keys::{MAC, held},
     settings::Settings,
     terminal::{
         OpenFile, PaneCommand,
@@ -781,11 +782,13 @@ impl FileView {
         if let Some(command) = pane_shortcut(key, cx) {
             cx.emit(command);
             cx.stop_propagation();
-        } else if key.modifiers.control && !key.modifiers.shift && key.key == "s" {
+        } else if held(key.modifiers) && !key.modifiers.shift && key.key == "s" {
             self.save_formatted(window, cx);
             cx.stop_propagation();
-        } else if key.modifiers.control && matches!(key.key.as_str(), "f" | "h") {
-            self.open_find(key.key == "h", window, cx);
+        } else if held(key.modifiers) && matches!(key.key.as_str(), "f" | "h") {
+            // Cmd+H hides a Mac app, so replacing is Cmd+Option+F there.
+            let replace = key.key == "h" || MAC && key.modifiers.alt;
+            self.open_find(replace, window, cx);
             cx.stop_propagation();
         } else if key.key == "f3" {
             self.find_again(!key.modifiers.shift, window, cx);

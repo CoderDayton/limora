@@ -95,15 +95,21 @@ pub(crate) fn sample_status(directory: &Path, deadline: Instant) -> Result<Value
 
     remaining(deadline)?;
     let address = UnixAddr::new(&directory.join(WORKER_SOCKET))?;
-    let socket = socket(
-        AddressFamily::Unix,
-        SockType::Stream,
-        SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC,
-        None,
-    )
-    .map_err(std::io::Error::from)?;
-    let connection = connect(socket.as_raw_fd(), &address);
+    #[cfg(not(target_os = "macos"))]
+    let flags = SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC;
+    #[cfg(target_os = "macos")]
+    let flags = SockFlag::empty();
+    let socket =
+        socket(AddressFamily::Unix, SockType::Stream, flags, None).map_err(std::io::Error::from)?;
+    #[cfg(target_os = "macos")]
+    {
+        use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+        fcntl(&socket, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).map_err(std::io::Error::from)?;
+    }
     let mut stream = UnixStream::from(socket);
+    #[cfg(target_os = "macos")]
+    stream.set_nonblocking(true)?;
+    let connection = connect(stream.as_raw_fd(), &address);
     match connection {
         Ok(()) => {}
         Err(nix::errno::Errno::EINPROGRESS) => {

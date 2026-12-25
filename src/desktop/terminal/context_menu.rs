@@ -10,7 +10,7 @@ use gpui::{AnyElement, anchored, deferred};
 impl TerminalView {
     /// A right press not taken by a program in the pane.
     pub(super) fn right_click(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        if self.text.right_click_paste && !event.modifiers.control {
+        if self.text.right_click_paste && !crate::desktop::platform::keys::held(event.modifiers) {
             self.paste(cx);
         } else if let Some(link) = self.link_at(event.position) {
             self.link_menu = Some((link, event.position));

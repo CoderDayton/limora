@@ -5,7 +5,11 @@
 //! focused pane's name, and how many panes it holds.
 use crate::desktop::{
     files::drag::DraggedFile,
-    shell::{Rename, Shell, chrome::drag_region},
+    shell::{
+        Rename, Shell,
+        chrome::{drag_region, lights_room},
+        layout::DraggedEdge,
+    },
     tabs::{self, Rect, Tab, menu::TabMenu},
     ui::{
         components::{count_badge, dot, hover_button, keep_focus, line, panel, zpx},
@@ -118,6 +122,14 @@ impl Shell {
             .on_drag_move(cx.listener(|this, event, _, cx| this.drag_file_off_strip(event, cx)))
             .on_drop(cx.listener(|this, dragged: &DraggedFile, window, cx| {
                 this.drop_file_on_strip(dragged, window, cx)
+            }))
+            .children(lights_room(window).filter(|_| {
+                // The panel on the left, when shown, holds them instead.
+                if self.on_left(DraggedEdge::Sidebar) {
+                    !self.sidebar
+                } else {
+                    !self.files
+                }
             }))
             .when(!self.sidebar, |bar| {
                 bar.child(control(self.action_button(

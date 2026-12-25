@@ -53,6 +53,10 @@ regex = "1.13"
 # already locked via GPUI.
 log = "0.4"
 
+# Fonts on a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["font-kit"] }
+
 # Monitor physical sizes for the default UI size; GPUI does not expose them.
 # Both are already locked via GPUI.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

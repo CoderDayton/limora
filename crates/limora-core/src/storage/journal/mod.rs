@@ -678,6 +678,9 @@ fn configure_writer(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "synchronous", "FULL")?;
     let sync: i64 = connection.pragma_query_value(None, "synchronous", |row| row.get(0))?;
     ensure!(sync == 2, "SQLite FULL synchronization is required");
+    // On macOS `fsync` leaves the data in the drive's cache; this gets it out.
+    #[cfg(target_os = "macos")]
+    connection.pragma_update(None, "fullfsync", true)?;
     Ok(())
 }
 

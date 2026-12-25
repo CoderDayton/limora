@@ -494,6 +494,9 @@ pub fn session_limit(root: &Path, session: Option<&str>, change: Change) -> Resu
 
 #[cfg(unix)]
 fn limit(root: &Path, session: Option<&str>, change: Change, output: Output) -> Result<()> {
+    if let Some(reason) = caps::UNAVAILABLE {
+        bail!("{reason}");
+    }
     let answer = session_limit(root, session, change)?;
     if output.json {
         return print_json(&answer);
