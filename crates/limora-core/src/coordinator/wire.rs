@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use crate::caps::Change;
 use crate::limits::limits;
 use crate::storage::JournalEvent;
 use crate::terminal::Size;
@@ -43,6 +44,16 @@ pub enum Request {
     },
     RestoreRemove {
         command: String,
+    },
+    /// What `session`'s programs may use, or the default for new sessions;
+    /// answered with a [`crate::caps::Limit`].
+    Limit {
+        session: Option<String>,
+    },
+    /// Change it, answered the same way.
+    SetLimit {
+        session: Option<String>,
+        change: Change,
     },
     Control {
         session: String,

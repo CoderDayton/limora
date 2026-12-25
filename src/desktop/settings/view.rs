@@ -2,7 +2,7 @@
 //! Rows come from `catalog`; their controls are in `controls`.
 use super::{
     catalog::{self, CATEGORIES, Category, Control, Extra, Group, Item},
-    gallery, restore, themes,
+    core, gallery, restore, themes,
 };
 use crate::desktop::{
     settings,
@@ -47,6 +47,7 @@ pub(crate) struct SettingsUi {
     pub(crate) tools: Vec<crate::desktop::editor::downloads::Overview>,
     pub(crate) tools_task: Option<gpui::Task<()>>,
     pub(crate) restore: restore::RestoreUi,
+    pub(crate) core: core::CoreUi,
     /// What an action button last reported: its key, text and a link to open.
     pub(crate) note: Option<(&'static str, String, Option<String>)>,
 }
@@ -77,6 +78,7 @@ impl SettingsUi {
             tools: Vec::new(),
             tools_task: None,
             restore: Default::default(),
+            core: Default::default(),
             note: None,
         }
     }
@@ -231,6 +233,8 @@ impl Shell {
         let text = editing.input.read(cx).text();
         if key == restore::NEW {
             self.add_restore(text, cx);
+        } else if core::owns(key) {
+            self.commit_core(editing.key, &text, cx);
         } else if self.settings_ui.open_select == Some(editing.key) {
             self.pick_first_match(key, &text, window, cx);
         } else if let Some(item) = catalog::item(key) {
@@ -337,9 +341,17 @@ impl Shell {
         let mut rows = Vec::with_capacity(CATEGORIES.len());
         for (index, category) in CATEGORIES.iter().enumerate() {
             let chosen = index == ui.category && !searching;
-            let changed = changed_in(category, &self.settings);
+            let mut changed = changed_in(category, &self.settings);
+            if category.name == catalog::CORE {
+                changed += ui.core.changed();
+            }
             rows.push(category_row(index, category, chosen, changed, cx));
         }
+        let saved = if CATEGORIES[ui.category.min(CATEGORIES.len() - 1)].name == catalog::CORE {
+            "Saved as you go in the data folder"
+        } else {
+            "Saved as you go to settings.json"
+        };
         div()
             .w(zpx(RAIL))
             .flex_none()
@@ -386,7 +398,7 @@ impl Shell {
                     .pt(zpx(space::S8))
                     .text_size(zpx(size::META))
                     .text_color(token::text_faint())
-                    .child("Saved as you go to settings.json"),
+                    .child(saved),
             )
     }
 
@@ -408,8 +420,8 @@ impl Shell {
                 let query = ui.query.read(cx).text();
                 let found = search(&query);
                 let themes = gallery::search(&self.themes.library, &query);
-                let restore = restore_group(&query);
-                let results = found.len() + themes.len() + restore.iter().len();
+                let core = core_groups(&query);
+                let results = found.len() + themes.len() + core.len();
                 let count = format!(
                     "{results} result{} for “{}”",
                     if results == 1 { "" } else { "s" },
@@ -432,8 +444,8 @@ impl Shell {
                             .child(self.theme_cards(Some("Themes"), &themes, cx))
                             .into_any_element()
                     });
-                    let restore = restore.map(|group| self.settings_group(group, cx));
-                    settings.into_iter().chain(themes).chain(restore).collect()
+                    let core = core.iter().map(|group| self.settings_group(group, cx));
+                    settings.into_iter().chain(themes).chain(core).collect()
                 };
                 ("Search".into(), count.into(), body)
             };
@@ -524,6 +536,12 @@ impl Shell {
             .map(|card| match group.extra {
                 Extra::LanguageTools => card.child(self.language_tools(cx)),
                 Extra::RestoreList => card.child(self.restore_list(cx)),
+                Extra::CoreService => card.child(self.core_service(cx)),
+                Extra::SessionLimits => card.child(self.session_limits(cx)),
+                Extra::CoreBounds => {
+                    let query = self.settings_ui.query.read(cx).text();
+                    card.child(self.core_bounds(&query, cx))
+                }
                 Extra::ThemePicker => card.child(self.theme_picker(cx)),
                 Extra::ThemeProblems => card.children(self.theme_problems(cx)),
                 Extra::None | Extra::TerminalPreview => card,
@@ -630,7 +648,6 @@ fn changed_in(category: &Category, settings: &settings::Settings) -> usize {
 
 /// Settings whose name, hint or category mentions every word of `query`.
 fn search(query: &str) -> Vec<(&'static Category, &'static Item)> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut found = Vec::new();
     for category in CATEGORIES {
         for group in category.groups {
@@ -638,9 +655,8 @@ fn search(query: &str) -> Vec<(&'static Category, &'static Item)> {
                 let text = format!(
                     "{} {} {} {}",
                     item.label, item.hint, group.title, category.name
-                )
-                .to_lowercase();
-                if words.iter().all(|word| text.contains(word.as_str())) {
+                );
+                if mentions(&text, query) {
                     found.push((category, item));
                 }
             }
@@ -649,18 +665,32 @@ fn search(query: &str) -> Vec<(&'static Category, &'static Item)> {
     found
 }
 
-/// The restore list's group, which has no rows [`search`] could find, when
-/// it mentions every word of `query`.
-fn restore_group(query: &str) -> Option<&'static Group> {
-    let group = CATEGORIES
-        .iter()
-        .flat_map(|category| category.groups)
-        .find(|group| group.extra == Extra::RestoreList)?;
-    let text = format!("{} {}", group.title, group.hint).to_lowercase();
+/// Whether `text` has every word of `query`.
+pub(super) fn mentions(text: &str, query: &str) -> bool {
+    let text = text.to_lowercase();
     query
         .split_whitespace()
         .all(|word| text.contains(&word.to_lowercase()))
-        .then_some(group)
+}
+
+/// The core's groups that mention every word of `query`, themselves or in a
+/// row. Theirs are not catalogue rows, which [`search`] finds.
+fn core_groups(query: &str) -> Vec<&'static Group> {
+    let core = CATEGORIES
+        .iter()
+        .filter(|category| category.name == catalog::CORE);
+    core.flat_map(|category| category.groups)
+        .filter(|group| {
+            let rows = match group.extra {
+                Extra::SessionLimits => core::SESSION,
+                Extra::CoreBounds => core::BOUNDS,
+                _ => &[],
+            };
+            let head = format!("{} {} {}", catalog::CORE, group.title, group.hint);
+            mentions(&head, query)
+                || (rows.iter()).any(|row| mentions(&format!("{head} {}", row.text()), query))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -676,5 +706,16 @@ mod tests {
         );
         assert!(search("cursor nonsense").is_empty());
         assert!(search("FONT").len() > 3);
+    }
+
+    #[test]
+    fn search_finds_the_cores_settings() {
+        let extras =
+            |query| -> Vec<Extra> { core_groups(query).iter().map(|group| group.extra).collect() };
+        assert_eq!(extras("largest paste"), [Extra::CoreBounds]);
+        assert_eq!(extras("max_input"), [Extra::CoreBounds]);
+        assert_eq!(extras("reboot"), [Extra::RestoreList]);
+        assert!(extras("cpus").contains(&Extra::SessionLimits));
+        assert!(extras("nonsense").is_empty());
     }
 }

@@ -3,11 +3,14 @@
 //! from a terminal app or the window would otherwise put every session in that
 //! app's unit: counted in its memory, and ended if that unit is killed. A unit
 //! per session also means a killer that ends whole units under memory
-//! pressure, such as systemd-oomd, ends only the session using the memory.
+//! pressure, such as systemd-oomd, ends only the session using the memory. A
+//! session's unit is delegated to its worker, which sets its limits there.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::worker::group::Group;
 
 const MOVE_WAIT: Duration = Duration::from_millis(500);
 
@@ -17,8 +20,8 @@ fn name(kind: &str, pid: u32) -> String {
 }
 
 /// `busctl` arguments asking the user's systemd to start `unit` as a scope
-/// holding `pids`.
-fn start_scope(unit: &str, description: &str, pids: &[u32]) -> Vec<String> {
+/// holding `pids`, which manage its control group themselves if `delegate`.
+fn start_scope(unit: &str, description: &str, delegate: bool, pids: &[u32]) -> Vec<String> {
     let mut args: Vec<String> = [
         "--user",
         "--timeout=2",
@@ -30,7 +33,7 @@ fn start_scope(unit: &str, description: &str, pids: &[u32]) -> Vec<String> {
         "ssa(sv)a(sa(sv))",
         unit,
         "fail",
-        "3",
+        "4",
         "Description",
         "s",
         description,
@@ -38,6 +41,9 @@ fn start_scope(unit: &str, description: &str, pids: &[u32]) -> Vec<String> {
         "CollectMode",
         "s",
         "inactive-or-failed",
+        "Delegate",
+        "b",
+        if delegate { "true" } else { "false" },
         "PIDs",
         "au",
     ]
@@ -56,30 +62,46 @@ pub fn detach() {
     if cfg!(debug_assertions) {
         return;
     }
-    if !enter(&name("core", std::process::id()), "Limora core") {
+    if !enter(&name("core", std::process::id()), "Limora core", false) {
         eprintln!("limora core: staying in the launcher's unit (no systemd user bus)");
     }
 }
 
-pub(crate) fn isolate(session: &Path) {
+/// Move this worker into a unit of its own, split for limits on what it runs.
+/// An error says why there can be none; the session runs without.
+pub(crate) fn isolate(session: &Path) -> Result<Group, String> {
     if cfg!(debug_assertions) {
-        return;
+        return Err("a debug build does not limit sessions".into());
     }
     let unit = name("session", std::process::id());
     let description = format!("Limora session {}", session.display());
-    if !enter(&unit, &description) {
+    if !enter(&unit, &description, true) {
         eprintln!("staying in the core's unit (no systemd user bus)");
-        return;
+        return Err("it needs systemd's user session".into());
     }
     let deadline = Instant::now() + MOVE_WAIT;
     while !inside(&unit) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
+    std::fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|groups| folder(&groups, &unit))
+        .ok_or_else(|| "it needs control groups version 2".to_owned())
+        .and_then(|folder| Group::split(folder).map_err(|error| error.to_string()))
+        .inspect_err(|error| eprintln!("no control groups for limits: {error}"))
 }
 
-fn enter(unit: &str, description: &str) -> bool {
+/// The version 2 folder of `unit` in the text of `/proc/self/cgroup`.
+fn folder(groups: &str, unit: &str) -> Option<PathBuf> {
+    let path = groups.lines().find_map(|line| line.strip_prefix("0::/"))?;
+    let folder = Path::new("/sys/fs/cgroup").join(path);
+    (path.ends_with(unit) && folder.is_dir()).then_some(folder)
+}
+
+fn enter(unit: &str, description: &str, delegate: bool) -> bool {
+    let pids = [std::process::id()];
     Command::new("busctl")
-        .args(start_scope(unit, description, &[std::process::id()]))
+        .args(start_scope(unit, description, delegate, &pids))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -99,11 +121,12 @@ mod tests {
 
     #[test]
     fn asks_for_a_scope_holding_the_pids() {
-        let args = start_scope(&name("core", 42), "Limora core", &[42, 7]);
+        let args = start_scope(&name("core", 42), "Limora core", true, &[42, 7]);
         assert_eq!(args[8], "limora-core-42.scope");
         assert_eq!(args[9], "fail");
         assert_eq!(args[13], "Limora core");
-        assert_eq!(&args[18..], ["au", "2", "42", "7", "0"]);
+        assert_eq!(&args[17..20], ["Delegate", "b", "true"]);
+        assert_eq!(&args[21..], ["au", "2", "42", "7", "0"]);
         assert_eq!(name("session", 9), "limora-session-9.scope");
     }
 

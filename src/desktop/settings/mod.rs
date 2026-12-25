@@ -3,6 +3,7 @@
 //! Unset sizes follow the screen, so the default suits each display.
 pub(crate) mod catalog;
 pub(crate) mod controls;
+mod core;
 mod gallery;
 mod licenses;
 mod restore;

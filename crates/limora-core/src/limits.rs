@@ -173,6 +173,18 @@ impl Limits {
             .with_context(|| path.display().to_string())?;
         Ok(limits)
     }
+
+    /// Save them in `ROOT/core.json`, which holds only what differs from the
+    /// defaults. They count once the core and its clients start again.
+    pub fn save(&self, root: &Path) -> Result<()> {
+        self.validate()?;
+        let defaults = serde_json::to_value(Self::default())?;
+        let mut changed = serde_json::to_value(self)?;
+        if let Some(fields) = changed.as_object_mut() {
+            fields.retain(|name, value| *value != defaults[name.as_str()]);
+        }
+        crate::storage::save_json(root, FILE, &changed)
+    }
 }
 
 static LIMITS: OnceLock<Limits> = OnceLock::new();
@@ -326,5 +338,24 @@ mod tests {
         );
         std::fs::write(dir.path().join(FILE), r#"{ "max_requests": 8 }"#).unwrap();
         assert_eq!(Limits::load(dir.path()).unwrap().max_requests, 8);
+    }
+
+    #[test]
+    fn only_changed_limits_are_saved_and_bad_ones_never() {
+        let dir = tempfile::tempdir().unwrap();
+        let limits = Limits {
+            max_requests: 8,
+            ..Limits::default()
+        };
+        limits.save(dir.path()).unwrap();
+        assert_eq!(Limits::load(dir.path()).unwrap(), limits);
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert_eq!(text, "{\n  \"max_requests\": 8\n}\n");
+        let bad = Limits {
+            max_requests: 0,
+            ..Limits::default()
+        };
+        assert!(bad.save(dir.path()).is_err());
+        assert_eq!(Limits::load(dir.path()).unwrap(), limits);
     }
 }

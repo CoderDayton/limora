@@ -1834,3 +1834,42 @@ fn only_listed_commands_run_again_after_a_reboot_or_a_crash() -> Result<()> {
     wait(|| Ok(screen_text(root, &back)?.contains("serving:7:web y")))?;
     Ok(())
 }
+
+/// Tests run debug builds, which leave the control groups alone: what is
+/// checked here is whose limit is kept where, and that a pane says when its
+/// limit is not in force.
+#[test]
+fn a_session_starts_with_the_default_limit_and_a_revived_one_keeps_its_own() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let here = root.to_str().context("utf-8 root")?;
+    lc_json(root, &["restart"])?;
+    assert_eq!(lc_json(root, &["limit"])?, json!({ "limit": {} }));
+    let (_, free) = session_name(&lc_json(root, &["new", here])?)?;
+    let unlimited = json!({ "limit": {}, "in_force": true });
+    assert_eq!(lc_json(root, &["limit", &free])?, unlimited);
+
+    let default = json!({ "limit": { "memory": 1_u64 << 30, "cpu": 0.5 } });
+    let set = lc_json(root, &["limit", "--memory", "1G", "--cpu", "0.5"])?;
+    assert_eq!(set, default);
+    assert!(!lc(root, &["limit", "--memory", "1M"])?.status.success());
+    assert_eq!(lc_json(root, &["limit"])?, default);
+
+    let (limited_dir, limited) = session_name(&lc_json(root, &["new", here])?)?;
+    let own = json!({ "limit": default["limit"], "in_force": false });
+    assert_eq!(lc_json(root, &["limit", &limited])?, own);
+    assert_eq!(lc_json(root, &["limit", &free])?, unlimited);
+    wait(|| Ok(screen_text(root, &limited)?.contains("memory and CPU limit not applied")))?;
+    // One that cannot be put in force is not saved.
+    assert!(!lc(root, &["limit", &free, "--cpu", "1"])?.status.success());
+    assert_eq!(lc_json(root, &["limit", &free])?, unlimited);
+
+    lc_json(root, &["limit", "--memory", "none", "--cpu", "none"])?;
+    lc_json(root, &["stop"])?;
+    kill_session(&limited_dir)?;
+    lc_json(root, &["restart"])?;
+    let revived = limora_core::cli::revive_session(root, &limited, Size::new(100, 30)?)?;
+    let (_, back) = session_name(&revived)?;
+    assert_eq!(lc_json(root, &["limit", &back])?, own);
+    Ok(())
+}

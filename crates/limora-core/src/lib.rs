@@ -5,6 +5,7 @@ pub mod agents;
 pub mod api;
 #[cfg(unix)]
 pub mod attach;
+pub mod caps;
 pub mod claims;
 pub mod cli;
 #[cfg(unix)]

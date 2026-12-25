@@ -64,62 +64,23 @@ impl Shell {
     ) -> AnyElement {
         let changed =
             !matches!(item.control, Control::Action(_)) && self.settings.pref_changed(item);
-        let name = div()
-            .flex()
-            .items_center()
-            .gap(zpx(space::S8))
-            .child(div().text_color(token::text()).child(item.label))
-            .when(changed, |name| {
-                name.child(div().size(zpx(6.)).rounded_full().bg(Tone::Accent.solid()))
-                    .child(
-                        div()
-                            .id(id(item.key, "reset"))
-                            .px(zpx(space::S6))
-                            .rounded(zpx(radius::XS))
-                            .cursor_pointer()
-                            .text_size(zpx(size::META))
-                            .text_color(token::text_muted())
-                            .hover(|reset| reset.bg(token::raised()).text_color(token::text()))
-                            .child("Reset")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.change_pref(item, None, window, cx);
-                            })),
-                    )
-            })
-            .when_some(category, |name, category| {
-                name.child(
-                    div()
-                        .ml_auto()
-                        .text_size(zpx(size::META))
-                        .text_color(Tone::Accent.solid())
-                        .child(category),
-                )
-            });
-        band()
-            .py(zpx(space::S12))
-            .flex()
-            .flex_col()
-            .child(
+        let name = setting_name(
+            item.key,
+            item.label,
+            changed,
+            move |this, window, cx| this.change_pref(item, None, window, cx),
+            cx,
+        )
+        .when_some(category, |name, category| {
+            name.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S24))
-                    .child(div().flex_1().min_w_0().child(name).when(
-                        !item.hint.is_empty(),
-                        |text| {
-                            text.child(
-                                div()
-                                    .mt(zpx(space::S2))
-                                    .text_size(zpx(size::META))
-                                    .text_color(token::text_muted())
-                                    .child(item.hint),
-                            )
-                        },
-                    ))
-                    .child(div().flex_none().child(self.control(item, cx))),
+                    .ml_auto()
+                    .text_size(zpx(size::META))
+                    .text_color(Tone::Accent.solid())
+                    .child(category),
             )
-            .into_any_element()
+        });
+        setting_band(name, item.hint.into(), self.control(item, cx)).into_any_element()
     }
 
     fn control(&self, item: &'static Item, cx: &mut Context<Self>) -> AnyElement {
@@ -133,7 +94,7 @@ impl Shell {
                 stepper(item, value.as_f64().unwrap_or(0.) as f32, range, cx)
             }
             Control::Text { placeholder } => {
-                self.setting_text(item, value.as_str().unwrap_or(""), placeholder, cx)
+                self.setting_text(item.key, value.as_str().unwrap_or(""), placeholder, cx)
             }
             Control::Swatches(colors) => swatches(item, value.as_str().unwrap_or(""), colors, cx),
             Control::Shortcut => self.shortcut(item, value.as_str().unwrap_or(""), cx),
@@ -256,9 +217,10 @@ impl Shell {
         }
     }
 
-    fn setting_text(
+    /// A field that is typed into once clicked.
+    pub(super) fn setting_text(
         &self,
-        item: &'static Item,
+        key: &'static str,
         value: &str,
         placeholder: &'static str,
         cx: &mut Context<Self>,
@@ -267,7 +229,7 @@ impl Shell {
             .settings_ui
             .editing
             .as_ref()
-            .filter(|editing| editing.key == item.key)
+            .filter(|editing| editing.key == key)
         {
             return Input::new(&editing.input)
                 .mono()
@@ -284,7 +246,7 @@ impl Shell {
             (value.to_owned(), token::text())
         };
         let start = value.to_owned();
-        field(id(item.key, "text"), false)
+        field(id(key, "text"), false)
             .w(zpx(240.))
             .cursor_text()
             .font_family(theme::MONO)
@@ -294,7 +256,7 @@ impl Shell {
                 let ui = &mut this.settings_ui;
                 ui.open_select = None;
                 ui.recording = None;
-                this.edit_setting(item.key, &start, placeholder.into(), window, cx);
+                this.edit_setting(key, &start, placeholder.into(), window, cx);
             }))
             .into_any_element()
     }
@@ -472,6 +434,64 @@ impl Shell {
             ]))
             .child(text_line(vec![span("❯", Tone::Accent.solid()), cursor]))
     }
+}
+
+/// A setting's name and, once it is changed, a link that resets it.
+pub(super) fn setting_name(
+    key: &'static str,
+    label: &'static str,
+    changed: bool,
+    reset: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    cx: &mut Context<Shell>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(zpx(space::S8))
+        .child(div().text_color(token::text()).child(label))
+        .when(changed, |name| {
+            name.child(div().size(zpx(6.)).rounded_full().bg(Tone::Accent.solid()))
+                .child(
+                    div()
+                        .id(id(key, "reset"))
+                        .px(zpx(space::S6))
+                        .rounded(zpx(radius::XS))
+                        .cursor_pointer()
+                        .text_size(zpx(size::META))
+                        .text_color(token::text_muted())
+                        .hover(|reset| reset.bg(token::raised()).text_color(token::text()))
+                        .child("Reset")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            reset(this, window, cx);
+                        })),
+                )
+        })
+}
+
+/// A row: `name` over its hint, and its control on the right.
+pub(super) fn setting_band(name: Div, hint: SharedString, control: AnyElement) -> Div {
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .child(name)
+        .when(!hint.is_empty(), |text| {
+            text.child(
+                div()
+                    .mt(zpx(space::S2))
+                    .text_size(zpx(size::META))
+                    .text_color(token::text_muted())
+                    .child(hint),
+            )
+        });
+    band().py(zpx(space::S12)).flex().flex_col().child(
+        div()
+            .flex()
+            .items_center()
+            .gap(zpx(space::S24))
+            .child(text)
+            .child(div().flex_none().child(control)),
+    )
 }
 
 /// A bordered field that lights up while it is in use.

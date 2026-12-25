@@ -105,6 +105,7 @@ Press Ctrl-] to detach; the shell keeps running.
 | `lc read`, `send`, `receipt`, `resize`, `end`, `info` | Print a session's text, type into it, check a send, resize it, end it, inspect it |
 | `lc spaces` | The window's spaces and their live sessions |
 | `lc restore ls`, `add`, `rm` | The commands to run again after a reboot or a worker crash |
+| `lc limit [SESSION]` | Show or set the memory and CPU a session's programs may use, or the default for new sessions |
 | `lc recording show\|verify\|checkpoint\|compact\|...` | Inspect or repair a recording file |
 
 Operational notes: `--root DIR` picks another data folder, which must be owned by you with mode 0700; output is JSON when piped; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
@@ -116,7 +117,7 @@ Operational notes: `--root DIR` picks another data folder, which must be owned b
 | You need a service kept up at all times | A process supervisor such as systemd | A listed command runs again after a reboot or a worker crash, from its start and once the core runs; one that exits on its own is not restarted |
 | You need power-loss safety proven by test | A system tested by cutting its power | What Limora has shown or confirmed is synced to disk first, but that is [argued from the code](docs/design.md#when-the-power-fails), not tested, and needs a drive that honours `fsync` |
 | You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
-| You need hard resource isolation | Containers or cgroup limits | Each session gets its own systemd scope but no memory or CPU limit; the limits (256 requests, 4096 recordings, 16 MiB frames, 256 MiB snapshots by default) are tunable bounds, not isolation guarantees |
+| You run programs you do not trust | Containers or a virtual machine | A session can be held to a memory and CPU limit (`lc limit`), but its programs see your files, network and other processes, and disk and network use have no limit |
 | You record very long sessions | Plan around memory | A session's worker holds its whole scrollback in memory, without a limit. Cold pages are compressed (a 32 MiB burst of one repeated line drops from about 507 MiB to 25 MiB), but output that compresses poorly keeps more, and disk-backed paging is pending |
 
 ## Contributing

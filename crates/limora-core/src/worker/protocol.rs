@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::WORKER_SOCKET;
+use crate::caps::Caps;
 use crate::limits::limits;
 use crate::terminal::{Ground, Size};
 
@@ -54,6 +55,10 @@ pub enum Request {
     /// ask the terminal for them.
     Ground {
         ground: Ground,
+    },
+    /// What the session's programs may use from now on.
+    Limit {
+        limit: Caps,
     },
     Terminate,
 }

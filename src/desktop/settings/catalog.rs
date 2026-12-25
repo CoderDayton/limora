@@ -59,6 +59,9 @@ impl Initial {
     }
 }
 
+/// The category whose settings the core keeps.
+pub(crate) const CORE: &str = "Core";
+
 /// Something a group shows besides its rows: previews above, lists below.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Extra {
@@ -70,6 +73,11 @@ pub(crate) enum Extra {
     LanguageTools,
     /// The core's commands to run again.
     RestoreList,
+    /// Whether the core runs, and its Restart button.
+    CoreService,
+    /// What new sessions may use.
+    SessionLimits,
+    CoreBounds,
 }
 
 #[derive(Debug)]
@@ -1574,12 +1582,6 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     ),
                 ],
             ),
-            Group {
-                title: "Commands to restore",
-                hint: "Run again in their pane after a reboot or a crash. A * stands for any arguments. Also edited with lc restore.",
-                extra: Extra::RestoreList,
-                items: &[],
-            },
             group(
                 "Data",
                 "",
@@ -1590,6 +1592,37 @@ pub(crate) const CATEGORIES: &[Category] = &[
                     "Clear",
                 )],
             ),
+        ],
+    },
+    Category {
+        name: CORE,
+        blurb: "lc, the background service that keeps your sessions.",
+        icon: icon::CORE,
+        groups: &[
+            Group {
+                title: "Service",
+                hint: "",
+                extra: Extra::CoreService,
+                items: &[],
+            },
+            Group {
+                title: "Session limits",
+                hint: "What all programs of one session may use together. New sessions start with this; lc limit gives a running one its own.",
+                extra: Extra::SessionLimits,
+                items: &[],
+            },
+            Group {
+                title: "Commands to restore",
+                hint: "Run again in their pane after a reboot or a crash. A * stands for any arguments. Also edited with lc restore.",
+                extra: Extra::RestoreList,
+                items: &[],
+            },
+            Group {
+                title: "Core limits",
+                hint: "Kept in core.json. They count once the core restarts and the window opens again.",
+                extra: Extra::CoreBounds,
+                items: &[],
+            },
         ],
     },
     Category {

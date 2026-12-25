@@ -557,6 +557,7 @@ pub mod icon {
     pub const FLARE_RIGHT_FILL: &str = "ui/flare-right-fill.svg";
     pub const FLARE_RIGHT_LINE: &str = "ui/flare-right-line.svg";
     pub const SETTINGS: &str = "lucide/settings.svg";
+    pub const CORE: &str = "lucide/server.svg";
     pub const LOOK: &str = "lucide/palette.svg";
     pub const STAR: &str = "lucide/star.svg";
     pub const HELP: &str = "lucide/circle-question-mark.svg";

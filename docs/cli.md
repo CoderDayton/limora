@@ -6,6 +6,7 @@ Every command of `lc`, the core's binary (the `limora-core` crate): running the 
 - [The core](#the-core)
 - [Sessions](#sessions)
 - [Commands to run again](#commands-to-run-again)
+- [Session limits](#session-limits)
 - [Limits](#limits)
 - [Session behavior](#session-behavior)
 - [Recording files](#recording-files)
@@ -41,12 +42,17 @@ Commands to run again after a reboot or a crash
   lc restore add COMMAND    add one, in quotes; * matches anything
   lc restore rm COMMAND     remove one, as ls shows it
 
+What a session's programs may use together
+  lc limit                  the default for new sessions
+  lc limit SESSION          one session's own limit
+    --memory 4G --cpu 2     set it; none removes it
+
 Recording files
   lc recording show|verify|checkpoint|compact|init|record|resize FILE
 ```
 
 - `--root DIR` picks the data folder. It defaults to `$XDG_DATA_HOME/limora`, else `~/.local/share/limora`, the same folder the window uses. It goes before or after the command, but not after `--`.
-- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking; only `attach` needs the flag in a pipe. `ls`, `status`, `new`, `read`, `spaces`, `restore`, `stop` and `restart` print text for a person, `attach` draws the terminal, and the rest print JSON.
+- `--json` prints JSON. It is the default when output is not a terminal, so scripts get JSON without asking; only `attach` needs the flag in a pipe. `ls`, `status`, `new`, `read`, `spaces`, `restore`, `limit`, `stop` and `restart` print text for a person, `attach` draws the terminal, and the rest print JSON.
 - `SESSION` is a session's id, any unique start of one (8 characters is what `ls` shows), its terminal title (or program name), or the path of a session's folder. An exact id beats a prefix, a prefix beats a title, and a live session beats an ended one with the same title. A name that matches several sessions lists them. Titles ignore case. Anything with a `/` is read as a path, never a title. A folder path works with no core running.
 
 ## The core
@@ -90,7 +96,7 @@ lc restore ls
 lc restore rm "npm run dev"
 ```
 
-A session whose shell was running a listed command when the machine or its worker went down comes back with that command typed into its shell. The list starts empty. It is kept in `ROOT/restore.json` by the core, which must be running to show or change it; a change counts at once. **Settings → Advanced** in the window edits the same list.
+A session whose shell was running a listed command when the machine or its worker went down comes back with that command typed into its shell. The list starts empty. It is kept in `ROOT/restore.json` by the core, which must be running to show or change it; a change counts at once. **Settings → Core** in the window edits the same list.
 
 - The core brings these sessions back itself, with or without a window: all of them when it starts, and one whose worker crashed within about 10 s. One that is lost again within a minute of coming back is left as it is.
 - An entry matches the whole command, word for word. `*` stands for any text, spaces included, and `npm run dev *` also matches `npm run dev`. An entry cannot start with `*`.
@@ -100,9 +106,26 @@ A session whose shell was running a listed command when the machine or its worke
 - A command that ends on its own is not started again.
 - Sessions started by an older build do not record their command, so theirs is not run again.
 
+## Session limits
+
+```sh
+lc limit --memory 8G --cpu 4
+lc limit a1b2c3d4 --memory 2G
+lc limit a1b2c3d4 --memory none
+lc limit a1b2c3d4
+```
+
+There is no limit until you set one. Without SESSION the limit is the default: each new session starts with a copy of it, and sessions already running keep theirs. With SESSION it is that session's own, and changes it while it runs. **Settings → Core** in the window sets the default too.
+
+- `--memory` takes bytes or a size such as `512M` or `4G` (powers of 1024), at least 16 MiB. `--cpu` takes how many CPUs the session may keep busy, such as `2` or `0.5`. A part left out stays as it is.
+- The limit covers everything started in the session, together. At the memory limit Linux stops a program, usually the one using the most; the shell and its history stay, and the pane says `stopped a program at the 4 GiB memory limit`. A limited session does not use swap. At the CPU limit programs run slower.
+- It does not cover the worker, which holds the scrollback, nor programs that run elsewhere on the session's behalf, such as containers and systemd services.
+- The default is kept in `ROOT/limit.json` and a session's own in its folder; a revived session keeps the limit it had. The core must be running to show or change them.
+- It needs a release build, systemd's user session and control groups version 2. Without them a session that should have a limit starts without one and says why in its pane, and setting one on a running session is refused. So is a session started by an older build. `in_force` in the JSON says whether a session is held to its limit now.
+
 ## Limits
 
-Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by the window and every other `lc` command on launch, so a custom frame size applies to both ends. Omitted fields keep their default; unknown fields, or values outside their range, stop the core, the window and every `lc` command except `lc recording`, with the file named. The core passes its limits to the workers it starts. `max_requests`, `max_attached` and `max_recordings` must be at least 1. `lc status --json` prints the limits `core.json` gives now; a running core keeps the ones it started with.
+Resource limits come from `ROOT/core.json`, read when `lc serve` starts and by the window and every other `lc` command on launch, so a custom frame size applies to both ends. **Settings → Core** in the window edits the file. Omitted fields keep their default; unknown fields, or values outside their range, stop the core, the window and every `lc` command except `lc recording`, with the file named. The core passes its limits to the workers it starts. `max_requests`, `max_attached` and `max_recordings` must be at least 1. `lc status --json` prints the limits `core.json` gives now; a running core keeps the ones it started with.
 
 ```json
 { "max_recordings": 4096, "response_frame": 33554432 }
@@ -132,7 +155,7 @@ Limits that change what a recording means (terminal size, image storage, output 
 
 - Each session lives in its own folder under the root, named by its request id, holding `session.db`, `worker.sock` and `worker.log`. The core finds recordings in the root's immediate child folders.
 - Deleting a session's folder ends the session: within a second its worker ends the program, as `end` does, and exits. Moving or renaming the folder, including to the trash, leaves it running.
-- A release build runs each worker and its program in a systemd user scope of their own, `limora-session-<pid>.scope` (the worker's pid), apart from the core's `limora-core-<pid>.scope`. `systemctl --user list-units 'limora-*'` lists them. A unit ended under memory pressure takes only its own session, which then shows as `lost`. Without a systemd user bus, workers stay in the core's unit.
+- A release build runs each worker and its program in a systemd user scope of their own, `limora-session-<pid>.scope` (the worker's pid), apart from the core's `limora-core-<pid>.scope`. `systemctl --user list-units 'limora-*'` lists them. A [session limit](#session-limits) is set inside it. A unit ended under memory pressure takes only its own session, which then shows as `lost`. Without a systemd user bus, workers stay in the core's unit.
 - Worker status probes take at most 100 ms each, with a shared 500 ms budget per listing. A failed or skipped sample shows the session as not connected, which does not establish that its process exited. Heartbeats use the same budget, so stopped or busy workers do not force reconnects.
 - Initial attachment restores a binary snapshot, including unfinished parser input, then streams committed journal events. Archived events stay available to reconnecting clients. A stalled viewer never blocks the worker's recording.
 - Input is disabled while an attachment is disconnected. The worker writes what the PTY accepts and keeps the rest queued until the PTY has accepted nothing of it for 2 seconds, or 30 seconds after it reached the front of the queue; no byte is written twice or resent. Later inputs wait behind it in order.

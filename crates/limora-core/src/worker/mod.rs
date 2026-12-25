@@ -1,5 +1,6 @@
 //! Independent Unix PTY owner with private controls and durable recording.
 
+pub(crate) mod group;
 pub mod protocol;
 
 use std::collections::{HashMap, VecDeque};
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agents::{self, Conversation};
+use crate::caps::Caps;
 use crate::limits::limits;
 use crate::restore::Running;
 use crate::session::{DATABASE, Session, default_shell};
@@ -32,6 +34,7 @@ use crate::terminal::{
     Event, Ground, Size,
     status::{self, Records},
 };
+use group::Limiter;
 use protocol::{INPUT_CAP, INPUT_REPLY, INPUT_STALL, Request};
 
 pub(crate) const WORKER_SOCKET: &str = "worker.sock";
@@ -146,6 +149,17 @@ fn revive_banner(session: &mut Session, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// A dim line from Limora itself, below whatever is being printed.
+fn note(session: &mut Session, text: &str) -> Result<()> {
+    // Ends an escape sequence cut off halfway.
+    session.append_live(Event::Output(b"\x18".to_vec()))?;
+    let (col, _) = session.cursor()?;
+    let below = if col > 0 { "\r\n" } else { "" };
+    let line = format!("{below}\x1b[0;2m── {text} ──\x1b[0m\r\n");
+    session.append_live(Event::Output(line.into_bytes()))?;
+    Ok(())
+}
+
 /// The folder the session `from` belongs to in the window, if it is still
 /// there: a revived session stays in that space wherever its shell went.
 fn space_of(from: &Path) -> Option<PathBuf> {
@@ -211,7 +225,8 @@ pub struct Seed {
 }
 
 /// Create a private session directory and wait for the detached worker's
-/// receipt, continuing `seed`'s recording when given.
+/// receipt, continuing `seed`'s recording when given. Its programs are held
+/// to `caps`.
 pub fn launch(
     directory: &Path,
     cwd: &Path,
@@ -219,6 +234,7 @@ pub fn launch(
     mut command: Vec<String>,
     seed: Option<&Seed>,
     typed: Option<&str>,
+    caps: Caps,
 ) -> Result<Value> {
     size.validate()?;
     let cwd = cwd.canonicalize().context("resolve working directory")?;
@@ -246,6 +262,9 @@ pub fn launch(
         .mode(0o700)
         .create(&directory)
         .context("create session directory (must not exist)")?;
+    if !caps.is_none() {
+        caps.save(&directory)?;
+    }
     // On disk before the receipt: a revive then marks the old session replaced.
     sync_folder(&parent).context("sync the sessions folder")?;
     let log = OpenOptions::new()
@@ -345,7 +364,7 @@ pub fn run(
     #[cfg(target_os = "linux")]
     let _ = nix::sys::prctl::set_name(c"lc-worker");
     nix::unistd::setsid().context("detach worker from launcher session")?;
-    crate::coordinator::unit::isolate(directory);
+    let mut limiter = Limiter::new(crate::coordinator::unit::isolate(directory));
     ensure!(!command.is_empty(), "worker requires a command");
     let path = directory.join(DATABASE);
     let mut session = match &seed {
@@ -358,6 +377,12 @@ pub fn run(
     };
     if let Some(ground) = saved_ground(directory) {
         session.set_ground(ground)?;
+    }
+    if let Err(error) = Caps::load(directory).and_then(|caps| limiter.set(caps)) {
+        note(
+            &mut session,
+            &format!("memory and CPU limit not applied: {error:#}"),
+        )?;
     }
     let mut runtime = Runtime {
         phase: "starting".into(),
@@ -385,7 +410,7 @@ pub fn run(
     };
     session.set_runtime(&runtime)?;
     let typed = typed.map(String::into_bytes);
-    let result = run_inner(directory, &mut session, &mut runtime, size, typed);
+    let result = run_inner(directory, &mut session, &mut runtime, size, typed, limiter);
     if let Err(error) = &result {
         runtime.phase = "failed".into();
         runtime.error = Some(format!("{error:#}"));
@@ -400,6 +425,7 @@ fn run_inner(
     runtime: &mut Runtime,
     size: Size,
     typed: Option<Vec<u8>>,
+    limiter: Limiter,
 ) -> Result<()> {
     let listener = UnixListener::bind(directory.join(WORKER_SOCKET))?;
     let _socket = SocketGuard(directory.join(WORKER_SOCKET));
@@ -430,9 +456,8 @@ fn run_inner(
         command.env_remove(name);
     }
 
-    let child = pair
-        .slave
-        .spawn_command(command)
+    let child = limiter
+        .spawning(|| pair.slave.spawn_command(command))?
         .context("spawn PTY command")?;
     drop(pair.slave);
     let mut child = ManagedChild::new(child)?;
@@ -502,6 +527,7 @@ fn run_inner(
             prompted: false,
         }),
         recording_checked: Instant::now(),
+        limiter,
     };
     owner.tty = owner.master.tty_name();
     owner.serve()
@@ -572,6 +598,7 @@ struct Owner<'a> {
     /// A revived session's command, until it is typed.
     typing: Option<TypeAhead>,
     recording_checked: Instant,
+    limiter: Limiter,
 }
 
 /// Bytes to type once the program is ready, for a revived session.
@@ -838,6 +865,8 @@ impl Owner<'_> {
             self.session.set_input_receipt(id, receipt)?;
             self.pending_receipt = None;
         }
+        // Above what the shell says about it, which is in this output.
+        self.note_stopped(self.pending_output.is_some())?;
         if let Some(bytes) = &self.pending_output {
             let (_, live) = self.session.append_live(Event::Output(bytes.clone()))?;
             self.uncompressed += bytes.len();
@@ -890,6 +919,16 @@ impl Owner<'_> {
         Ok(())
     }
 
+    /// Say in the terminal when a program was stopped at the memory limit.
+    fn note_stopped(&mut self, now: bool) -> Result<()> {
+        if let Some(text) = self.limiter.stopped(now) {
+            note(self.session, &text)?;
+            self.limiter.told();
+            self.hint.send();
+        }
+        Ok(())
+    }
+
     fn finish_if_ready(&mut self) -> Result<bool> {
         if !self.eof
             || !self.exited
@@ -899,6 +938,7 @@ impl Owner<'_> {
             return Ok(false);
         }
         if !self.final_checkpoint_saved {
+            self.note_stopped(true)?;
             self.session
                 .checkpoint()
                 .context("save final terminal checkpoint")?;
@@ -1218,7 +1258,8 @@ impl Owner<'_> {
             Request::Status => {
                 return Ok(
                     json!({ "connected": true, "session_id": self.session.id(), "committed_sequence": self.session.sequence(),
-                    "size": self.session.size()?, "process": self.runtime, "paused_error": self.paused }),
+                    "size": self.session.size()?, "process": self.runtime, "paused_error": self.paused,
+                    "limit": self.limiter.caps() }),
                 );
             }
             Request::Terminate => {
@@ -1230,6 +1271,11 @@ impl Owner<'_> {
             }
             Request::Receipt { id } => {
                 return Ok(self.session.input_receipt(&id)?.unwrap_or(Value::Null));
+            }
+            Request::Limit { limit } => {
+                ensure!(!self.exited && !self.eof, "process has ended");
+                self.limiter.set(limit)?;
+                return Ok(json!({ "limit": self.limiter.caps() }));
             }
             request => request,
         };

@@ -228,7 +228,9 @@ The image viewer's keys are under [Images](#images).
 
 ## Settings
 
-Ctrl+, opens Settings. A change applies at once and is saved in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/limora/settings.json`), which holds only what differs from the defaults. **Settings → Advanced** opens that file or its folder, and resets everything.
+Ctrl+, opens Settings. A change applies at once and is saved in `$XDG_CONFIG_HOME/limora/settings.json` (default `~/.config/limora/settings.json`), which holds only what differs from the defaults. **Settings → Advanced** opens that file or its folder, and resets everything in it.
+
+The **Core** page is the exception: its settings belong to the core and are kept in the data folder, where [`lc`](cli.md) uses them too. The session limit and the commands to run again count at once; the core limits count once the core restarts and the window opens again.
 
 | Page | What it sets |
 | --- | --- |
@@ -242,7 +244,8 @@ Ctrl+, opens Settings. A change applies at once and is saved in `$XDG_CONFIG_HOM
 | Agents | The agent picked first, arguments, detection, alerts, permissions, resuming after a restart |
 | Status bar | Its items, a clock (off by default) and its size |
 | Keyboard | The shortcuts that can be changed, and whether Alt sends an Escape prefix |
-| Advanced | `settings.json`, whether sessions outlive the window, log level, the commands to run again after a restart, clearing cached data |
+| Advanced | `settings.json`, whether sessions outlive the window, log level, clearing cached data |
+| Core | Whether the core runs, with a button that restarts it, the memory and CPU limit new sessions start with, the commands to run again after a restart, and every limit in `core.json` |
 | About | Version, checking for updates, licenses |
 
 Each setting is saved under its own key, such as `terminal.cursor`. Three sizes have other names and follow the monitor until set:
@@ -298,7 +301,7 @@ A reboot kills every shell and program. When `limora` next opens a window, each 
 - Its history is kept, with a dim `restored after restart` line under it. What a full-screen program had drawn below its cursor (a status line, the rest of an input box) is erased, and its scroll region is reset.
 - A shell starts in the folder it was last in, and the session stays in the space it was in. If that folder is gone (a removed worktree, a deleted folder), it starts in the space's folder instead, and only in your home folder when no space holds it.
 - If a coding agent was in front, it is resumed in its own conversation (`claude --resume ID`, `codex resume ID`, typed into the shell so quitting leaves you at a prompt). Arguments from **Settings → Agents** or the original command are not added. The command is typed once the shell reads a command line: a shell whose startup asks something first (an update prompt, a passphrase) gets it after you answer. A shell without a line editor (`sh`, `dash`) cannot be told apart from a question and gets it once its output goes quiet. The id is the one the agent reported, never the folder's latest conversation: `--resume latest` and `--resume 3` are not ids. An agent with no reported id gets a shell and a note saying so.
-- Another program (`npm run dev`, `vim`) runs again if it is in **Settings → Advanced → Commands to restore**, the core's own list, which `lc restore` edits too. The core starts those sessions itself, as soon as it runs, and also when a session's worker crashes; an open pane then goes on in the new session. What matches is in the [CLI reference](cli.md#commands-to-run-again). Any other program is not run: its pane gets a shell and a note, `restored after restart · npm run dev was running`.
+- Another program (`npm run dev`, `vim`) runs again if it is in **Settings → Core → Commands to restore**, the core's own list, which `lc restore` edits too. The core starts those sessions itself, as soon as it runs, and also when a session's worker crashes; an open pane then goes on in the new session. What matches is in the [CLI reference](cli.md#commands-to-run-again). Any other program is not run: its pane gets a shell and a note, `restored after restart · npm run dev was running`.
 
 The id comes from a hook or plugin in the agent's own settings, or from the agent's command line when it was started with one (`claude --resume ID`). With **Settings → Agents → Resume agents in their conversation** on (the default), the window adds them when it starts, for every agent whose config folder exists. Hooks are for session detection only: the session's start and each prompt (`SessionStart` and `UserPromptSubmit`, `BeforeAgent` for Gemini), so an agent that reloads its hooks while running, as Claude Code does, reports on its next prompt. A run that answers and quits (`claude -p`, `codex exec` and the like) is not resumed, and neither is a conversation whose transcript was never written (closed before its first message).
 

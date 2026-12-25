@@ -35,6 +35,7 @@ impl Shell {
             self.look_for_agents(cx);
             self.look_for_tools(cx);
             self.look_for_restore(cx);
+            self.look_for_core(cx);
         }
         self.dialog = Some(dialog);
         self.launcher = false;

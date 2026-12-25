@@ -3,9 +3,12 @@
 mod archive;
 mod journal;
 
-use std::fs::{self, File};
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::Serialize;
 
 pub use journal::{Compaction, JournalEvent, Store, Updates};
 
@@ -16,6 +19,27 @@ pub fn sync_folder(folder: &Path) -> io::Result<()> {
         File::open(folder)?.sync_all()?;
     }
     Ok(())
+}
+
+/// Replace `folder/name` with `value`, private to the user: a reader, or a
+/// machine that loses power, sees the old file or the new one.
+pub(crate) fn save_json(folder: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let path = folder.join(name);
+    let temporary = folder.join(format!(".{name}.{}", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let write = || -> Result<()> {
+        let mut file = options.open(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        fs::rename(&temporary, &path)?;
+        sync_folder(folder)?;
+        Ok(())
+    };
+    write().with_context(|| format!("save {}", path.display()))
 }
 
 /// Create `folder` and its missing parents, each on disk before this returns.

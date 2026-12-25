@@ -12,6 +12,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 - **Terminals outlive the window.** Each session is a detached PTY worker that records with no viewer attached. Closing the window, killing the coordinator or losing a client leaves the shell running. [Design](design.md#workers-own-the-shells)
 - **One unit per session.** A release worker runs in its own systemd user scope, so systemd-oomd under memory pressure ends only the session using the memory; the other sessions and the core keep running. [Design](design.md#workers-own-the-shells)
+- **Memory and CPU limits.** None until you set one: a default for new sessions, and one per session that can change while it runs. At the memory limit the program is stopped and the pane says so; the shell and its history stay. [CLI](cli.md#session-limits)
 - **Deleting a folder ends its session.** Within a second its worker ends the program and exits; moving the folder or trashing it keeps the session running. [CLI](cli.md#session-behavior)
 - **Reattach where you left off.** An attachment restores a binary snapshot, then the committed journal after its last applied event. [Design](design.md#snapshots-pin-the-engine)
 - **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused. [Design](design.md#one-controller-per-session)
@@ -23,7 +24,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 
 - **After a reboot.** Each pane of the saved layout returns to its tab and split with its history and a `restored after restart` line, in a shell in the folder it was last in. Panes are revived side by side, not one after another. [Desktop](desktop.md#coming-back-after-a-restart)
 - **Agents resume their own conversation.** The agent that was in front is restarted with its exact conversation id, never the folder's latest. 13 agents are known; Claude Code, Codex, OpenCode and omp are checked against the real CLI. [Desktop](desktop.md#coming-back-after-a-restart)
-- **Commands you list run again.** `lc restore add "npm run dev"`, or **Settings → Advanced**, has the core start that command again after a reboot or a worker crash, with or without a window. [CLI](cli.md#commands-to-run-again)
+- **Commands you list run again.** `lc restore add "npm run dev"`, or **Settings → Core**, has the core start that command again after a reboot or a worker crash, with or without a window. [CLI](cli.md#commands-to-run-again)
 - **Not everything.** Programs that are not listed get a shell and a note naming them, one-shot agent runs (`claude -p`) are not kept, and an agent with no reported id gets a shell and a note.
 - **Removable.** The session hooks and plugins Limora adds to each agent's settings come out again when the setting is turned off, leaving each file as it was.
 
@@ -66,5 +67,5 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Same sessions from a terminal.** `lc` lists, starts, attaches to, reads and types into the sessions the window shows; any unique start of an id names one. [CLI](cli.md)
 - **A restartable coordinator.** `lc stop` and `lc restart` leave sessions running; a restart costs a reconnect. A core whose `core.sock` is removed stops within about 2 s, so a new one can start. [Design](design.md#a-restartable-coordinator)
 - **No GUI dependencies.** The core ships on its own as the `limora-core` crate and the `lc` binary.
-- **Bounded by default.** 256 concurrent requests, 2048 attached panes and 4096 recordings per root, all configurable in `ROOT/core.json`. These are bounds, not isolation guarantees. [CLI](cli.md#limits)
+- **Bounded by default.** 256 concurrent requests, 2048 attached panes and 4096 recordings per root, all configurable in **Settings → Core** or `ROOT/core.json`. These are bounds, not isolation guarantees. [CLI](cli.md#limits)
 - **Measured.** Output throughput, latency, memory and window frame cost are in [Performance](performance.md).

@@ -5,8 +5,8 @@
 //! session's worker records what runs in front as [`Running`]; a revived
 //! session types a command only when a [`Rule`] from the list matches it.
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -64,25 +64,10 @@ pub(crate) fn remove(root: &Path, command: &str) -> Result<Vec<String>> {
 }
 
 fn save(root: &Path, commands: &[String]) -> Result<()> {
-    let path = root.join(FILE);
-    let temporary = root.join(format!(".{FILE}.{}", std::process::id()));
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let saved = Saved {
         commands: commands.to_vec(),
     };
-    let write = || -> Result<()> {
-        let mut file = options.open(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(&saved)?)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)?;
-        crate::storage::sync_folder(root)?;
-        Ok(())
-    };
-    write().with_context(|| format!("save {}", path.display()))
+    crate::storage::save_json(root, FILE, &saved)
 }
 
 /// The list's rules. An unreadable file, or an entry edited into one that

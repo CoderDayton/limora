@@ -89,7 +89,7 @@ fn open_folder(folder: &Path) -> Result<()> {
 }
 
 /// The core binary: `lc` beside this executable, else the first `lc` on PATH.
-fn core_binary() -> PathBuf {
+pub(crate) fn core_binary() -> PathBuf {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("lc")))

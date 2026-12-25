@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 
 use crate::agents;
 use crate::api::Recording;
+use crate::caps::{Caps, Change, Limit};
 use crate::limits::{self, limits};
 use crate::restore;
 use crate::session::{DATABASE, default_shell};
@@ -93,8 +94,8 @@ struct ContextState {
     /// Folders of sessions being started, counted once against the
     /// recording limit whether or not they exist yet.
     reserved: Mutex<HashSet<String>>,
-    /// Held while the restore list is changed.
-    restore: Mutex<()>,
+    /// Held while the restore list or a limit is changed.
+    changes: Mutex<()>,
     requests: Arc<AtomicUsize>,
     attached: Arc<AtomicUsize>,
     hubs: Arc<Hubs>,
@@ -173,7 +174,7 @@ pub fn serve(root: &Path) -> Result<()> {
         controllers: Mutex::new(HashMap::new()),
         starts: Mutex::new(HashMap::new()),
         reserved: Mutex::new(HashSet::new()),
-        restore: Mutex::new(()),
+        changes: Mutex::new(()),
         requests: Arc::new(AtomicUsize::new(0)),
         attached: Arc::new(AtomicUsize::new(0)),
         hubs: Arc::new(Hubs::default()),
@@ -380,6 +381,7 @@ fn start(
             command,
             None,
             typed.as_deref(),
+            Caps::load(state.registry.root())?,
         )
     })
 }
@@ -544,8 +546,15 @@ fn revive_alone(
         from: old.to_path_buf(),
         banner: plan.banner,
     };
-    let typed = plan.typed.as_deref();
-    let mut receipt = worker::launch(&path, &plan.cwd, size, plan.command, Some(&seed), typed)?;
+    let mut receipt = worker::launch(
+        &path,
+        &plan.cwd,
+        size,
+        plan.command,
+        Some(&seed),
+        plan.typed.as_deref(),
+        Caps::load(old)?,
+    )?;
     mark_replaced(&mut previous, process, id)?;
     receipt["revived_from"] = json!(name);
     Ok(receipt)
@@ -556,11 +565,55 @@ fn restore_list(
     state: &ContextState,
     change: impl FnOnce(&Path) -> Result<Vec<String>>,
 ) -> Result<Value> {
-    let _held = state
-        .restore
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = changing(state);
     Ok(json!({ "commands": change(state.registry.root())? }))
+}
+
+fn changing(state: &ContextState) -> std::sync::MutexGuard<'_, ()> {
+    state
+        .changes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The limit of `session`, or without one the default for new sessions.
+fn limit(state: &ContextState, session: Option<&str>) -> Result<Value> {
+    let Some(session) = session else {
+        let limit = Caps::load(state.registry.root())?;
+        let in_force = None;
+        return Ok(serde_json::to_value(Limit { limit, in_force })?);
+    };
+    let (path, _) = state.registry.resolve(session)?;
+    let limit = Caps::load(&path)?;
+    let held = protocol::request(&path, protocol::Request::Status)
+        .ok()
+        .and_then(|status| serde_json::from_value::<Caps>(status["limit"].clone()).ok());
+    let in_force = Some(held == Some(limit));
+    Ok(serde_json::to_value(Limit { limit, in_force })?)
+}
+
+fn set_limit(state: &ContextState, session: Option<&str>, change: Change) -> Result<Value> {
+    let _held = changing(state);
+    let Some(session) = session else {
+        let root = state.registry.root();
+        let limit = Caps::load(root)?.changed(change)?;
+        limit.save(root)?;
+        let in_force = None;
+        return Ok(serde_json::to_value(Limit { limit, in_force })?);
+    };
+    let (path, _) = state.registry.resolve(session)?;
+    let limit = Caps::load(&path)?.changed(change)?;
+    // In force first: a limit that cannot be is not saved either.
+    protocol::request(&path, protocol::Request::Limit { limit }).map_err(|error| {
+        if format!("{error:#}").contains("unknown variant `limit`") {
+            anyhow::anyhow!("this session was started by an older version, which has no limits; a new session can have one")
+        } else {
+            error.context("limit the session")
+        }
+    })?;
+    limit.save(&path)?;
+    let in_force = Some(true);
+    Ok(serde_json::to_value(Limit { limit, in_force })?)
 }
 
 fn space_home(root: &Path, process: &Value) -> Option<std::path::PathBuf> {
@@ -660,6 +713,15 @@ async fn handle(
         Request::RestoreRemove { command } => {
             on_state(state, move |state| {
                 restore_list(state, |root| restore::remove(root, &command))
+            })
+            .await?
+        }
+        Request::Limit { session } => {
+            on_state(state, move |state| limit(state, session.as_deref())).await?
+        }
+        Request::SetLimit { session, change } => {
+            on_state(state, move |state| {
+                set_limit(state, session.as_deref(), change)
             })
             .await?
         }

@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 use crate::api::{self, Recording, RecordingState};
 #[cfg(unix)]
+use crate::caps::{self, Change, Limit};
+#[cfg(unix)]
 use crate::session::default_shell;
 use crate::session::{DATABASE, Session};
 use crate::terminal::{Event, MAX_OUTPUT_BYTES, Size};
@@ -116,6 +118,21 @@ enum Command {
     #[cfg(unix)]
     #[command(subcommand)]
     Restore(RestoreCommand),
+    /// Show or set the memory and CPU a session's programs may use together.
+    ///
+    /// Without SESSION it is the default, which each new session starts with.
+    /// A session's own limit can change while it runs. At the memory limit
+    /// the program using the most is stopped; the shell and its history stay.
+    #[cfg(unix)]
+    Limit {
+        session: Option<String>,
+        /// Like 4G or 512M, or `none`
+        #[arg(long, value_name = "SIZE", value_parser = parse_memory)]
+        memory: Option<u64>,
+        /// How many CPUs, like 2 or 0.5, or `none`
+        #[arg(long, value_name = "CPUS", value_parser = parse_cpu)]
+        cpu: Option<f64>,
+    },
     /// Inspect or repair a recording file (a session's session.db).
     #[command(subcommand)]
     Recording(RecordingCommand),
@@ -208,6 +225,26 @@ fn parse_size(text: &str) -> Result<Size, String> {
             .map_err(|_| format!("{part:?} is not a size"))
     };
     Size::new(number(cols)?, number(rows)?).map_err(|error| error.to_string())
+}
+
+/// A memory limit as typed; zero for none.
+#[cfg(unix)]
+pub fn parse_memory(text: &str) -> Result<u64, String> {
+    if text.trim().eq_ignore_ascii_case("none") {
+        return Ok(0);
+    }
+    caps::parse_bytes(text)
+}
+
+/// A CPU limit as typed; zero for none.
+#[cfg(unix)]
+pub fn parse_cpu(text: &str) -> Result<f64, String> {
+    if text.trim().eq_ignore_ascii_case("none") {
+        return Ok(0.);
+    }
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{text:?} is not a number of CPUs; write one like 2 or 0.5"))
 }
 
 /// Runs the CLI.
@@ -343,6 +380,11 @@ fn sessions(root: &Path, command: Command, output: Output, json_flag: bool) -> R
         }
         Command::Spaces => list_spaces(root, output)?,
         Command::Restore(command) => restore(root, command, output)?,
+        Command::Limit {
+            session,
+            memory,
+            cpu,
+        } => limit(root, session.as_deref(), Change { memory, cpu }, output)?,
         Command::Worker {
             directory,
             cwd,
@@ -417,14 +459,59 @@ pub fn restore_commands(
     root: &Path,
     request: crate::coordinator::wire::Request,
 ) -> Result<Vec<String>> {
-    let mut reply = crate::coordinator::request(root, request).map_err(|error| {
-        if format!("{error:#}").contains("unknown variant `restore_") {
+    let mut reply = request_newer(root, request)?;
+    serde_json::from_value(reply["commands"].take()).context("the restore list's shape")
+}
+
+/// Send a request that a running core may be too old to know.
+#[cfg(unix)]
+fn request_newer(root: &Path, request: crate::coordinator::wire::Request) -> Result<Value> {
+    crate::coordinator::request(root, request).map_err(|error| {
+        if format!("{error:#}").contains("unknown variant `") {
             anyhow::anyhow!("the running core is older than this; run `lc restart`")
         } else {
             error
         }
-    })?;
-    serde_json::from_value(reply["commands"].take()).context("the restore list's shape")
+    })
+}
+
+/// The limit of `session`, or without one the default for new sessions,
+/// after `change`.
+#[cfg(unix)]
+pub fn session_limit(root: &Path, session: Option<&str>, change: Change) -> Result<Limit> {
+    use crate::coordinator::wire::Request;
+    let session = session
+        .map(|session| find(root, session))
+        .transpose()?
+        .map(|target| target.name);
+    let request = if change == Change::default() {
+        Request::Limit { session }
+    } else {
+        Request::SetLimit { session, change }
+    };
+    serde_json::from_value(request_newer(root, request)?).context("the limit's shape")
+}
+
+#[cfg(unix)]
+fn limit(root: &Path, session: Option<&str>, change: Change, output: Output) -> Result<()> {
+    let answer = session_limit(root, session, change)?;
+    if output.json {
+        return print_json(&answer);
+    }
+    let none = || "no limit".to_owned();
+    let caps = answer.limit;
+    println!(
+        "memory  {}",
+        caps.memory.map_or_else(none, caps::show_bytes)
+    );
+    println!(
+        "cpus    {}",
+        caps.cpu.map_or_else(none, |cpus| cpus.to_string())
+    );
+    if answer.in_force == Some(false) && !caps.is_none() {
+        println!("not in force: the session is not running, or could not be limited");
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -965,5 +1052,10 @@ mod tests {
         let cli = Cli::try_parse_from(["lc", "ls", "--root", "/r"]).unwrap();
         assert_eq!(cli.root, Some(PathBuf::from("/r")));
         assert!(Cli::try_parse_from(["lc", "core", "/r"]).is_err());
+        let cli = Cli::try_parse_from(["lc", "limit", "--memory", "4G", "--cpu", "none"]);
+        assert!(matches!(
+            cli.unwrap().command,
+            Some(Command::Limit { session: None, memory: Some(bytes), cpu: Some(0.) }) if bytes == 4 << 30
+        ));
     }
 }
