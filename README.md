@@ -10,7 +10,7 @@ Native desktop workspace for coding agents: close the window, the terminals keep
 
 Limora is an Agentic Development Environment (ADE). Shells run in detached Unix PTY workers that record everything to SQLite, so you can close the window, restart the coordinator or lose a client and reattach to the same live terminal state. A native GPUI window (`limora`) and an interactive CLI attach to the same sessions. The core ships on its own as the `limora-core` crate and the `lc` binary, with no GUI dependencies.
 
-The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits, listed in [When not to use this](#when-not-to-use-this).
+The core provides a restartable coordinator, durable recordings, binary snapshots and lossless history compaction, tested on Linux only. The desktop window handles spaces, tabs, split panes, files, git, GitHub pull requests, an image viewer and agent status, and runs on native Wayland (tested on KDE Plasma) and under X11 (XWayland). It is early software with prototype resource limits.
 
 ```
 shell/agent -> PTY worker -> SQLite recording -> coordinator -> window or CLI
@@ -109,15 +109,6 @@ Press Ctrl-] to detach; the shell keeps running.
 | `lc recording show\|verify\|checkpoint\|compact\|...` | Inspect or repair a recording file |
 
 Operational notes: `--root DIR` picks another data folder, which must be owned by you with mode 0700; output is JSON when piped; by default 256 concurrent requests, 2048 attached panes and 4096 recordings per root (all configurable in `ROOT/core.json`); worker status probes take at most 100 ms each with a shared 500 ms budget per listing. Every command and its behavior is in the [CLI reference](docs/cli.md).
-
-## When not to use this
-
-| Situation | Use instead | Why |
-| --- | --- | --- |
-| You need a service kept up at all times | A process supervisor such as systemd | A listed command runs again after a reboot or a worker crash, from its start and once the core runs; one that exits on its own is not restarted |
-| You need power-loss safety proven by test | A system tested by cutting its power | What Limora has shown or confirmed is synced to disk first, but that is [argued from the code](docs/design.md#when-the-power-fails), not tested, and needs a drive that honours `fsync` |
-| You run macOS or Windows | A terminal native to that platform | Linux is the only tested platform |
-| You run programs you do not trust | Containers or a virtual machine | A session can be held to a memory and CPU limit (`lc limit`), but its programs see your files, network and other processes, and disk and network use have no limit |
 
 ## Contributing
 
