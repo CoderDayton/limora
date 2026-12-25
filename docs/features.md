@@ -16,7 +16,7 @@ Everything Limora does, one line each, with the number or limit that goes with i
 - **Reattach where you left off.** An attachment restores a binary snapshot, then the committed journal after its last applied event. [Design](design.md#snapshots-pin-the-engine)
 - **One controller per session.** One interactive attachment owns input and geometry; a reconnect replaces its token and stale tokens are refused. A second window on the same session is refused. [Design](design.md#one-controller-per-session)
 - **Input is never retried.** A paste of up to 1 MiB is queued in the worker until the program has read nothing of it for 2 seconds (at most 30 seconds in all), each byte is written once, and delivery is reported as written, partial or uncertain. [Design](design.md#input-is-never-retried)
-- **Durable recordings.** One SQLite database per session, WAL mode with FULL synchronization; an event is acknowledged only after its transaction commits. Tests cover process crashes, not power loss. [Design](design.md#sqlite-recordings)
+- **Durable recordings.** One SQLite database per session, WAL mode with FULL synchronization; an event is acknowledged only after its transaction commits. What was shown survives a power cut on a drive that honours `fsync`; this is argued, not tested. [Design](design.md#when-the-power-fails)
 - **Lossless compaction.** Archive blocks hold at most 16 events, gzip-compressed and checksummed; original bytes survive. Nothing compacts automatically. [CLI](cli.md)
 
 ## Coming back

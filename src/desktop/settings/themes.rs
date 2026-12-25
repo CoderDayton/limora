@@ -11,6 +11,7 @@ use crate::desktop::{
 };
 use anyhow::{Context as _, Result, bail};
 use gpui::{Context, PathPromptOptions, Task, Window};
+use limora_core::storage;
 use limora_git::watch::Watch;
 use serde::Deserialize;
 use std::{
@@ -149,7 +150,7 @@ fn file_stem(name: &str) -> String {
 /// Write a theme file under a free name, or find the one that already says
 /// the same. A file that says something else is never replaced.
 fn keep(folder: &Path, name: &str, extension: &str, text: &str) -> Result<PathBuf> {
-    fs::create_dir_all(folder).context("create the themes folder")?;
+    storage::create_folders(folder).context("create the themes folder")?;
     let stem = file_stem(name);
     for count in 1..1000 {
         let path = folder.join(match count {
@@ -158,7 +159,10 @@ fn keep(folder: &Path, name: &str, extension: &str, text: &str) -> Result<PathBu
         });
         match fs::File::create_new(&path) {
             Ok(mut file) => {
-                file.write_all(text.as_bytes()).context("write the theme")?;
+                file.write_all(text.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .and_then(|()| storage::sync_folder(folder))
+                    .context("write the theme")?;
                 return Ok(path);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {

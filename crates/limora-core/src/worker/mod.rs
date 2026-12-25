@@ -27,7 +27,7 @@ use crate::agents::{self, Conversation};
 use crate::limits::limits;
 use crate::restore::Running;
 use crate::session::{DATABASE, Session, default_shell};
-use crate::storage::{Store, parent_directory};
+use crate::storage::{Store, parent_directory, sync_folder};
 use crate::terminal::{
     Event, Ground, Size,
     status::{self, Records},
@@ -246,6 +246,8 @@ pub fn launch(
         .mode(0o700)
         .create(&directory)
         .context("create session directory (must not exist)")?;
+    // On disk before the receipt: a revive then marks the old session replaced.
+    sync_folder(&parent).context("sync the sessions folder")?;
     let log = OpenOptions::new()
         .write(true)
         .create_new(true)

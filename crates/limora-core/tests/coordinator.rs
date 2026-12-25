@@ -1441,6 +1441,41 @@ fn sessions_lost_together_are_revived_side_by_side() -> Result<()> {
     bail!("{PANES} revives against one alone, each try: {times:?}")
 }
 
+/// The power went while a revive was making its recording: what it left does
+/// not keep the session from being revived, unless a start may be at work.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_revive_the_power_cut_short_can_be_done_again() -> Result<()> {
+    let root = LcRoot::new()?;
+    let root = root.path();
+    let here = root.to_str().context("utf-8 root")?;
+    lc_json(root, &["restart"])?;
+    let started = lc_json(root, &["new", here])?;
+    let (directory, name) = session_name(&started)?;
+    kill_session(&directory)?;
+
+    // The revive's id is made from the old name, in the core's namespace.
+    let namespace = uuid::Uuid::from_u128(0x6c1f_0e2a_9d4b_4f61_a3c8_52e7_b1d0_9a44);
+    let id = uuid::Uuid::new_v5(&namespace, name.as_bytes()).to_string();
+    let left = root.join(&id);
+    std::fs::create_dir(&left)?;
+    std::fs::write(left.join("session.db"), b"")?;
+    let size = Size::new(80, 24)?;
+    let error = limora_core::cli::revive_session(root, &name, size).unwrap_err();
+    assert!(format!("{error:#}").contains("pending"), "{error:#}");
+
+    std::fs::File::open(&left)?.set_modified(std::time::UNIX_EPOCH)?;
+    let revived = limora_core::cli::revive_session(root, &name, size)?;
+    assert_eq!(revived["revived_from"], json!(name));
+    let (_, new) = session_name(&revived)?;
+    assert_ne!(new, id);
+    assert_eq!(std::fs::read(left.join("session.db"))?, b"");
+    // Asked again, it is the same session.
+    let again = limora_core::cli::revive_session(root, &name, size)?;
+    assert_eq!(session_name(&again)?.1, new);
+    Ok(())
+}
+
 /// Lose `panes + 1` sessions with the machine, then time one revive alone
 /// and the rest at once.
 fn revive_times(root: &Path, bin: &Path, here: &str, panes: usize) -> Result<(Duration, Duration)> {

@@ -79,6 +79,7 @@ fn save(root: &Path, commands: &[String]) -> Result<()> {
         file.write_all(b"\n")?;
         file.sync_all()?;
         fs::rename(&temporary, &path)?;
+        crate::storage::sync_folder(root)?;
         Ok(())
     };
     write().with_context(|| format!("save {}", path.display()))

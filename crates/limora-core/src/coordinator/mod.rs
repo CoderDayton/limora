@@ -15,14 +15,14 @@ pub mod wire;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -122,12 +122,7 @@ impl Drop for Slot {
 }
 
 pub fn serve(root: &Path) -> Result<()> {
-    if !root.exists() {
-        if let Some(parent) = root.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::DirBuilder::new().mode(0o700).create(root)?;
-    }
+    crate::storage::create_root(root)?;
     let metadata = fs::symlink_metadata(root)?;
     ensure!(
         metadata.is_dir()
@@ -458,6 +453,25 @@ fn reused(path: &Path) -> Result<Value> {
     )
 }
 
+/// Whether `path` is a start the machine went down in before it had a usable
+/// recording. Nothing was written there since this boot, so no worker is at
+/// work on it.
+fn cut_short(path: &Path) -> bool {
+    let written = fs::metadata(path).and_then(|folder| folder.modified());
+    let old = written
+        .ok()
+        .zip(booted())
+        .is_some_and(|(written, booted)| written < booted);
+    old && !reused(path).is_ok_and(|receipt| receipt["last_process"].is_object())
+}
+
+/// When this machine started, to within a second; Linux only.
+fn booted() -> Option<SystemTime> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    let seconds = stat.lines().find_map(|line| line.strip_prefix("btime "))?;
+    Some(UNIX_EPOCH + Duration::from_secs(seconds.trim().parse().ok()?))
+}
+
 /// Continue a session whose worker is gone, such as after a reboot: a new
 /// session with its history, in its last folder, its agent resumed. The old
 /// one is marked replaced. Refused while its worker still holds it.
@@ -479,7 +493,13 @@ fn revive_alone(
     id: &str,
     size: crate::terminal::Size,
 ) -> Result<Value> {
-    let path = state.registry.root().join(id);
+    let mut id = id.to_owned();
+    let mut path = state.registry.root().join(&id);
+    while cut_short(&path) {
+        id = uuid::Uuid::new_v5(&REVIVE_NAMESPACE, id.as_bytes()).to_string();
+        path = state.registry.root().join(&id);
+    }
+    let id = id.as_str();
     if path.exists() {
         let receipt = reused(&path)?;
         // An earlier revive may have started it but failed to mark the old

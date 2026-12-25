@@ -165,8 +165,7 @@ impl Store {
         )?;
         transaction.commit().context("commit new session")?;
         file.sync_all()?;
-        #[cfg(unix)]
-        std::fs::File::open(super::parent_directory(path))?.sync_all()?;
+        super::sync_folder(super::parent_directory(path))?;
         Ok(Self {
             connection,
             id,

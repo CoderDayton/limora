@@ -588,7 +588,7 @@ pub(super) fn load_from(path: &Path) -> Settings {
 
 pub(super) fn save_to(path: &Path, settings: &Settings) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).context("create settings directory")?;
+        limora_core::storage::create_folders(parent).context("create settings directory")?;
     }
     super::replace_file(path, &serde_json::to_vec_pretty(settings)?, "settings")
 }

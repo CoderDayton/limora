@@ -11,6 +11,7 @@ How Limora keeps terminal state durable, and the limits that follow from those c
 - [Input is never retried](#input-is-never-retried)
 - [The window never touches the engine](#the-window-never-touches-the-engine)
 - [Coming back after a reboot](#coming-back-after-a-reboot)
+- [When the power fails](#when-the-power-fails)
 - [Invariants](#invariants)
 - [Limits](#limits)
 - [Out of scope](#out-of-scope)
@@ -73,6 +74,42 @@ Workers stay one per session. One process for all of them would save about 1 to 
 
 The cost is that Limora edits other programs' settings files. It adds only its own entries, to the session-start and prompt events only, and takes them out again when the setting is turned off ([Desktop](desktop.md#coming-back-after-a-restart)).
 
+## When the power fails
+
+What Limora has shown or confirmed is on disk first, so a power cut at any moment loses only what had not been shown or confirmed yet. This is argued from the code and from what SQLite and the filesystem promise. It has not been tested by cutting power; the tests kill processes, which leaves the system's disk cache intact.
+
+The argument assumes three things:
+
+- When `fsync` succeeds, the data is on the drive and stays there. A drive that reports a write as done while it is only in a volatile cache breaks this, and so breaks the guarantee.
+- A rename is atomic: after a cut, the name leads to the old file or the new one.
+- A write cut short damages only the bytes being written, not their neighbours. SQLite assumes the same by default (`SQLITE_POWERSAFE_OVERWRITE`).
+
+**Output.** The worker commits each chunk of output before its emulator applies it, and the core and window read it from the recording. With FULL synchronization in WAL mode, a commit appends to the log, syncs it, and only then becomes visible to readers. So anything a reader has seen was synced. A cut before the sync ends leaves a log whose last transaction is missing or fails its checksum; SQLite drops that transaction and keeps every earlier one. Moving the log into the database keeps the same order: the log is synced, the pages are copied, the database is synced, and only then can the log be reused. A cut during the copy is repaired from the log. Checkpoints, compaction and input receipts are each one transaction, so each happened whole or not at all.
+
+**A new session.** A synced file can still be lost if the folder that names it was not synced. Three things are therefore on disk before a start is confirmed: the recording, its name in the session's folder, and that folder's name in the data folder. The data folder's own name is synced when it is created.
+
+**A revive.** The old recording is marked `replaced` only after the new session is confirmed, so there is no moment when the only copy of the history is one that might vanish. The possible cuts are:
+
+| The power fails | What is left | The next revive |
+| --- | --- | --- |
+| Before the new recording is complete | The old session, and perhaps a folder with no usable recording | Leaves that folder alone and starts again under another id |
+| After that, before the old one is marked | Both sessions | Finds the new session and marks the old one |
+| After the mark | The new session, with the history | Nothing to do |
+
+A leftover folder is passed over only if nothing was written in it since the machine started, since a worker could otherwise still be starting there.
+
+**Small files.** Settings, spaces, pane names, terminal colours, the layout and the restore list are written to a temporary file, which is synced and renamed over the old one; then the folder is synced. A cut leaves the old file or the new one, whole, and once the save returns it is the new one. The layout keeps its previous version too, because it is renamed aside first. An imported theme is a new file, synced with its folder. Files saved in the editor go the same way, but on a filesystem that cannot sync a folder the save still succeeds, with a warning in the log.
+
+What a cut can lose:
+
+- Output the program had written that was not committed yet. The worker gathers output for about 10 ms at a time.
+- Layout changes from about the last 300 ms, plus the time the save takes.
+- The running programs, as with any reboot.
+
+If a drive breaks its promise, a recording may come back damaged. Checksums catch that, and the recording is listed as `broken` and left untouched, not repaired by guessing.
+
+The cost is about 1 ms for each small save and 0.5 ms for each new session, measured on btrfs on an NVMe drive.
+
 ## Invariants
 
 - A receipt is flushed only after its transaction commits and the emulator applies the event.
@@ -90,7 +127,7 @@ The cost is that Limora edits other programs' settings files. It adds only its o
 - Memory use grows with scrollback; disk-backed paging and retention are pending. The worker compresses cold scrollback pages with ghostty's `Terminal::compress` every 4 MiB of applied output and after 2 s idle; this changes storage only ([Performance](performance.md#worker-memory-after-a-burst)). The window's replica engine does the same on its mirror thread, within a 1 ms budget per tick ([Performance](performance.md#window-replica-memory)). Scrollback is not pre-allocated: the pinned ghostty-vt 0.9.0 exposes only `set_scrollback_max_bytes` and `set_scrollback_max_lines` and no capacity reservation, so the worker reserves only its read buffer and reply queue.
 - Snapshots require the pinned engine, so a recording made with another engine version is refused and listed as `broken`; its file is left as it is. A migration or legacy-decoder path is pending.
 - Worker survival is tested across launcher exit. A worker's death or a reboot preserves committed history, not the running program; a revive then starts a shell and resumes a known agent's conversation or runs a listed command again from its start, and nothing else. Revival is tested with a stand-in agent and checked by hand against Claude Code, Codex, OpenCode and omp.
-- Forced-termination tests establish process-crash behavior, not power-loss safety.
+- Forced-termination tests establish process-crash behavior. Safety against power loss is [argued](#when-the-power-fails), not tested, and needs a drive that honours `fsync`.
 - Recovery is tested for the listed fixtures. Full graphics, glyph and terminal feature compatibility remains to be established before a release claim.
 - Linux is the tested platform.
 

@@ -23,14 +23,27 @@ mod workspace;
 
 use anyhow::{Context as _, Result};
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+/// Replace `path` with `bytes`, on disk when this returns. A power cut leaves
+/// the old file or the new one, whole.
 fn replace_file(path: &Path, bytes: &[u8], what: &str) -> Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, bytes).with_context(|| format!("write {what}"))?;
-    std::fs::rename(&temporary, path).with_context(|| format!("replace {what}"))
+    std::fs::File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .with_context(|| format!("write {what}"))?;
+    std::fs::rename(&temporary, path)
+        .and_then(|()| match path.parent() {
+            Some(folder) => limora_core::storage::sync_folder(folder),
+            None => Ok(()),
+        })
+        .with_context(|| format!("replace {what}"))
 }
 
 /// Save the space a launch for `folder` opens and return its canonical

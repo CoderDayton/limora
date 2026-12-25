@@ -41,20 +41,12 @@ fn session_selector(started: &serde_json::Value) -> Result<String> {
 const WINDOW_SESSION: &str = "LIMORA_WINDOW_SESSION";
 
 fn open_folder(folder: &Path) -> Result<()> {
-    use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     let root = limora_core::default_root()?;
-    if !root.is_dir() {
-        if let Some(parent) = root.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        // The core refuses a root others can read.
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&root)
-            .with_context(|| format!("create {}", root.display()))?;
-    }
+    limora_core::storage::create_root(&root)
+        .with_context(|| format!("create {}", root.display()))?;
     // The same limits the core reads from `ROOT/core.json`.
     limora_core::limits::init(&root)?;
     if let Some(selector) = std::env::var_os(WINDOW_SESSION) {

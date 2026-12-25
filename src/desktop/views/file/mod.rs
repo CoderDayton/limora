@@ -956,15 +956,19 @@ fn write_text(path: &Path, text: &Rope) -> Result<Option<SystemTime>> {
         for chunk in text.chunks() {
             file.write_all(chunk.as_bytes())?;
         }
-        file.sync_all()?;
         if let Ok(meta) = std::fs::metadata(&target) {
             std::fs::set_permissions(&temporary, meta.permissions())?;
         }
+        file.sync_all()?;
         std::fs::rename(&temporary, &target)
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&temporary);
         return Err(error).with_context(|| format!("{}", target.display()));
+    }
+    // The file is saved; some filesystems cannot sync a folder.
+    if let Err(error) = limora_core::storage::sync_folder(folder) {
+        log::warn!("{} not synced: {error}", folder.display());
     }
     Ok(std::fs::metadata(&target)
         .and_then(|meta| meta.modified())
