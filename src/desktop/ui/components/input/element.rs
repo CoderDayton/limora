@@ -8,6 +8,8 @@ pub(super) struct TextElement(pub(super) Entity<InputState>);
 
 pub(super) struct Layout {
     line: ShapedLine,
+    /// Where the line is painted from, so its capitals sit in the middle.
+    top: Pixels,
     selection: Option<PaintQuad>,
     caret: Option<PaintQuad>,
 }
@@ -135,8 +137,14 @@ impl Element for TextElement {
             )
         });
         self.0.update(cx, |state, _| state.scroll = scroll);
+        let text = window.text_system();
+        let capital = text.cap_height(text.resolve_font(&style.font()), font_size);
+        let baseline = window.pixel_snap(bounds.center().y + capital / 2.);
+        // `paint` puts the baseline this far below the top it is given.
+        let drop = (window.line_height() - line.ascent - line.descent) / 2. + line.ascent;
         Layout {
             line,
+            top: baseline - drop,
             selection,
             caret,
         }
@@ -159,7 +167,7 @@ impl Element for TextElement {
             if let Some(selection) = layout.selection.take() {
                 window.paint_quad(selection);
             }
-            let origin = point(bounds.left() - scroll, bounds.top());
+            let origin = point(bounds.left() - scroll, layout.top);
             let _ = layout.line.paint(
                 origin,
                 window.line_height(),

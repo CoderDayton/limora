@@ -212,11 +212,10 @@ impl Shell {
             .iter()
             .find(|space| space.path == draft.space)
             .map_or_else(|| draft.project.clone(), |space| space.name.clone());
-        let wrong = matches!(plan.verdict, Verdict::Wrong(_));
         let ready = matches!(plan.verdict, Verdict::Ready(_)) && !draft.busy;
-        let note = match &plan.verdict {
-            Verdict::Ready(text) | Verdict::Waiting(text) => muted(text.clone()),
-            Verdict::Wrong(text) => muted(text.clone()).text_color(Tone::Danger.solid()),
+        let (hint, wrong) = match &plan.verdict {
+            Verdict::Ready(text) | Verdict::Waiting(text) => (Some(text.clone()), None),
+            Verdict::Wrong(text) => (None, Some(text.clone())),
         };
         let rows = self.base_picks(draft, plan.existing, cx);
         let label_text = if draft.busy {
@@ -231,18 +230,22 @@ impl Shell {
             .child(muted(format!(
                 "Another checkout of {space_name}, on its own branch and in its own folder."
             )))
-            .child(label("BRANCH").mt(zpx(space::S4)))
             .child(
                 Input::new(&draft.branch)
+                    .dialog()
                     .mono()
-                    .invalid(wrong)
+                    .label("BRANCH")
+                    .icon(icon::BRANCH)
+                    .hint(hint)
+                    .error(wrong)
                     .on_key_down(cx.listener(Self::new_worktree_key)),
             )
-            .child(note)
-            .child(label("START FROM").mt(zpx(space::S4)))
             .child(
                 Input::new(&draft.base)
+                    .dialog()
                     .mono()
+                    .label("START FROM")
+                    .icon(icon::BRANCH)
                     .when(plan.existing, |input| input.opacity(0.5))
                     .on_key_down(cx.listener(Self::new_worktree_key)),
             )

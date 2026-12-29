@@ -103,10 +103,10 @@ impl Shell {
             .track_focus(&self.dialog_focus)
             .on_key_down(cx.listener(Self::edit_space_key))
             .child(header)
-            .child(label("NAME"))
             .child(
                 Input::new(&edit.name)
-                    .h(zpx(size::ROW + 6.))
+                    .dialog()
+                    .label("NAME")
                     .on_key_down(cx.listener(Self::edit_space_key)),
             )
             .child(label("ICON").mt(zpx(space::S4)))

@@ -119,6 +119,8 @@ pub(crate) struct InputState {
     pub(super) line: Option<ShapedLine>,
     pub(super) bounds: Option<Bounds<Pixels>>,
     pub(super) caret_on: bool,
+    /// Where the right-click menu is open.
+    pub(super) menu: Option<Point<Pixels>>,
     selecting: bool,
     /// Typed into since the last blink, so the caret stays lit.
     typed: bool,
@@ -139,6 +141,7 @@ impl InputState {
         let focused = cx.on_focus(&focus, window, |this, window, cx| this.blink(window, cx));
         let blurred = cx.on_blur(&focus, window, |this, _, cx| {
             this.selecting = false;
+            this.menu = None;
             this.blinker = Task::ready(());
             cx.notify();
         });
@@ -151,6 +154,7 @@ impl InputState {
             line: None,
             bounds: None,
             caret_on: true,
+            menu: None,
             selecting: false,
             typed: false,
             blinker: Task::ready(()),
@@ -372,22 +376,27 @@ impl InputState {
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.rope().len(), true, window, cx);
     }
-    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_all(
+        &mut self,
+        _: &SelectAll,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.select(0..self.rope().len(), false);
         self.moved(window, cx);
     }
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let range = self.selection().range();
         if !range.is_empty() {
             let text = self.rope().slice(range).to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
-    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         self.copy(&Copy, window, cx);
         self.replace("", cx);
     }
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.replace(&text, cx);
         }
@@ -478,6 +487,31 @@ impl InputState {
                 self.moved(window, cx);
                 self.offer_selection(cx);
             }
+        }
+    }
+
+    /// A right press opens the menu. Outside the selection it moves the caret
+    /// there first.
+    pub(super) fn open_menu(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus.clone(), cx);
+        let at = self.index_at(event.position.x);
+        let range = self.selection().range();
+        if range.is_empty() || at < range.start || at > range.end {
+            self.move_to(at, false, window, cx);
+        }
+        self.menu = Some(event.position);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
         }
     }
 
@@ -744,6 +778,32 @@ mod tests {
             let state = input.read(cx);
             assert!(state.focused(window));
             assert!(state.selection().head < text.len() / 2);
+        });
+    }
+
+    #[gpui::test]
+    fn a_right_press_opens_the_menu_and_escape_only_closes_it(cx: &mut TestAppContext) {
+        let (host, cx) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| InputState::new("", window, cx))));
+        let input = cx.update(|_, cx| host.read(cx).0.clone());
+        cx.update(|window, cx| InputState::focus(&input, window, cx));
+        cx.refresh().unwrap();
+        cx.simulate_input("one two");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.refresh().unwrap();
+        let at = gpui::point(gpui::px(12.), gpui::px(30.));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.update(|_, cx| {
+            let state = input.read(cx);
+            assert!(state.menu.is_some());
+            assert_eq!(state.selection().range(), 0.."one two".len());
+        });
+        cx.refresh().unwrap();
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            let state = input.read(cx);
+            assert!(state.menu.is_none() && state.focused(window));
+            assert_eq!(state.text(), "one two");
         });
     }
 

@@ -403,9 +403,8 @@ impl Shell {
                         .child(text),
                 )
                 .cleanable()
+                .bare()
                 .h(zpx(30.))
-                .border_0()
-                .bg(gpui::transparent_black())
                 .text_size(zpx(size::META))
                 .on_key_down(move |event, window, cx| {
                     let _ = view.update(cx, |this, cx| this.find_key(field, event, window, cx));

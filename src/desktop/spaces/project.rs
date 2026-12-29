@@ -128,14 +128,15 @@ impl Shell {
             .child(modal_note(
                 "Name it and Limora makes the folder and starts a git repository in it.",
             ))
-            .child(label("NAME").mt(zpx(space::S4)))
             .child(
                 Input::new(&draft.name)
+                    .dialog()
                     .mono()
-                    .invalid(wrong.is_some())
+                    .label("NAME")
+                    .icon(icon::FOLDER)
+                    .error(wrong)
                     .on_key_down(cx.listener(Self::new_project_key)),
             )
-            .children(wrong.map(|why| modal_note(why).text_color(Tone::Danger.solid())))
             .child(self.project_location(draft.open, &root, &folder, cx))
             .children(
                 draft

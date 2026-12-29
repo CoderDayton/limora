@@ -11,10 +11,7 @@ use crate::desktop::{
             Input, InputState, label, modal_button, modal_note, modal_notice, modal_panel, pill,
             segmented, switch, zpx,
         },
-        theme::{
-            icon, size, space,
-            token::{self, Tone},
-        },
+        theme::{icon, size, space, token::Tone},
     },
     views::pull::compose::{framed, text_box, written},
 };
@@ -357,24 +354,14 @@ impl Shell {
                 }
             }))
             .child(self.dialog_header("New pull request", cx))
-            .child(field().child(label("TITLE")).child(Input::new(&form.title)))
+            .child(Input::new(&form.title).dialog().label("TITLE"))
             .child(
-                field().child(label("INTO")).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(zpx(space::S10))
-                        .child(div().w(zpx(220.)).child(Input::new(&form.base).mono()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(zpx(size::META))
-                                .text_color(token::text_muted())
-                                .child(format!("from {branch}")),
-                        ),
-                ),
+                Input::new(&form.base)
+                    .dialog()
+                    .mono()
+                    .label("INTO")
+                    .icon(icon::BRANCH)
+                    .hint(Some(format!("from {branch}"))),
             )
             .child(
                 field()

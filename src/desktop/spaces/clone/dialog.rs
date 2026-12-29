@@ -105,38 +105,34 @@ impl Shell {
                 "Enter the Git URL and choose where to clone it. A page's link, owner/name \
                  or a git clone command works too.",
             ))
-            .child(label("GIT URL").mt(zpx(space::S4)))
             .child(
                 Input::new(&draft.address)
+                    .dialog()
                     .mono()
-                    .invalid(wrong.is_some())
+                    .label("GIT URL")
+                    .icon(icon::LINK)
+                    .error(wrong)
                     .on_key_down(cx.listener(Self::clone_key)),
             )
-            .children(wrong.map(|why| modal_note(why).text_color(Tone::Danger.solid())))
             .children(self.clone_answer(draft, cx))
             .children(self.offer_list(draft, cx))
-            .child(label("PARENT FOLDER").mt(zpx(space::S4)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S8))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&draft.folder)
-                                .mono()
-                                .on_key_down(cx.listener(Self::clone_key)),
-                        ),
-                    )
-                    .child(
-                        icon_button("clone-folder", icon::FOLDER)
+                Input::new(&draft.folder)
+                    .dialog()
+                    .mono()
+                    .label("PARENT FOLDER")
+                    .icon(icon::FOLDER)
+                    .hint(destination(draft))
+                    .suffix(
+                        icon_button("clone-folder", icon::FOLDER_OPEN)
+                            .compact()
                             .tooltip("Choose a folder")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.browse_clone_folder(window, cx)
                             })),
-                    ),
+                    )
+                    .on_key_down(cx.listener(Self::clone_key)),
             )
-            .children(destination(draft).map(meta))
             .children(
                 draft
                     .error

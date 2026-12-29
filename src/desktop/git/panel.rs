@@ -4,7 +4,7 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     ui::{
         components::{
-            Changed, Input, InputState, Tip, key, label, modal_button, modal_note, modal_notice,
+            Changed, Input, InputState, Tip, key, modal_button, modal_note, modal_notice,
             modal_panel, switch, zpx,
         },
         theme::{
@@ -589,9 +589,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let panel = &self.git_panel;
-        let (title, button) = match kind {
-            NameKind::Branch => ("New branch", "Create branch"),
-            NameKind::Tag => ("New tag", "Create tag"),
+        let (title, button, mark) = match kind {
+            NameKind::Branch => ("New branch", "Create branch", icon::BRANCH),
+            NameKind::Tag => ("New tag", "Create tag", icon::TAG),
         };
         let short = &commit.id[..commit.id.len().min(7)];
         let switch_to = panel.switch_to;
@@ -601,18 +601,14 @@ impl Shell {
             .on_key_down(cx.listener(Self::git_name_key))
             .child(self.dialog_header(title, cx))
             .child(modal_note(format!("At {short}: {}", commit.summary)).truncate())
-            .child(label("NAME").mt(zpx(space::S4)))
             .child(
                 Input::new(&panel.name)
+                    .dialog()
                     .mono()
-                    .invalid(panel.name_error.is_some())
+                    .label("NAME")
+                    .icon(mark)
+                    .error(panel.name_error.clone())
                     .on_key_down(cx.listener(Self::git_name_key)),
-            )
-            .children(
-                panel
-                    .name_error
-                    .clone()
-                    .map(|error| modal_notice(icon::BRANCH, error)),
             )
             .when(kind == NameKind::Branch, |dialog| {
                 dialog.child(

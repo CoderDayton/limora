@@ -5,7 +5,7 @@ use crate::desktop::{
     ui::{
         components::{Input, outlined_button, zpx},
         theme::{
-            self, radius, size, space,
+            self, size, space,
             token::{self, Tone},
         },
     },
@@ -88,8 +88,6 @@ impl Shell {
             Some(editing) => Input::new(&editing.input)
                 .mono()
                 .h(zpx(34.))
-                .rounded(zpx(radius::MD))
-                .bg(token::raised())
                 .text_size(zpx(size::META))
                 .into_any_element(),
             None => {

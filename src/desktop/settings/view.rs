@@ -376,9 +376,7 @@ impl Shell {
                 Input::new(&ui.query)
                     .cleanable()
                     .prefix(glyph(icon::SEARCH, size::ICON_SMALL, token::text_muted()))
-                    .h(zpx(36.))
-                    .rounded(zpx(radius::MD))
-                    .bg(token::raised()),
+                    .h(zpx(36.)),
             )
             .child(
                 div()

@@ -3,7 +3,7 @@ use crate::desktop::{
     git::pulls::action,
     shell::Shell,
     ui::{
-        components::{Input, glyph, modal_button, modal_notice, zpx},
+        components::{Input, glyph, modal_button, zpx},
         theme::{
             icon, size, space,
             token::{self, Tone},
@@ -51,20 +51,15 @@ impl Shell {
             )
             .child(
                 Input::new(&state.token)
+                    .dialog()
                     .mono()
-                    .invalid(state.token_error.is_some())
+                    .error(state.token_error.clone())
                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                         if event.keystroke.key == "enter" {
                             this.submit_token(window, cx);
                             cx.stop_propagation();
                         }
                     })),
-            )
-            .children(
-                state
-                    .token_error
-                    .clone()
-                    .map(|error| modal_notice(icon::PULL, error).text_size(zpx(size::META))),
             )
             .child(
                 div()

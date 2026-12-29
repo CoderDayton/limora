@@ -563,6 +563,7 @@ pub mod icon {
     pub const HELP: &str = "lucide/circle-question-mark.svg";
     pub const KEYBOARD: &str = "lucide/keyboard.svg";
     pub const GLOBE: &str = "lucide/globe.svg";
+    pub const LINK: &str = "lucide/link.svg";
     pub const CODE: &str = "lucide/code.svg";
     pub const PULL: &str = "lucide/git-pull-request.svg";
     pub const PULL_DRAFT: &str = "lucide/git-pull-request-draft.svg";

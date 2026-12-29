@@ -352,10 +352,9 @@ impl Shell {
                 })
                 .child(
                     Input::new(&panel.message)
+                        .bare()
                         .h(zpx(40.))
                         .px(zpx(space::S12))
-                        .border_0()
-                        .bg(gpui::transparent_black())
                         .text_size(zpx(size::SMALL - 1.))
                         .on_key_down(cx.listener(Self::commit_key)),
                 )

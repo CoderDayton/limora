@@ -235,8 +235,6 @@ impl Shell {
                 .mono()
                 .w(zpx(240.))
                 .h(zpx(34.))
-                .rounded(zpx(radius::MD))
-                .bg(token::raised())
                 .text_size(zpx(size::META))
                 .into_any_element();
         }

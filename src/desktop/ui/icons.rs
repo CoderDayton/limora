@@ -72,6 +72,7 @@ icons!(
     "house",
     "keyboard",
     "laptop",
+    "link",
     "list-checks",
     "maximize-2",
     "message-square",
