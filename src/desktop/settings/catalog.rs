@@ -999,6 +999,17 @@ pub(crate) const CATEGORIES: &[Category] = &[
                             ("home", "Home"),
                         ],
                     ),
+                    choice(
+                        "panes.float_start_in",
+                        "Floating tabs start in",
+                        "",
+                        "home",
+                        &[
+                            ("space", "Space folder"),
+                            ("current", "Current folder"),
+                            ("home", "Home"),
+                        ],
+                    ),
                     select(
                         "panes.shell",
                         "Shell",

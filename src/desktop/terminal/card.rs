@@ -27,9 +27,9 @@ use gpui::{
 use std::time::Duration;
 
 const TAB_HEIGHT: f32 = 32.;
-const TAB_TOP: f32 = 8.;
+pub(crate) const TAB_TOP: f32 = 8.;
 /// Space between tabs.
-const TAB_GAP: f32 = 10.;
+pub(crate) const TAB_GAP: f32 = 10.;
 /// How long a newly active tab and its pane take to fade in.
 const SWITCH: Duration = Duration::from_millis(160);
 
@@ -192,7 +192,7 @@ impl Shell {
             .flex_shrink_1()
             .h(zpx(size::HEADER - TAB_TOP))
             .rounded_b(gpui::px(0.))
-            .when(active, connected)
+            .when(active, |tab| connected(tab, token::backdrop()))
             .when(!active, |tab| tab.hover(move |tab| tab.bg(hover)))
             .child(self.tab_name(&selector, active, cx))
             .children(self.approve_mark(&selector))
@@ -240,8 +240,8 @@ impl Shell {
             .flex()
             .flex_shrink_1()
             .child(element)
-            .child(flare(true))
-            .child(flare(false))
+            .child(flare(true, token::backdrop()))
+            .child(flare(false, token::backdrop()))
             .into_any_element()
     }
 
@@ -280,25 +280,7 @@ impl Shell {
                 this.end_tabs(vec![key], window, cx);
             }))
         };
-        div()
-            .relative()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when_some(light, |slot, tint| {
-                slot.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .group_hover(group.clone(), |light| light.opacity(0.))
-                        .child(dot(tint).size(zpx(7.))),
-                )
-            })
-            .child(button)
+        lit_button(light, group.clone(), button)
     }
 
     /// The focused pane's name, or the rename field while it is renamed.
@@ -341,8 +323,9 @@ pub(crate) fn tab_face(tab: &Tab, active: bool) -> Div {
         .child(layout_glyph(tab, active, tint))
 }
 
-fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-    tab.bg(token::backdrop())
+/// The active tab, joined to what is under it, which `fill` matches.
+pub(crate) fn connected(tab: gpui::Stateful<Div>, fill: gpui::Hsla) -> gpui::Stateful<Div> {
+    tab.bg(fill)
         .rounded_t(zpx(radius::LG))
         .border_t(line())
         .border_l(line())
@@ -350,7 +333,7 @@ fn connected(tab: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
         .border_color(token::border())
 }
 
-fn flare(left: bool) -> Div {
+pub(crate) fn flare(left: bool, under: gpui::Hsla) -> Div {
     let size = zpx(radius::LG);
     let (fill, stroke) = if left {
         (icon::FLARE_LEFT_FILL, icon::FLARE_LEFT_LINE)
@@ -364,7 +347,7 @@ fn flare(left: bool) -> Div {
         .size(size)
         .when(left, |flare| flare.left(-size).ml(line()))
         .when(!left, |flare| flare.right(-size).mr(line()))
-        .child(shape(fill, token::backdrop()))
+        .child(shape(fill, under))
         .child(shape(stroke, token::border()))
 }
 
@@ -479,7 +462,34 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -
         .child(div().size_full().rounded(zpx(radius::Radius(1.))).bg(fill))
 }
 
-fn bar_line() -> Div {
+/// A tab's last button; `light` shows in its place until `group` is hovered.
+pub(crate) fn lit_button(
+    light: Option<gpui::Hsla>,
+    group: SharedString,
+    button: impl IntoElement,
+) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(light, |slot, tint| {
+            slot.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .group_hover(group, |light| light.opacity(0.))
+                    .child(dot(tint).size(zpx(7.))),
+            )
+        })
+        .child(button)
+}
+
+pub(crate) fn bar_line() -> Div {
     div()
         .absolute()
         .left_0()
@@ -489,7 +499,7 @@ fn bar_line() -> Div {
         .bg(token::border())
 }
 
-fn level_with_tabs(button: impl IntoElement) -> Div {
+pub(crate) fn level_with_tabs(button: impl IntoElement) -> Div {
     div()
         .h_full()
         .pt(zpx(TAB_TOP))

@@ -60,6 +60,9 @@ fn clean(state: &mut State, startup: &str, reconnect: bool, folder: &Path, live:
         state
             .tabs
             .retain_mut(|tab| tab.retain(|pane| !live.iter().any(|live| live == pane)));
+        state.float = state.float.take().and_then(|float| {
+            float.keep(|pane| startup != "empty" && !live.iter().any(|live| live == pane))
+        });
         closed.extend(live.iter().cloned());
     }
     state

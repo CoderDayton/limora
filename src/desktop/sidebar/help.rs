@@ -15,7 +15,8 @@ const MENU_WIDTH: f32 = 236.;
 pub(crate) const FOOTER_ROW: f32 = 44.;
 
 impl Shell {
-    /// The row of settings and help buttons under the spaces.
+    /// The row under the spaces: settings and help, and the floating space's
+    /// button at the end.
     pub(crate) fn sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(zpx(FOOTER_ROW))
@@ -44,6 +45,8 @@ impl Shell {
                         cx.notify();
                     })),
             )
+            .child(div().flex_1())
+            .child(self.float_button(cx))
     }
 
     pub(crate) fn help_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {

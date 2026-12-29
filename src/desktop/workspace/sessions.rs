@@ -128,13 +128,16 @@ impl Cwds {
 }
 
 /// Show each live session's settled folder rather than where it is passing.
-pub(super) fn settle(spaces: &mut [Space], cwds: &std::sync::Mutex<Cwds>) {
+pub(super) fn settle<'a>(
+    spaces: impl Iterator<Item = &'a mut Space>,
+    cwds: &std::sync::Mutex<Cwds>,
+) {
     let mut cwds = cwds
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = SystemTime::now();
     let mut live = HashSet::new();
-    for session in spaces.iter_mut().flat_map(|space| &mut space.sessions) {
+    for session in spaces.flat_map(|space| &mut space.sessions) {
         if session.state == State::Live {
             session.cwd = cwds.observe(
                 &session.selector,

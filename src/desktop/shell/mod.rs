@@ -20,7 +20,7 @@ use crate::{
         tabs::{self, names, panes},
         terminal::{OpenFile, PaneCommand, ProgramNotice, Status, TerminalView},
         ui::{components::InputState, theme},
-        workspace::{Snapshot, Space},
+        workspace::{Floating, Snapshot, Space},
     },
     terminal::Size,
 };
@@ -132,6 +132,16 @@ pub(super) struct Shell {
     pub(crate) closed: HashSet<String>,
     /// The pane whose place a dragged pane would take.
     pub(crate) pane_drop: Option<panes::PaneDrop>,
+    /// The floating space, until it is closed, and its sessions as the
+    /// refresh knows them.
+    pub(crate) float: Option<crate::desktop::float::Float>,
+    pub(crate) floating: std::sync::Arc<Floating>,
+    /// The floating window was used last, so it gets the keyboard back.
+    pub(crate) float_focused: bool,
+    pub(crate) float_starting: bool,
+    pub(crate) float_grab: Option<crate::desktop::float::Grab>,
+    pub(crate) float_scroll: ScrollHandle,
+    pub(crate) float_preview: Option<Entity<crate::desktop::terminal::preview::Preview>>,
     /// A pane filling its tab, hiding the tab's other panes.
     pub(crate) maximized: Option<String>,
     /// The focused pane's grid; hidden panes and new sessions follow it.
@@ -387,7 +397,16 @@ impl Shell {
             Pane::new(terminal.clone(), subscriptions, cx),
         )]);
         let (history_input, history_changes) = history::history_input(window, cx);
+        let float = saved.float;
+        let floating = Floating::new(float.iter().flat_map(|float| float.tabs.clone()));
         let mut shell = Self {
+            float,
+            floating: std::sync::Arc::new(floating),
+            float_focused: false,
+            float_starting: false,
+            float_grab: None,
+            float_scroll: ScrollHandle::new(),
+            float_preview: None,
             root,
             focus,
             terminal: Some(terminal),
@@ -542,6 +561,7 @@ impl Shell {
         for pane in tab_mates {
             shell.mount(&pane, window, cx);
         }
+        shell.mount_float(window, cx);
         // Each new view takes the keyboard.
         shell.focus_pane(window, cx);
         shell.listen(window, cx);
@@ -590,6 +610,7 @@ impl Shell {
             seen: self.seen.clone().into_iter().collect(),
             approve: self.approve.clone().into_iter().collect(),
             agent: self.last_agent.clone(),
+            float: self.float.clone(),
             other: self.state_other.clone(),
         }
     }
@@ -755,6 +776,12 @@ impl Shell {
             if this.terminal.as_ref() != Some(&terminal) {
                 // A split's other panes still name their headers.
                 this.note_title(&key, &terminal, cx);
+                if this.floats(&key) {
+                    if this.float_front() == Some(&key) {
+                        this.see_focus(window, cx);
+                    }
+                    this.close_ended_floating(cx);
+                }
                 return;
             }
             this.see_focus(window, cx);
@@ -809,7 +836,14 @@ impl Shell {
                         this.ring(&selector, window, cx);
                     }
                 }
-                command => this.command(*command, window, cx),
+                command => {
+                    let selector = this.selector_of(terminal);
+                    if selector.is_some_and(|selector| this.floats(&selector)) {
+                        this.float_command(*command, window, cx);
+                    } else {
+                        this.command(*command, window, cx);
+                    }
+                }
             }
         });
         let links = cx.subscribe_in(&terminal, window, |this, _, link: &OpenFile, window, cx| {
@@ -838,7 +872,7 @@ impl Shell {
         }
         self.pane_size = Some(size);
         for (selector, pane) in &self.panes {
-            if !shown.contains(selector) {
+            if !shown.contains(selector) && !self.floats(selector) {
                 pane.view.update(cx, |view, _| view.match_size(size));
             }
         }

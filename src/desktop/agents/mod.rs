@@ -542,7 +542,7 @@ impl Shell {
     /// "Mark and chime" also plays the attention sound.
     pub(super) fn ring(&mut self, selector: &str, window: &Window, cx: &mut Context<Self>) {
         let mode = self.settings.text("terminal.bell");
-        let looking = window.is_window_active() && self.focus == selector;
+        let looking = window.is_window_active() && self.front() == selector;
         if mode == "off" || looking {
             return;
         }
@@ -554,7 +554,7 @@ impl Shell {
 
     fn hushed(&self, selector: &str, window: &Window) -> bool {
         window.is_window_active()
-            && self.focus == selector
+            && self.front() == selector
             && !self.settings.flag("agents.notify_focused")
     }
 
@@ -606,9 +606,11 @@ impl Shell {
             .snapshot
             .spaces
             .iter()
+            .chain([&self.snapshot.floating])
             .flat_map(|space| &space.sessions)
             .filter(|session| {
                 session.state != crate::desktop::workspace::State::Ended
+                    || self.floats(&session.selector)
                     || self.tabs.iter().any(|tab| tab.contains(&session.selector))
             })
             .filter_map(|session| Some((session, self.agent(session, cx)?)))
@@ -619,14 +621,17 @@ impl Shell {
 
     /// The light of the most urgent agent among a tab's panes.
     pub(super) fn tab_light(&self, index: usize, cx: &App) -> Option<Hsla> {
-        self.tabs[index]
-            .panes()
-            .into_iter()
+        self.light(&self.tabs[index].panes(), cx)
+    }
+
+    /// The most urgent agent's tint among `panes`, or an unseen bell's.
+    pub(super) fn light(&self, panes: &[&str], cx: &App) -> Option<Hsla> {
+        panes
+            .iter()
             .filter_map(|pane| self.agent(self.snapshot.session(pane)?.1, cx))
             .max_by_key(|agent| (agent.rank(), agent.at))
             .and_then(|agent| agent.tint())
             .or_else(|| {
-                let panes = self.tabs[index].panes();
                 let rang = panes.iter().any(|pane| self.rang.contains(*pane));
                 rang.then(|| Tone::Warm.solid())
             })
@@ -638,7 +643,8 @@ impl Shell {
         if !window.is_window_active() {
             return;
         }
-        if self.rang.remove(&self.focus) {
+        let front = self.front().to_owned();
+        if self.rang.remove(&front) {
             cx.notify();
         }
         if self.settings.flag("agents.read_on_focus") {
@@ -648,19 +654,20 @@ impl Shell {
 
     /// The focused session's results count as seen.
     pub(crate) fn mark_read(&mut self, cx: &mut Context<Self>) {
-        let finished = self.panes.get(&self.focus).and_then(|pane| {
+        let front = self.front().to_owned();
+        let finished = self.panes.get(&front).and_then(|pane| {
             let view = pane.view.read(cx);
             view.agent_status().finished_at()
         });
         let finished = finished.or_else(|| {
-            let (_, session) = self.snapshot.session(&self.focus)?;
+            let (_, session) = self.snapshot.session(&front)?;
             session.status.finished_at()
         });
         let Some(finished) = finished else {
             return;
         };
-        if finished > self.seen.get(&self.focus).copied().unwrap_or(0) {
-            self.seen.insert(self.focus.clone(), finished);
+        if finished > self.seen.get(&front).copied().unwrap_or(0) {
+            self.seen.insert(front, finished);
             cx.notify();
         }
     }

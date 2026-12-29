@@ -12,7 +12,7 @@ use std::{
 
 type Listed = HashMap<PathBuf, Option<Listing>>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Space {
     pub name: String,
     /// The saved icon's name, when the user picked one.

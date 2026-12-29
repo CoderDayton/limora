@@ -83,6 +83,7 @@ icons!(
     "panel-left",
     "panel-right",
     "pencil",
+    "picture-in-picture-2",
     "pin",
     "plus",
     "rocket",

@@ -4,7 +4,7 @@
 //! Writes go to a temporary file that is synced and renamed into place; the
 //! previous file stays as `state.json.bak` for a write cut short. Fields this
 //! build does not know are kept on save.
-use crate::desktop::tabs::Tab;
+use crate::desktop::{float::Float, tabs::Tab};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -56,6 +56,8 @@ pub(crate) struct State {
     pub seen: BTreeMap<String, u64>,
     pub approve: BTreeMap<String, bool>,
     pub agent: Option<String>,
+    /// The floating space, until it is closed.
+    pub float: Option<Float>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -83,6 +85,7 @@ impl Default for State {
             seen: BTreeMap::new(),
             approve: BTreeMap::new(),
             agent: None,
+            float: None,
             other: Map::new(),
         }
     }
@@ -222,6 +225,11 @@ pub(crate) fn prune(state: &mut State, root: &Path, keep: &str) {
     state.closed.retain(|pane| recorded(root, pane));
     state.seen.retain(|pane, _| exists(pane));
     state.approve.retain(|pane, _| recorded(root, pane));
+    // The pane the window opens on is a tab of its own.
+    state.float = state
+        .float
+        .take()
+        .and_then(|float| float.keep(|pane| pane != keep && recorded(root, pane)));
 }
 
 /// Whether `pane` names a recording folder directly under `root`.
@@ -433,6 +441,30 @@ mod tests {
         assert_eq!(state.tabs[0].focus, "a");
         assert!(state.space_focus.is_empty() && state.maximized.is_none());
         assert!(state.closed.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_floating_space_keeps_only_recorded_sessions() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("a"))?;
+        fs::create_dir(root.path().join("b"))?;
+        let float = |tabs: &[&str], active: &str| Float {
+            tabs: tabs.iter().map(|tab| (*tab).to_owned()).collect(),
+            active: active.into(),
+            ..Float::default()
+        };
+        let mut state = State {
+            float: Some(float(&["a", "gone", "b"], "gone")),
+            ..State::default()
+        };
+        write(root.path(), &encode(&state)?)?;
+        assert_eq!(load(root.path()).float, state.float);
+        prune(&mut state, root.path(), "b");
+        assert_eq!(state.float, Some(float(&["a"], "a")));
+        state.float = Some(float(&["gone"], "gone"));
+        prune(&mut state, root.path(), "");
+        assert_eq!(state.float, None);
         Ok(())
     }
 

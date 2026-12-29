@@ -120,6 +120,7 @@ impl Shell {
     pub(crate) fn query(&self) -> Query {
         Query {
             root: self.root.clone(),
+            floating: self.floating.clone(),
             focus: self.focus.clone(),
             reported: self.status.reported.clone(),
             space: self.space_path.clone(),

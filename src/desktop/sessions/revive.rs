@@ -20,6 +20,7 @@ pub(crate) fn saved_sessions(root: &Path) {
         .iter()
         .flat_map(|tab| tab.panes())
         .map(str::to_owned)
+        .chain(saved.float.iter().flat_map(|float| float.tabs.clone()))
         .collect();
     if held.is_empty() {
         return;
@@ -128,6 +129,9 @@ fn rename(state: &mut State, renamed: &BTreeMap<String, String>) {
         }
     }
     for (from, to) in renamed {
+        if let Some(float) = &mut state.float {
+            float.rename(from, to);
+        }
         if let Some(seen) = state.seen.remove(from) {
             state.seen.insert(to.clone(), seen);
         }

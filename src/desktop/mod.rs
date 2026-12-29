@@ -3,6 +3,7 @@ mod agents;
 mod bench;
 pub mod editor;
 mod files;
+mod float;
 mod git;
 mod github;
 mod logger;

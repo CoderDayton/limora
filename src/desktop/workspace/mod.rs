@@ -26,6 +26,8 @@ pub use worktrees::{Signals, Worktree};
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub spaces: Vec<Space>,
+    /// The floating space's sessions; no saved space lists them.
+    pub floating: Space,
     /// The open space's folder and its git state, `None` outside a
     /// repository. Only the open space is read, each refresh.
     pub space_git: Option<(PathBuf, Option<SpaceGit>)>,
@@ -47,18 +49,69 @@ impl Snapshot {
         if selector.is_empty() {
             return None;
         }
-        self.spaces.iter().find_map(|space| {
-            space
-                .sessions
-                .iter()
-                .find(|session| session.selector == selector || session.id == selector)
-                .map(|session| (space, session))
-        })
+        self.spaces
+            .iter()
+            .chain(std::iter::once(&self.floating))
+            .find_map(|space| {
+                space
+                    .sessions
+                    .iter()
+                    .find(|session| session.selector == selector || session.id == selector)
+                    .map(|session| (space, session))
+            })
+    }
+}
+
+/// The sessions of the floating space. One stays here once closed, so it
+/// never shows in a space while it ends.
+#[derive(Default)]
+pub struct Floating {
+    sessions: std::sync::Mutex<HashSet<String>>,
+    /// Held while one starts, so no refresh lists it before it is known here.
+    starting: std::sync::Mutex<()>,
+}
+
+fn hold<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    lock.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Floating {
+    pub fn new(sessions: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            sessions: std::sync::Mutex::new(sessions.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
+    /// Run `start`, whose session belongs here.
+    pub fn start<E>(&self, start: impl FnOnce() -> Result<String, E>) -> Result<String, E> {
+        let _starting = hold(&self.starting);
+        let selector = start()?;
+        hold(&self.sessions).insert(selector.clone());
+        Ok(selector)
+    }
+
+    pub fn holds(&self, selector: &str) -> bool {
+        hold(&self.sessions).contains(selector)
+    }
+
+    /// The sessions here, with those that continue a replaced one.
+    fn known(&self, replaced: &HashMap<String, String>) -> HashSet<String> {
+        drop(hold(&self.starting));
+        let mut sessions = hold(&self.sessions);
+        let continued: Vec<String> = sessions
+            .iter()
+            .map(|old| crate::desktop::tabs::names::successor(replaced, old).to_owned())
+            .collect();
+        sessions.extend(continued);
+        sessions.clone()
     }
 }
 
 pub struct Query {
     pub root: PathBuf,
+    pub floating: std::sync::Arc<Floating>,
     pub focus: String,
     /// OSC 7 directory from the focused terminal, used when /proc is unavailable.
     pub reported: Option<PathBuf>,
@@ -95,8 +148,16 @@ pub fn sessions(request: &Query) -> Snapshot {
         .and_then(limora_core::api::entries)
     {
         Ok(list) => {
-            snapshot.spaces = spaces(&request.root, &list, &gather);
             snapshot.replaced = sessions::replaced(&list);
+            let floating = request.floating.known(&snapshot.replaced);
+            let (floating, list): (Vec<_>, Vec<_>) = list.into_iter().partition(|entry| {
+                entry
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| floating.contains(name))
+            });
+            snapshot.spaces = spaces(&request.root, &list, &gather);
+            snapshot.floating.sessions = floating.iter().filter_map(sessions::session).collect();
         }
         Err(error) => {
             // Saved spaces still show while the core is down.
@@ -104,7 +165,8 @@ pub fn sessions(request: &Query) -> Snapshot {
             snapshot.core_error = Some(format!("{error:#}"));
         }
     }
-    settle(&mut snapshot.spaces, &request.cwds);
+    let shown = snapshot.spaces.iter_mut().chain([&mut snapshot.floating]);
+    settle(shown, &request.cwds);
     snapshot
 }
 

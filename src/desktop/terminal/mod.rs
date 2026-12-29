@@ -7,6 +7,7 @@ pub(crate) mod input;
 mod link_input;
 pub(crate) mod links;
 mod paint;
+pub(crate) mod preview;
 mod smooth;
 mod words;
 

@@ -155,6 +155,8 @@ pub(crate) enum Closing {
     Pane(String),
     /// Tabs, by their ids.
     Tabs(Vec<u64>),
+    /// Floating tabs, by their sessions.
+    Float(Vec<String>),
     /// The whole window.
     Window,
 }
@@ -246,6 +248,9 @@ impl Shell {
             window,
             move |this, _, command, window, cx| match command {
                 PaneCommand::Activate => {
+                    if std::mem::take(&mut this.float_focused) {
+                        cx.notify();
+                    }
                     if key != this.focus && this.editors.contains_key(&key) {
                         this.open(key.clone(), window, cx);
                         this.pane_reveal.set(false);
@@ -466,9 +471,13 @@ impl Shell {
         self.editors.get(key).is_some_and(|tab| tab.view.dirty(cx))
     }
 
-    /// Focus the visible pane, or the chrome when there is none.
+    /// Focus the pane last used, the floating window's included, or the
+    /// chrome when there is none.
     pub(crate) fn focus_pane(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(terminal) = &self.terminal {
+        if let Some(pane) = self.float_front().and_then(|tab| self.panes.get(tab)) {
+            let terminal = pane.view.clone();
+            terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+        } else if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         } else if let Some(tab) = self.editors.get(&self.focus) {
             tab.view.focus(window, cx);
@@ -549,6 +558,10 @@ impl Shell {
                 self.terminate(&[pane], cx);
             }
             Closing::Tabs(ids) => self.drop_tabs(&ids, window, cx),
+            Closing::Float(tabs) => {
+                self.drop_floating(&tabs, window, cx);
+                self.terminate(&tabs, cx);
+            }
             Closing::Window => self.quit(cx),
         }
         cx.notify();

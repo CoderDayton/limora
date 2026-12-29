@@ -5,7 +5,7 @@ use super::{Shell, state};
 use crate::desktop::tabs::Tab;
 use crate::desktop::{
     spaces,
-    workspace::{self, Cwds, Snapshot, State},
+    workspace::{self, Cwds, Floating, Snapshot, State},
 };
 use async_channel::{Receiver, Sender};
 use gpui::{Context, Window};
@@ -148,9 +148,16 @@ fn choose(
     })
 }
 
-fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Snapshot {
+fn gather(
+    root: &Path,
+    focus: String,
+    path: &Path,
+    cwds: Arc<Mutex<Cwds>>,
+    floating: Arc<Floating>,
+) -> Snapshot {
     workspace::sessions(&workspace::Query {
         root: root.to_owned(),
+        floating,
         focus,
         reported: None,
         space: Some(path.to_owned()),
@@ -168,7 +175,8 @@ fn gather(root: &Path, focus: String, path: &Path, cwds: Arc<Mutex<Cwds>>) -> Sn
 pub(crate) fn folder_session(root: &Path, folder: &Path) -> Option<String> {
     let saved = state::load(root);
     let focus = saved.focus.clone().unwrap_or_default();
-    let snapshot = gather(root, focus, folder, Default::default());
+    let floating = Floating::new(saved.float.iter().flat_map(|float| float.tabs.clone()));
+    let snapshot = gather(root, focus, folder, Default::default(), Arc::new(floating));
     let last = saved.space_focus.get(folder).map(String::as_str);
     let closed = |pane: &str| saved.closed.contains(pane);
     choose(folder, last, &saved.tabs, &snapshot, &closed)
@@ -234,12 +242,13 @@ impl Shell {
             Message::Folder(path) => path,
         };
         let (root, focus, cwds) = (self.root.clone(), self.focus.clone(), self.cwds.clone());
+        let floating = self.floating.clone();
         cx.spawn_in(window, async move |this, cx| {
             let snapshot = cx
                 .background_executor()
                 .spawn({
                     let path = path.clone();
-                    async move { gather(&root, focus, &path, cwds) }
+                    async move { gather(&root, focus, &path, cwds, floating) }
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {

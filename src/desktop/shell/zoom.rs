@@ -21,7 +21,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         // The terminal can let keys bubble (e.g. during IME composition).
-        if self.terminal_focused(window, cx) {
+        let floating = self
+            .float_front()
+            .and_then(|tab| self.panes.get(tab))
+            .is_some_and(|pane| pane.focus.is_focused(window));
+        if floating || self.terminal_focused(window, cx) {
             return;
         }
         let Some(Shortcut::Pane(command)) = shortcut(&event.keystroke, cx) else {

@@ -58,6 +58,7 @@ impl Shell {
                 .filter(|tab| ids.contains(&tab.id))
                 .flat_map(|tab| tab.panes().into_iter().map(str::to_owned))
                 .collect(),
+            Closing::Float(tabs) => tabs.clone(),
             Closing::Window => Vec::new(),
         }
     }
@@ -67,6 +68,7 @@ impl Shell {
         self.snapshot
             .spaces
             .iter()
+            .chain([&self.snapshot.floating])
             .flat_map(|space| &space.sessions)
             .filter(|session| session.state == State::Live)
             .map(|session| {
@@ -92,7 +94,9 @@ impl Shell {
             {
                 self.live_sessions(cx)
             }
-            Closing::Pane(_) | Closing::Tabs(_) if self.settings.flag("general.confirm_close") => {
+            Closing::Pane(_) | Closing::Tabs(_) | Closing::Float(_)
+                if self.settings.flag("general.confirm_close") =>
+            {
                 self.running_programs(&self.closing_panes(&closing), cx)
             }
             _ => Vec::new(),

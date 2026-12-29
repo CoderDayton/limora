@@ -532,7 +532,7 @@ impl Shell {
             .when_some(self.screen_fill(), |screen, fill| screen.bg(fill))
     }
 
-    fn pulse(&self, selector: &str, cx: &mut Context<Self>) -> Option<(Hsla, u32)> {
+    pub(crate) fn pulse(&self, selector: &str, cx: &mut Context<Self>) -> Option<(Hsla, u32)> {
         let (_, session) = self.snapshot.session(selector)?;
         self.agent(session, cx)?
             .blocked()
@@ -576,7 +576,7 @@ impl Shell {
     /// focused, or breathing while its agent waits. A pane being
     /// dragged over shows where a drop lands.
     fn pane_cell(&self, selector: &str, cx: &mut Context<Self>) -> Div {
-        let focused = selector == self.focus;
+        let focused = self.front() == selector;
         let view: Option<gpui::AnyView> = match self.panes.get(selector) {
             Some(pane) => Some(pane.view.clone().into()),
             None => self.editors.get(selector).map(|tab| tab.view.any()),
@@ -1298,7 +1298,7 @@ fn pane_frame(breathing: bool) -> Div {
 
 /// The focused pane's thicker outline, drawn over the frame so focus
 /// never moves the terminal.
-fn focus_ring() -> impl IntoElement {
+pub(crate) fn focus_ring() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()

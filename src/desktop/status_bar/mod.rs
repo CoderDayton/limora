@@ -244,7 +244,7 @@ impl Shell {
             .filter(|(_, agent)| agent.wants_you())
             .map(|(session, _)| session.selector.as_str())
             .collect();
-        let target = next_agent(&targets, &self.focus).map(str::to_owned);
+        let target = next_agent(&targets, self.front()).map(str::to_owned);
         let hint = target
             .as_ref()
             .map(|_| "Click to go to the next one".into());

@@ -232,6 +232,16 @@ pub(crate) struct RowCache {
 }
 
 impl Prepared {
+    /// Images are laid out at the terminal's own size.
+    pub(super) fn scale_images(&mut self, scale: f32) {
+        for shown in &mut self.images {
+            for bounds in [&mut shown.bounds, &mut shown.clip] {
+                bounds.origin *= scale;
+                bounds.size = bounds.size.map(|side| side * scale);
+            }
+        }
+    }
+
     /// Add a row's paint `y` down.
     fn add_row(&mut self, paint: &RowPaint, y: f32) {
         let down = point(px(0.), px(y));

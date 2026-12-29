@@ -155,18 +155,9 @@ impl Shell {
             return;
         };
         // Before the tab is laid out GPUI cannot place it; retry then.
-        let Some(item) = self.tab_scroll.bounds_for_item(index) else {
-            return;
-        };
-        let view = self.tab_scroll.bounds();
-        let offset = self.tab_scroll.offset().x;
-        let slack = gpui::px(1.);
-        if item.left() + offset < view.left() - slack
-            || item.right() + offset > view.right() + slack
-        {
-            self.tab_scroll.scroll_to_item(index);
+        if reveal_item(&self.tab_scroll, index) {
+            self.scrolled_to = Some(self.focus.clone());
         }
-        self.scrolled_to = Some(self.focus.clone());
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -213,6 +204,7 @@ impl Shell {
             .snapshot
             .spaces
             .iter()
+            .chain([&self.snapshot.floating])
             .flat_map(|space| &space.sessions)
         {
             let front = crate::desktop::shell::format::front_program(session);
@@ -231,6 +223,7 @@ impl Shell {
 
     fn apply(&mut self, snapshot: workspace::Snapshot, cx: &mut Context<Self>) {
         self.snapshot.spaces = snapshot.spaces;
+        self.snapshot.floating = snapshot.floating;
         self.watch_repositories(cx);
         self.snapshot.core_error = snapshot.core_error;
         self.note_exited_programs();
@@ -260,6 +253,7 @@ impl Shell {
         }
         self.follow_replaced(&snapshot.replaced, cx);
         self.drop_ended_shells();
+        self.close_ended_floating(cx);
         self.tab_new_sessions();
         self.drop_ended_panes();
         self.reveal_tab();
@@ -321,7 +315,17 @@ impl Shell {
     /// session in none. Its pane is attached on first open and stays attached
     /// while hidden, at the focused pane's size.
     pub(super) fn open(&mut self, selector: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floats(&selector) {
+            self.show_floating(selector, window, cx);
+            return;
+        }
+        let floated = std::mem::take(&mut self.float_focused);
         if selector == self.focus {
+            if floated {
+                self.focus_pane(window, cx);
+                self.see_focus(window, cx);
+                cx.notify();
+            }
             return;
         }
         // Opening a session of another space must not fold the one left.
@@ -471,9 +475,10 @@ impl Shell {
     /// Detach panes whose session has ended or gone, unless a tab shows them.
     fn drop_ended_panes(&mut self) {
         let snapshot = &self.snapshot;
-        let (focus, tabs) = (&self.focus, &self.tabs);
+        let (focus, tabs, float) = (&self.focus, &self.tabs, &self.float);
         self.panes.retain(|selector, _| {
             selector == focus
+                || float.as_ref().is_some_and(|float| float.contains(selector))
                 || tabs.iter().any(|tab| tab.contains(selector))
                 || snapshot
                     .session(selector)
@@ -686,10 +691,10 @@ impl Shell {
     pub(super) fn terminate(&mut self, selectors: &[String], cx: &mut Context<Self>) {
         let directories: Vec<PathBuf> = selectors
             .iter()
-            .filter(|selector| {
-                self.snapshot
-                    .session(selector)
-                    .is_some_and(|(_, session)| session.state == State::Live)
+            .filter(|selector| match self.snapshot.session(selector) {
+                Some((_, session)) => session.state == State::Live,
+                // A floating tab closed before a refresh has listed it.
+                None => self.floating.holds(selector) && self.root.join(selector).is_dir(),
             })
             .map(|selector| self.root.join(selector))
             .collect();
@@ -808,6 +813,7 @@ impl Shell {
             .flat_map(Tab::panes)
             .map(str::to_owned)
             .chain(self.closed.iter().cloned())
+            .chain(self.float.iter().flat_map(|float| float.tabs.clone()))
             .filter(|pane| replaced.contains_key(pane))
             .collect();
         let mut moved = false;
@@ -843,6 +849,9 @@ impl Shell {
         for tab in &mut self.tabs {
             tab.rename(old, new);
         }
+        if let Some(float) = &mut self.float {
+            float.rename(old, new);
+        }
         for pane in std::iter::once(&mut self.focus)
             .chain(self.maximized.as_mut())
             .chain(self.space_focus.values_mut())
@@ -868,6 +877,10 @@ impl Shell {
         for pane in self.shown_panes() {
             self.mount(&pane, window, cx);
         }
+        let float_typing = self
+            .float_front()
+            .is_some_and(|tab| !self.panes.contains_key(tab));
+        self.mount_float(window, cx);
         if let Some(view) = self.panes.get(&self.focus).map(|pane| pane.view.clone())
             && self.terminal.as_ref() != Some(&view)
         {
@@ -879,7 +892,9 @@ impl Shell {
                 return;
             }
         }
-        if let Some(held) = held {
+        if float_typing {
+            self.focus_pane(window, cx);
+        } else if let Some(held) = held {
             held.focus(window, cx);
         }
         cx.notify();
@@ -968,9 +983,23 @@ fn shell_command(shell: &str, args: &str, login: Option<String>) -> Vec<String> 
     std::iter::once(program).chain(args).collect()
 }
 
+/// Scroll a tab strip to its tab at `index` unless that already shows;
+/// false before the tab is laid out.
+pub(super) fn reveal_item(strip: &gpui::ScrollHandle, index: usize) -> bool {
+    let Some(item) = strip.bounds_for_item(index) else {
+        return false;
+    };
+    let (view, offset) = (strip.bounds(), strip.offset().x);
+    let slack = gpui::px(1.);
+    if item.left() + offset < view.left() - slack || item.right() + offset > view.right() + slack {
+        strip.scroll_to_item(index);
+    }
+    true
+}
+
 /// Where a new pane starts, per New terminals' Start in: the space's folder,
 /// the focused pane's folder, or home. Each falls back to the space's.
-fn start_dir(
+pub(super) fn start_dir(
     choice: &str,
     space: Option<PathBuf>,
     current: Option<PathBuf>,

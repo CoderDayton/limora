@@ -541,6 +541,8 @@ pub mod icon {
     pub const MINIMIZE: &str = "lucide/minus.svg";
     pub const WINDOW_MAXIMIZE: &str = "lucide/square.svg";
     pub const WINDOW_RESTORE: &str = "lucide/copy.svg";
+    /// The floating space, and its small preview.
+    pub const FLOAT: &str = "lucide/picture-in-picture-2.svg";
     pub const SPINNER: &str = "ui/spinner.svg";
     pub const PIN: &str = "lucide/pin.svg";
     pub const AUTO_APPROVE: &str = "lucide/zap.svg";
@@ -638,6 +640,7 @@ mod tests {
             icon::MAXIMIZE,
             icon::RESTORE,
             icon::WINDOW_RESTORE,
+            icon::FLOAT,
             icon::SEARCH,
             icon::STASH,
             icon::HISTORY,

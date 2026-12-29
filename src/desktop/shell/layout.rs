@@ -180,6 +180,7 @@ impl Render for Shell {
         self.shimmers.begin();
         self.glows.begin();
         self.agent_marks.begin();
+        let float = self.float_layer(window, cx);
         let shell = div()
             .track_focus(&self.chrome_focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.zoom_key(event, window, cx)))
@@ -220,6 +221,7 @@ impl Render for Shell {
             .when(self.settings.text("status.size") != "hidden", |shell| {
                 shell.child(self.status_bar(cx))
             })
+            .children(float)
             .children(self.resize_edges(window))
             // Under any menu, a click elsewhere closes it.
             .when(
