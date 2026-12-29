@@ -304,7 +304,9 @@ impl Shell {
     /// The focused pane's name, or the rename field while it is renamed.
     fn tab_name(&self, selector: &str, active: bool, cx: &mut Context<Self>) -> AnyElement {
         if let Some(field) = self.rename_field(&Rename::Tab(selector.to_owned()), cx) {
-            return field.flex_1().into_any_element();
+            // Asking for a whole tab widens the tab to its limit; the field
+            // then shrinks to what the glyph and buttons leave.
+            return field.w(zpx(size::TAB)).into_any_element();
         }
         tab_label(
             self.pane_title(selector),
