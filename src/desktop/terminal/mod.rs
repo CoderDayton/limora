@@ -90,6 +90,11 @@ pub(crate) struct TerminalView {
     /// pointer leaves that cell, so a plain click selects nothing.
     press: Option<Anchor>,
     pressed: Option<mouse::Button>,
+    /// In the floating space a plain drag moves the window, and Shift
+    /// selects.
+    pub(crate) floating: bool,
+    /// A press that may become such a drag, until the button is let go.
+    held: Option<Held>,
     pending_motion: Option<Report>,
     wheel_remainder: f32,
     glide: smooth::Glide,
@@ -298,6 +303,8 @@ impl TerminalView {
             selecting: false,
             press: None,
             pressed: None,
+            floating: false,
+            held: None,
             pending_motion: None,
             wheel_remainder: 0.,
             glide: smooth::Glide::default(),
@@ -749,6 +756,17 @@ impl TerminalView {
         // Right-click is Limora's, even over a program that takes the mouse.
         if event.button == MouseButton::Right {
             self.right_click(event, cx);
+        } else if self.floating && event.button == MouseButton::Left && !event.modifiers.shift {
+            self.held = Some(Held {
+                at: event.position,
+                modifiers: event.modifiers,
+                moved: false,
+            });
+            if self.anchors.take().is_some() {
+                self.relocate();
+                cx.notify();
+            }
+            cx.emit(PaneCommand::Grab);
         } else if self.tracking() && !event.modifiers.shift {
             let button = mouse_button(event.button);
             self.pressed = button;
@@ -788,7 +806,35 @@ impl TerminalView {
         }
     }
 
+    /// A press let go: a click for the program or a link, unless it moved
+    /// the window.
+    fn let_go(&mut self, held: Held, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if held.moved || dragged(held.at, event.position) {
+            self.link_press = None;
+        } else if self.tracking() {
+            let button = mouse_button(MouseButton::Left);
+            self.pressed = button;
+            self.report_mouse(mouse::Action::Press, button, held.at, held.modifiers, cx);
+            self.report_mouse(
+                mouse::Action::Release,
+                button,
+                event.position,
+                event.modifiers,
+                cx,
+            );
+            self.pressed = None;
+        } else {
+            self.release_link(event.position, cx);
+        }
+    }
+
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left
+            && let Some(held) = self.held.take()
+        {
+            self.let_go(held, event, cx);
+            return;
+        }
         if self.selecting {
             self.selecting = false;
             self.press = None;
@@ -816,6 +862,10 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(held) = &mut self.held {
+            held.moved |= dragged(held.at, event.position);
+            return;
+        }
         if self.selecting {
             self.tick(cx);
             if let (Some(from), Some(head)) = (self.press, self.anchor(event.position))
@@ -1003,6 +1053,19 @@ impl Report {
     }
 }
 
+/// A left press in a floating terminal, not yet a click or a drag.
+struct Held {
+    at: Point<Pixels>,
+    modifiers: Modifiers,
+    moved: bool,
+}
+
+/// Whether the pointer went far enough from a press to be dragging.
+pub(crate) fn dragged(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let by = to - from;
+    f32::from(by.x).hypot(f32::from(by.y)) > 4.
+}
+
 /// Workspace shortcuts typed in the pane; the shell carries them out.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PaneCommand {
@@ -1035,6 +1098,8 @@ pub(crate) enum PaneCommand {
     Hovered,
     /// The program rang the bell.
     Bell,
+    /// A press in a floating terminal that a drag turns into a move.
+    Grab,
     ShowSource(bool),
 }
 

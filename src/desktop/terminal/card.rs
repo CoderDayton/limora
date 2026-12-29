@@ -463,11 +463,7 @@ fn glyph_cell(rect: Rect, focus: bool, active: bool, tint: Option<gpui::Hsla>) -
 }
 
 /// A tab's last button; `light` shows in its place until `group` is hovered.
-pub(crate) fn lit_button(
-    light: Option<gpui::Hsla>,
-    group: SharedString,
-    button: impl IntoElement,
-) -> Div {
+fn lit_button(light: Option<gpui::Hsla>, group: SharedString, button: impl IntoElement) -> Div {
     div()
         .relative()
         .flex_none()

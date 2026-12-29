@@ -61,6 +61,9 @@ struct Grip(i8, i8);
 pub(crate) struct Grab {
     at: Point<Pixels>,
     place: Place,
+    /// From a press in the terminal, which may still be a click.
+    loose: bool,
+    moved: bool,
 }
 
 impl Place {
@@ -218,7 +221,6 @@ impl Shell {
         if let Some(float) = &mut self.float {
             float.view = view;
         }
-        self.hide_bar();
         if std::mem::take(&mut self.float_focused) {
             self.focus_pane(window, cx);
         }
@@ -242,7 +244,6 @@ impl Shell {
         let Some(float) = &mut self.float else {
             return;
         };
-        let changed = float.active != selector || float.view != View::Open;
         float.active = selector.clone();
         float.view = View::Open;
         let index = float.tabs.iter().position(|tab| *tab == selector);
@@ -252,9 +253,6 @@ impl Shell {
             self.float_scroll.scroll_to_item(index);
         }
         self.float_focused = true;
-        if changed {
-            self.peek_bar(cx);
-        }
         let terminal = self.attached(&selector, window, cx);
         terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         self.error = None;
@@ -324,7 +322,6 @@ impl Shell {
                             .get_or_insert_with(Float::default)
                             .add(selector.clone());
                         this.show_floating(selector, window, cx);
-                        this.peek_bar(cx);
                         this.refresh_sessions(cx);
                     }
                     Err(error) => {
@@ -359,6 +356,7 @@ impl Shell {
                 self.error = Some("Floating tabs can't be split".into());
                 cx.notify();
             }
+            PaneCommand::Grab => self.grab_screen(window),
             // These move between the panes behind it.
             PaneCommand::CyclePane(_) | PaneCommand::ToggleLayout => {}
             command => self.command(command, window, cx),
@@ -398,12 +396,10 @@ impl Shell {
         if float.tabs.is_empty() {
             self.float = None;
             self.float_focused = false;
-            self.hide_bar();
             if typing {
                 self.focus_pane(window, cx);
             }
         } else if float.active != active {
-            self.peek_bar(cx);
             self.mount_float(window, cx);
             if typing {
                 self.focus_pane(window, cx);

@@ -1,9 +1,8 @@
 //! Drawing the floating space: its window, its preview and its button.
-use super::{Float, Grab, Grip, Place, View};
+use super::{Float, Grab, Grip, Place, View, bar::BAR};
 use crate::desktop::{
     shell::{Shell, layout::DraggedEdge},
-    tabs::panes::focus_ring,
-    terminal::preview::Preview,
+    terminal::{dragged, preview::Preview},
     ui::{
         components::{POP, dot, icon_button, keep_focus, key, line, pane_zpx, zpx},
         theme::{
@@ -13,9 +12,10 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnimationExt, AnyElement, AppContext, Context, Div, DragMoveEvent, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SpringAnimation, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    AnimationExt, AnyElement, AppContext, BoxShadow, Context, DispatchPhase, Div, DragMoveEvent,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
+    Pixels, Point, Render, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, prelude::FluentBuilder, px,
 };
 
 /// How wide the strips that grab the edges are, and how far a corner reaches.
@@ -43,6 +43,20 @@ fn area(window: &Window) -> (f32, f32) {
         f32::from(size.width) / scale,
         f32::from(size.height) / scale,
     )
+}
+
+/// Wide and soft, deepest under the window, with a tighter one at its edge.
+fn shadows() -> Vec<BoxShadow> {
+    let strength = if theme::look::light() { 0.4 } else { 1. };
+    [(24., 56., 0.6), (4., 14., 0.35)]
+        .map(|(down, blur, dark)| BoxShadow {
+            color: gpui::black().opacity(dark * strength),
+            offset: point(px(0.), px(down)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+            inset: false,
+        })
+        .to_vec()
 }
 
 impl Shell {
@@ -81,7 +95,6 @@ impl Shell {
         let place = self.float_place(window);
         let active = float.map_or("", |float| float.active.as_str());
         let pulse = self.pulse(active, cx);
-        let ring = pulse.is_none() && self.float_front().is_some();
         let pulse = pulse.map(|props| self.pulses.get(key("float-pulse", active), props, cx));
         div()
             .id("float")
@@ -108,7 +121,8 @@ impl Shell {
             .border(line())
             .border_color(token::border())
             .bg(theme::terminal_background())
-            .shadow_xl()
+            .shadow(shadows())
+            .child(self.float_bar(maximized, cx))
             .child(
                 div()
                     .flex_1()
@@ -116,9 +130,7 @@ impl Shell {
                     .overflow_hidden()
                     .children(terminal),
             )
-            .child(self.bar_sensor(cx))
-            .child(self.float_bar(maximized, cx))
-            .when(ring, |frame| frame.child(focus_ring()))
+            .child(self.drag_sensor(cx))
             .children(pulse)
             .when(!maximized, |frame| {
                 frame.child(resize_mark()).children(self.float_edges(cx))
@@ -149,8 +161,54 @@ impl Shell {
         self.float_grab = Some(Grab {
             at: event.position,
             place: self.float_place(window),
+            loose: false,
+            moved: false,
         });
         self.restore_float(window, cx);
+    }
+
+    /// A press in the terminal; the pointer may drag the window from there.
+    pub(super) fn grab_screen(&mut self, window: &Window) {
+        if self.float.as_ref().is_some_and(|float| !float.maximized) {
+            self.float_grab = Some(Grab {
+                at: window.mouse_position(),
+                place: self.float_place(window),
+                loose: true,
+                moved: false,
+            });
+        }
+    }
+
+    /// Follows the pointer wherever a drag from the terminal takes it.
+    fn drag_sensor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = shell.update(cx, |this, cx| this.drag_screen(event, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Move the window with a drag that began in the terminal.
+    fn drag_screen(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(grab) = self.float_grab.as_mut().filter(|grab| grab.loose) else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.float_grab = None;
+            return;
+        }
+        grab.moved |= dragged(grab.at, event.position);
+        if grab.moved {
+            self.move_float(Grip(0, 0), event.position, window, cx);
+        }
     }
 
     fn drag_float(
@@ -159,12 +217,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let grip = *event.drag(cx);
+        self.move_float(*event.drag(cx), event.event.position, window, cx);
+    }
+
+    fn move_float(
+        &mut self,
+        grip: Grip,
+        to: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(grab), Some(float)) = (self.float_grab, &mut self.float) else {
             return;
         };
         let scale = f32::from(window.rem_size()) / theme::zoom::BASE;
-        let by = event.event.position - grab.at;
+        let by = to - grab.at;
         let by = (f32::from(by.x) / scale, f32::from(by.y) / scale);
         let place = Some(grab.place.dragged(grip, by, area(window)));
         if float.place != place {
@@ -245,7 +312,7 @@ impl Shell {
                 (place.width, place.height)
             }
         };
-        let screen = (PREVIEW * height / width).clamp(PREVIEW_SCREEN.0, PREVIEW_SCREEN.1);
+        let screen = (PREVIEW * (height - BAR) / width).clamp(PREVIEW_SCREEN.0, PREVIEW_SCREEN.1);
         Some(
             keep_focus(div())
                 .id("float-pip")

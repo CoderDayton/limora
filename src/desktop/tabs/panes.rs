@@ -1298,7 +1298,7 @@ fn pane_frame(breathing: bool) -> Div {
 
 /// The focused pane's thicker outline, drawn over the frame so focus
 /// never moves the terminal.
-pub(crate) fn focus_ring() -> impl IntoElement {
+fn focus_ring() -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
