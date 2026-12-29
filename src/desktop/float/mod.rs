@@ -2,6 +2,7 @@
 //! can be moved, resized, maximized, minimized to its sidebar button, or
 //! shrunk to a live preview in the corner. Its sessions belong to no saved
 //! space.
+mod bar;
 mod window;
 
 use crate::{
@@ -217,6 +218,7 @@ impl Shell {
         if let Some(float) = &mut self.float {
             float.view = view;
         }
+        self.hide_bar();
         if std::mem::take(&mut self.float_focused) {
             self.focus_pane(window, cx);
         }
@@ -240,6 +242,7 @@ impl Shell {
         let Some(float) = &mut self.float else {
             return;
         };
+        let changed = float.active != selector || float.view != View::Open;
         float.active = selector.clone();
         float.view = View::Open;
         let index = float.tabs.iter().position(|tab| *tab == selector);
@@ -249,6 +252,9 @@ impl Shell {
             self.float_scroll.scroll_to_item(index);
         }
         self.float_focused = true;
+        if changed {
+            self.peek_bar(cx);
+        }
         let terminal = self.attached(&selector, window, cx);
         terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
         self.error = None;
@@ -318,6 +324,7 @@ impl Shell {
                             .get_or_insert_with(Float::default)
                             .add(selector.clone());
                         this.show_floating(selector, window, cx);
+                        this.peek_bar(cx);
                         this.refresh_sessions(cx);
                     }
                     Err(error) => {
@@ -391,10 +398,12 @@ impl Shell {
         if float.tabs.is_empty() {
             self.float = None;
             self.float_focused = false;
+            self.hide_bar();
             if typing {
                 self.focus_pane(window, cx);
             }
         } else if float.active != active {
+            self.peek_bar(cx);
             self.mount_float(window, cx);
             if typing {
                 self.focus_pane(window, cx);

@@ -27,9 +27,9 @@ use gpui::{
 use std::time::Duration;
 
 const TAB_HEIGHT: f32 = 32.;
-pub(crate) const TAB_TOP: f32 = 8.;
+const TAB_TOP: f32 = 8.;
 /// Space between tabs.
-pub(crate) const TAB_GAP: f32 = 10.;
+const TAB_GAP: f32 = 10.;
 /// How long a newly active tab and its pane take to fade in.
 const SWITCH: Duration = Duration::from_millis(160);
 
@@ -324,7 +324,7 @@ pub(crate) fn tab_face(tab: &Tab, active: bool) -> Div {
 }
 
 /// The active tab, joined to what is under it, which `fill` matches.
-pub(crate) fn connected(tab: gpui::Stateful<Div>, fill: gpui::Hsla) -> gpui::Stateful<Div> {
+fn connected(tab: gpui::Stateful<Div>, fill: gpui::Hsla) -> gpui::Stateful<Div> {
     tab.bg(fill)
         .rounded_t(zpx(radius::LG))
         .border_t(line())
@@ -333,7 +333,7 @@ pub(crate) fn connected(tab: gpui::Stateful<Div>, fill: gpui::Hsla) -> gpui::Sta
         .border_color(token::border())
 }
 
-pub(crate) fn flare(left: bool, under: gpui::Hsla) -> Div {
+fn flare(left: bool, under: gpui::Hsla) -> Div {
     let size = zpx(radius::LG);
     let (fill, stroke) = if left {
         (icon::FLARE_LEFT_FILL, icon::FLARE_LEFT_LINE)
@@ -489,7 +489,7 @@ pub(crate) fn lit_button(
         .child(button)
 }
 
-pub(crate) fn bar_line() -> Div {
+fn bar_line() -> Div {
     div()
         .absolute()
         .left_0()
@@ -499,7 +499,7 @@ pub(crate) fn bar_line() -> Div {
         .bg(token::border())
 }
 
-pub(crate) fn level_with_tabs(button: impl IntoElement) -> Div {
+fn level_with_tabs(button: impl IntoElement) -> Div {
     div()
         .h_full()
         .pt(zpx(TAB_TOP))

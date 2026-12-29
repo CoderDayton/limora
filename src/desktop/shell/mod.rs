@@ -141,6 +141,9 @@ pub(super) struct Shell {
     pub(crate) float_starting: bool,
     pub(crate) float_grab: Option<crate::desktop::float::Grab>,
     pub(crate) float_scroll: ScrollHandle,
+    /// The pointer keeps the floating window's bar out, or a timer does.
+    pub(crate) float_near: bool,
+    pub(crate) float_peek: Option<gpui::Task<()>>,
     pub(crate) float_preview: Option<Entity<crate::desktop::terminal::preview::Preview>>,
     /// A pane filling its tab, hiding the tab's other panes.
     pub(crate) maximized: Option<String>,
@@ -406,6 +409,8 @@ impl Shell {
             float_starting: false,
             float_grab: None,
             float_scroll: ScrollHandle::new(),
+            float_near: false,
+            float_peek: None,
             float_preview: None,
             root,
             focus,

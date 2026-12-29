@@ -1,22 +1,11 @@
 //! Drawing the floating space: its window, its preview and its button.
 use super::{Float, Grab, Grip, Place, View};
 use crate::desktop::{
-    shell::{
-        Rename, Shell,
-        format::{front_program, program_badge},
-        layout::DraggedEdge,
-    },
+    shell::{Shell, layout::DraggedEdge},
     tabs::panes::focus_ring,
-    terminal::{
-        card::{
-            TAB_GAP, TAB_TOP, bar_line, connected, flare, level_with_tabs, lit_button, tab_label,
-        },
-        preview::Preview,
-    },
+    terminal::preview::Preview,
     ui::{
-        components::{
-            POP, dot, glyph, hover_button, icon_button, keep_focus, key, line, pane_zpx, zpx,
-        },
+        components::{POP, dot, icon_button, keep_focus, key, line, pane_zpx, zpx},
         theme::{
             self, icon, radius, size, space,
             token::{self, Tone},
@@ -24,10 +13,9 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnimationExt, AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
-    SharedString, SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnimationExt, AnyElement, AppContext, Context, Div, DragMoveEvent, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 /// How wide the strips that grab the edges are, and how far a corner reaches.
@@ -40,10 +28,6 @@ const PREVIEW_SCREEN: (f32, f32) = (110., 220.);
 const PREVIEW_BAR: f32 = 36.;
 /// How far the window and the preview travel as they appear.
 const RISE: f32 = 6.;
-/// A crowded tab stays wide enough for a short name; the strip scrolls.
-const TAB_LEAST: f32 = 96.;
-/// The least room left in the title bar to drag the window by.
-const HANDLE: f32 = 40.;
 
 impl Render for Grip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -125,7 +109,6 @@ impl Shell {
             .border_color(token::border())
             .bg(theme::terminal_background())
             .shadow_xl()
-            .child(self.float_bar(maximized, cx))
             .child(
                 div()
                     .flex_1()
@@ -133,6 +116,8 @@ impl Shell {
                     .overflow_hidden()
                     .children(terminal),
             )
+            .child(self.bar_sensor(cx))
+            .child(self.float_bar(maximized, cx))
             .when(ring, |frame| frame.child(focus_ring()))
             .children(pulse)
             .when(!maximized, |frame| {
@@ -154,204 +139,13 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The title bar: tabs, room to drag the window by, and its buttons.
-    fn float_bar(&self, maximized: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs: Vec<_> = self
-            .float
-            .iter()
-            .flat_map(|float| &float.tabs)
-            .map(|tab| self.float_tab(tab, cx))
-            .collect();
-        let handle = div()
-            .id("float-handle")
-            .flex_1()
-            .min_w(zpx(HANDLE))
-            .h_full()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::grab_float))
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    this.maximize_float(cx);
-                }
-            }))
-            .when(!maximized, |handle| {
-                handle.on_drag(Grip(0, 0), |grip, _, _, cx| cx.new(|_| *grip))
-            });
-        keep_focus(div())
-            .relative()
-            .flex_none()
-            .h(zpx(size::HEADER))
-            .px(zpx(space::S8))
-            .flex()
-            .items_center()
-            .gap(zpx(space::S4))
-            .rounded_t(pane_zpx(radius::XL))
-            .bg(token::chrome())
-            .child(bar_line())
-            .child(
-                div()
-                    .id("float-tabs")
-                    .h_full()
-                    .min_w_0()
-                    .flex_shrink_1()
-                    .flex()
-                    .items_end()
-                    .px(zpx(TAB_GAP))
-                    .gap(zpx(TAB_GAP))
-                    .overflow_x_scroll()
-                    .track_scroll(&self.float_scroll)
-                    .children(tabs),
-            )
-            .child(level_with_tabs(
-                icon_button("float-new-tab", icon::PLUS)
-                    .tooltip("New floating tab")
-                    .on_click(cx.listener(|this, _, window, cx| this.new_floating(window, cx))),
-            ))
-            .child(handle)
-            .child(self.float_buttons(maximized, cx))
-    }
-
-    fn float_buttons(&self, maximized: bool, cx: &mut Context<Self>) -> Div {
-        let (size_icon, size_tip) = if maximized {
-            (icon::WINDOW_RESTORE, "Restore")
-        } else {
-            (icon::WINDOW_MAXIMIZE, "Maximize")
-        };
-        div()
-            .h_full()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(zpx(space::S2))
-            .child(
-                icon_button("float-preview", icon::FLOAT)
-                    .tooltip("Picture in picture")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.shrink_float(View::Preview, window, cx)
-                    })),
-            )
-            .child(
-                icon_button("float-minimize", icon::MINIMIZE)
-                    .tooltip("Minimize")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.shrink_float(View::Minimized, window, cx)
-                    })),
-            )
-            .child(
-                icon_button("float-maximize", size_icon)
-                    .tooltip(size_tip)
-                    .on_click(cx.listener(|this, _, _, cx| this.maximize_float(cx))),
-            )
-            .child(
-                icon_button("float-close", icon::CLOSE)
-                    .tooltip("Close")
-                    .danger()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(float) = &this.float {
-                            this.end_floating(float.tabs.clone(), window, cx);
-                        }
-                    })),
-            )
-    }
-
-    fn float_tab(&self, selector: &str, cx: &mut Context<Self>) -> AnyElement {
-        let active = self
-            .float
-            .as_ref()
-            .is_some_and(|float| float.active == selector);
-        let id = SharedString::from(format!("float-tab-{selector}"));
-        let session = self.snapshot.session(selector).map(|(_, session)| session);
-        let badge = match session {
-            Some(session) => program_badge(session, size::ICON_SMALL),
-            None => glyph(icon::TERMINAL, size::ICON_SMALL, token::text_muted()),
-        };
-        let name = match self.rename_field(&Rename::Tab(selector.to_owned()), cx) {
-            Some(field) => field.w(zpx(size::TAB)).into_any_element(),
-            None => tab_label(self.float_title(selector), active, false).into_any_element(),
-        };
-        let light = (!active).then(|| self.light(&[selector], cx)).flatten();
-        let (open, close, middle) = (
-            selector.to_owned(),
-            selector.to_owned(),
-            selector.to_owned(),
-        );
-        let fill = theme::terminal_background();
-        let tab = div()
-            .id(id.clone())
-            .group(id.clone())
-            .relative()
-            .flex_shrink_1()
-            .h(zpx(size::HEADER - TAB_TOP))
-            .max_w(zpx(size::TAB))
-            .min_w(zpx(TAB_LEAST))
-            .pl(zpx(space::S12))
-            .pr(zpx(space::S8))
-            .flex()
-            .items_center()
-            .gap(zpx(space::S8))
-            .rounded_t(zpx(radius::MD))
-            .text_size(zpx(size::SMALL))
-            .when(active, |tab| connected(tab, fill))
-            .when(!active, |tab| {
-                tab.hover(|tab| tab.bg(token::text().opacity(0.04)))
-            })
-            .child(badge)
-            .child(name)
-            .child(lit_button(
-                light,
-                id.clone(),
-                hover_button(
-                    SharedString::from(format!("close-{id}")),
-                    id,
-                    icon::CLOSE,
-                    active,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.end_floating(vec![close.clone()], window, cx);
-                })),
-            ))
-            // Middle click closes, as the close button does.
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.end_floating(vec![middle.clone()], window, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if event.click_count() >= 2 {
-                    this.rename_selector(&open, window, cx);
-                } else {
-                    this.show_floating(open.clone(), window, cx);
-                }
-            }));
-        if !active {
-            return tab.into_any_element();
-        }
-        div()
-            .relative()
-            .flex()
-            .flex_shrink_1()
-            .child(tab)
-            .child(flare(true, fill))
-            .child(flare(false, fill))
-            .into_any_element()
-    }
-
-    /// A tab's name; its program's until a title or name is known.
-    fn float_title(&self, selector: &str) -> String {
-        let title = self.pane_title(selector);
-        if !title.is_empty() {
-            return title;
-        }
-        match self.snapshot.session(selector) {
-            Some((_, session)) => front_program(session).to_owned(),
-            None => "Terminal".to_owned(),
-        }
-    }
-
     /// Remember where a drag starts, and give the window the keyboard.
-    fn grab_float(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn grab_float(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.float_grab = Some(Grab {
             at: event.position,
             place: self.float_place(window),
@@ -451,8 +245,7 @@ impl Shell {
                 (place.width, place.height)
             }
         };
-        let screen =
-            (PREVIEW * (height - size::HEADER) / width).clamp(PREVIEW_SCREEN.0, PREVIEW_SCREEN.1);
+        let screen = (PREVIEW * height / width).clamp(PREVIEW_SCREEN.0, PREVIEW_SCREEN.1);
         Some(
             keep_focus(div())
                 .id("float-pip")
