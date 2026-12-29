@@ -7,10 +7,7 @@ use crate::desktop::{
     editor::CodeEditor,
     shell::{Dialog, Shell},
     ui::{
-        components::{
-            Input, InputState, label, modal_button, modal_note, modal_notice, modal_panel, pill,
-            segmented, switch, zpx,
-        },
+        components::{Input, InputState, label, modal_notice, pill, segmented, switch, zpx},
         theme::{icon, size, space, token::Tone},
     },
     views::pull::compose::{framed, text_box, written},
@@ -75,14 +72,6 @@ fn first_body(template: &str, ahead: &[String]) -> String {
 fn doubt(pull: &Pull) -> Option<String> {
     let checks = pull.checks;
     (checks.failed > 0 || checks.running > 0).then(|| format!("Checks: {}", checks_text(checks)))
-}
-
-fn buttons() -> Div {
-    div()
-        .mt(zpx(space::S4))
-        .flex()
-        .justify_end()
-        .gap(zpx(space::S8))
 }
 
 fn option_row(control: impl IntoElement, text: impl Into<SharedString>) -> Div {
@@ -227,23 +216,6 @@ impl Shell {
         }
     }
 
-    fn pull_dialog_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.key == "escape" {
-            self.close_dialog(window, cx);
-            cx.stop_propagation();
-        }
-    }
-
-    fn cancel_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        modal_button("pull-cancel", "Cancel", None)
-            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
-    }
-
     fn merge_dialog(&self, target: &Target, repo: &Repo, cx: &mut Context<Self>) -> AnyElement {
         let pull = &target.pull;
         let method = self.pulls.method.or(repo.methods.first().copied());
@@ -263,11 +235,9 @@ impl Shell {
         };
         let button = if repo.queue { "Add to queue" } else { "Merge" };
         let target = target.clone();
-        modal_panel("pull-merge", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::pull_dialog_key))
-            .child(self.dialog_header(format!("Merge #{}?", pull.number), cx))
-            .child(modal_note(format!("“{}” into {}", pull.title, pull.base)).whitespace_normal())
+        self.modal("pull-merge", WIDTH, cx)
+            .title(format!("Merge #{}?", pull.number))
+            .note(format!("“{}” into {}", pull.title, pull.base))
             .when(!repo.queue && repo.methods.len() > 1, |panel| {
                 panel.child(
                     div()
@@ -294,39 +264,31 @@ impl Shell {
                     format!("Delete {} on GitHub", pull.head),
                 ))
             })
-            .child(
-                buttons()
-                    .child(self.cancel_button(cx))
-                    .children(op.map(|op| {
-                        modal_button("pull-merge-run", button, Some(Tone::Accent)).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_dialog(window, cx);
-                                this.run_pull(target.clone(), op.clone(), cx);
-                            }),
-                        )
-                    })),
-            )
+            .cancel()
+            .when_some(op, |modal, op| {
+                modal.action(button, Tone::Accent, true, move |this, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.run_pull(target.clone(), op.clone(), cx);
+                })
+            })
             .into_any_element()
     }
 
     fn close_pull_dialog(&self, target: &Target, cx: &mut Context<Self>) -> AnyElement {
         let target = target.clone();
-        modal_panel("pull-close", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::pull_dialog_key))
-            .child(self.dialog_header(format!("Close #{}?", target.pull.number), cx))
-            .child(
-                modal_note(format!("“{}” closes without merging.", target.pull.title))
-                    .whitespace_normal(),
+        self.modal("pull-close", WIDTH, cx)
+            .title(format!("Close #{}?", target.pull.number))
+            .note(format!("“{}” closes without merging.", target.pull.title))
+            .cancel()
+            .action(
+                "Close pull request",
+                Tone::Danger,
+                true,
+                move |this, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.run_pull(target.clone(), Op::Open(false), cx);
+                },
             )
-            .child(buttons().child(self.cancel_button(cx)).child(
-                modal_button("pull-close-run", "Close pull request", Some(Tone::Danger)).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.close_dialog(window, cx);
-                        this.run_pull(target.clone(), Op::Open(false), cx);
-                    }),
-                ),
-            ))
             .into_any_element()
     }
 
@@ -343,9 +305,7 @@ impl Shell {
             _ => "Push and create",
         };
         let field = || div().flex().flex_col().gap(zpx(space::S6));
-        modal_panel("pull-new", FORM_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::pull_dialog_key))
+        self.modal("pull-new", FORM_WIDTH, cx)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 if stroke.key == "enter" && crate::desktop::platform::keys::held(stroke.modifiers) {
@@ -353,7 +313,7 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }))
-            .child(self.dialog_header("New pull request", cx))
+            .title("New pull request")
             .child(Input::new(&form.title).dialog().label("TITLE"))
             .child(
                 Input::new(&form.base)
@@ -369,33 +329,19 @@ impl Shell {
                     .child(framed(&form.body, BODY_HEIGHT)),
             )
             .children(form.error.clone().map(|e| modal_notice(icon::PULL, e)))
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S8))
-                    .child(option_row(
-                        switch("pull-draft", draft, move |_, _, cx| {
-                            let _ = shell.update(cx, |this, cx| {
-                                if let Some(form) = &mut this.pulls.form {
-                                    form.draft = !draft;
-                                }
-                                cx.notify();
-                            });
-                        }),
-                        "Draft",
-                    ))
-                    .child(div().flex_1())
-                    .child(self.cancel_button(cx))
-                    .child(
-                        modal_button("pull-create-run", button, Some(Tone::Accent))
-                            .when(form.sending, |button| button.opacity(0.45))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.send_form(window, cx)),
-                            ),
-                    ),
-            )
+            .aside(option_row(
+                switch("pull-draft", draft, move |_, _, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        if let Some(form) = &mut this.pulls.form {
+                            form.draft = !draft;
+                        }
+                        cx.notify();
+                    });
+                }),
+                "Draft",
+            ))
+            .cancel()
+            .action(button, Tone::Accent, !form.sending, Self::send_form)
             .into_any_element()
     }
 }

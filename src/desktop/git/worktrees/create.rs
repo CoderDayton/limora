@@ -1,13 +1,10 @@
-use super::{confirm, muted, notice, path_row};
+use super::notice;
 use crate::desktop::{
     agents::{launch::Launcher, picker::agent_chip},
     shell::{Dialog, Shell},
     spaces,
     ui::{
-        components::{
-            Changed, Input, InputState, glyph, label, list_row, meta, modal_button, modal_panel,
-            zpx,
-        },
+        components::{Changed, Input, InputState, glyph, label, list_row, meta, modal_row, zpx},
         paths,
         theme::{
             icon, size, space,
@@ -17,8 +14,8 @@ use crate::desktop::{
     workspace,
 };
 use gpui::{
-    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AnyElement, AppContext, Context, Entity, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder,
 };
 use limora_git::worktree::{self, Branches};
@@ -223,13 +220,12 @@ impl Shell {
         } else {
             "Create worktree"
         };
-        modal_panel("new-worktree", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::new_worktree_key))
-            .child(self.dialog_header("New worktree", cx))
-            .child(muted(format!(
+        self.modal("new-worktree", WIDTH, cx)
+            .keys(Self::new_worktree_key)
+            .title("New worktree")
+            .note(format!(
                 "Another checkout of {space_name}, on its own branch and in its own folder."
-            )))
+            ))
             .child(
                 Input::new(&draft.branch)
                     .dialog()
@@ -237,8 +233,7 @@ impl Shell {
                     .label("BRANCH")
                     .icon(icon::BRANCH)
                     .hint(hint)
-                    .error(wrong)
-                    .on_key_down(cx.listener(Self::new_worktree_key)),
+                    .error(wrong),
             )
             .child(
                 Input::new(&draft.base)
@@ -246,34 +241,16 @@ impl Shell {
                     .mono()
                     .label("START FROM")
                     .icon(icon::BRANCH)
-                    .when(plan.existing, |input| input.opacity(0.5))
-                    .on_key_down(cx.listener(Self::new_worktree_key)),
+                    .when(plan.existing, |input| input.opacity(0.5)),
             )
             .child(div().flex().flex_col().gap(zpx(space::S2)).children(rows))
             .child(label("FOLDER").mt(zpx(space::S4)))
-            .child(path_row(&plan.folder))
+            .child(modal_row(icon::FOLDER, paths::tilde(&plan.folder)))
             .child(label("START IN IT").mt(zpx(space::S4)))
             .child(self.start_chips(draft, cx))
             .children(draft.error.clone().map(|error| notice(icon::BRANCH, error)))
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("worktree-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(confirm(
-                        "worktree-create",
-                        label_text,
-                        Tone::Accent,
-                        ready,
-                        cx.listener(|this, _, window, cx| this.create_worktree(window, cx)),
-                    )),
-            )
+            .cancel()
+            .submit(label_text, Tone::Accent, ready, Self::create_worktree)
             .into_any_element()
     }
 
@@ -352,29 +329,26 @@ impl Shell {
             .collect()
     }
 
+    /// Tab moves between the two inputs.
     fn new_worktree_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.create_worktree(window, cx),
-            "tab" => {
-                let Some(draft) = &self.worktree_draft else {
-                    return;
-                };
-                let next = if draft.branch.read(cx).focused(window) {
-                    &draft.base
-                } else {
-                    &draft.branch
-                };
-                InputState::focus(next, window, cx);
-            }
-            _ => return,
+    ) -> bool {
+        let Some(draft) = &self.worktree_draft else {
+            return false;
+        };
+        if event.keystroke.key != "tab" {
+            return false;
         }
-        cx.stop_propagation();
+        let next = if draft.branch.read(cx).focused(window) {
+            &draft.base
+        } else {
+            &draft.branch
+        };
+        InputState::focus(next, window, cx);
+        true
     }
 
     fn create_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {

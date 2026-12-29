@@ -3,20 +3,14 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     terminal::OpenFile,
     ui::{
-        components::{
-            Input, InputState, glyph, line, menu, menu_item, menu_separator, meta, modal_button,
-            modal_panel, zpx,
-        },
+        components::{Input, InputState, menu, menu_item, menu_separator, modal_row, zpx},
         paths,
-        theme::{
-            icon, radius, size, space,
-            token::{self, Tone},
-        },
+        theme::{icon, size, token::Tone},
     },
 };
 use gpui::{
-    AppContext, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, div,
+    AppContext, ClipboardItem, Context, Entity, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Point, StatefulInteractiveElement, Styled, Window,
 };
 use std::path::{Path, PathBuf};
 
@@ -449,74 +443,22 @@ impl Shell {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let target = path.to_path_buf();
-        modal_panel("delete-file", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::delete_file_key))
-            .child(self.dialog_header(format!("Move “{name}” to the trash?"), cx))
-            .child(
-                div()
-                    .px(zpx(space::S12))
-                    .py(zpx(space::S10))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S10))
-                    .rounded(zpx(radius::MD))
-                    .bg(token::raised())
-                    .border(line())
-                    .border_color(token::border())
-                    .child(glyph(
-                        if path.is_dir() {
-                            icon::FOLDER
-                        } else {
-                            icon::FILE
-                        },
-                        size::ICON_SMALL,
-                        token::text_muted(),
-                    ))
-                    .child(meta(paths::tilde(path)).min_w_0().truncate()),
+        let mark = if path.is_dir() {
+            icon::FOLDER
+        } else {
+            icon::FILE
+        };
+        self.modal("delete-file", DIALOG_WIDTH, cx)
+            .title(format!("Move “{name}” to the trash?"))
+            .child(modal_row(mark, paths::tilde(path)))
+            .note("You can restore it from the trash.")
+            .cancel()
+            .submit(
+                "Move to trash",
+                Tone::Danger,
+                true,
+                move |this, window, cx| this.trash_entry(target.clone(), window, cx),
             )
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text_muted())
-                    .child("You can restore it from the trash."),
-            )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("delete-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("delete-confirm", "Move to trash", Some(Tone::Danger))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.trash_entry(target.clone(), window, cx)
-                            })),
-                    ),
-            )
-    }
-
-    fn delete_file_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => {
-                if let Some(Dialog::DeleteFile(path)) = self.dialog.clone() {
-                    self.trash_entry(path, window, cx);
-                }
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn trash_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

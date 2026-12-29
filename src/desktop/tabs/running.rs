@@ -5,15 +5,12 @@ use crate::desktop::{
     files::tabs::Closing,
     shell::{Dialog, Shell},
     ui::{
-        components::{glyph, line, meta, modal_button, modal_panel, zpx},
-        theme::{self, icon, radius, size, space, token},
+        components::{modal_row, zpx},
+        theme::{icon, space, token::Tone},
     },
     workspace::{self, Session, State},
 };
-use gpui::{
-    App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
-};
+use gpui::{App, Context, IntoElement, ParentElement, Styled, Window};
 
 const DIALOG_WIDTH: f32 = 460.;
 
@@ -133,57 +130,16 @@ impl Shell {
             ),
             true => ("Quitting ends them and stops their programs.", "Quit"),
         };
-        modal_panel("running", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::running_key))
-            .child(self.dialog_header(title, cx))
-            .children(programs.iter().map(|name| {
-                div()
-                    .px(zpx(space::S12))
-                    .py(zpx(space::S8))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S10))
-                    .rounded(zpx(radius::MD))
-                    .bg(token::raised())
-                    .border(line())
-                    .border_color(token::border())
-                    .child(glyph(icon::TERMINAL, size::ICON_SMALL, token::text_muted()))
-                    .child(meta(name.clone()).min_w_0().truncate())
-            }))
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text_muted())
-                    .child(note),
+        self.modal("running", DIALOG_WIDTH, cx)
+            .title(title)
+            .children(
+                programs
+                    .iter()
+                    .map(|name| modal_row(icon::TERMINAL, name.clone()).py(zpx(space::S8))),
             )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("running-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("running-end", end, Some(theme::token::Tone::Danger))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.end_running(window, cx)),
-                            ),
-                    ),
-            )
-    }
-
-    fn running_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.end_running(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
+            .note(note)
+            .cancel()
+            .submit(end, Tone::Danger, true, Self::end_running)
     }
 }
 

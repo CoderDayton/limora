@@ -3,16 +3,14 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     spaces,
     ui::{
-        components::{
-            Changed, Input, InputState, glyph, label, line, modal_button, modal_panel, zpx,
-        },
+        components::{Changed, Input, InputState, glyph, label, line, zpx},
         theme::{self, SPACE_ICONS, radius, size, space, token},
     },
     workspace,
 };
 use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use std::path::PathBuf;
 
@@ -54,7 +52,6 @@ impl Shell {
         };
         let name = edit.name.read(cx).text();
         let chosen = edit.icon.clone();
-        let header = self.dialog_header("Edit space", cx).into_any_element();
         let initial = name
             .chars()
             .next()
@@ -99,36 +96,13 @@ impl Shell {
         let cells: Vec<_> = std::iter::once(letter.into_any_element())
             .chain(icons.map(IntoElement::into_any_element))
             .collect();
-        modal_panel("edit-space", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::edit_space_key))
-            .child(header)
-            .child(
-                Input::new(&edit.name)
-                    .dialog()
-                    .label("NAME")
-                    .on_key_down(cx.listener(Self::edit_space_key)),
-            )
+        self.modal("edit-space", WIDTH, cx)
+            .title("Edit space")
+            .child(Input::new(&edit.name).dialog().label("NAME"))
             .child(label("ICON").mt(zpx(space::S4)))
             .child(div().flex().flex_wrap().gap(zpx(space::S6)).children(cells))
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("edit-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("edit-save", "Save", Some(theme::token::Tone::Accent))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save_space_edit(window, cx)),
-                            ),
-                    ),
-            )
+            .cancel()
+            .submit("Save", token::Tone::Accent, true, Self::save_space_edit)
             .into_any_element()
     }
 
@@ -137,20 +111,6 @@ impl Shell {
             edit.icon = icon;
             cx.notify();
         }
-    }
-
-    fn edit_space_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.save_space_edit(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     /// Save the draft, show it at once, and close the dialog.

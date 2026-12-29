@@ -4,22 +4,17 @@ use crate::{
         shell::{Dialog, Shell},
         spaces,
         ui::{
-            components::{
-                glyph, line, menu, menu_item, menu_separator, meta, modal_button, modal_panel, zpx,
-            },
+            components::{menu, menu_item, menu_separator, modal_notice, modal_row},
             paths,
-            theme::{
-                self, icon, radius, size, space,
-                token::{self, Tone},
-            },
+            theme::{icon, token::Tone},
         },
         workspace::State,
     },
     worker::protocol::{self, Request},
 };
 use gpui::{
-    ClipboardItem, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    ClipboardItem, Context, IntoElement, ParentElement, StatefulInteractiveElement, Window,
+    prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 
@@ -146,93 +141,24 @@ impl Shell {
             .unwrap_or_default();
         let live = self.live_in(path).len();
         let target = path.to_path_buf();
-        modal_panel("remove-space", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::remove_space_key))
-            .child(self.dialog_header(format!("Remove “{name}”?"), cx))
-            .child(
-                div()
-                    .px(zpx(space::S12))
-                    .py(zpx(space::S10))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S10))
-                    .rounded(zpx(radius::MD))
-                    .bg(token::raised())
-                    .border(line())
-                    .border_color(token::border())
-                    .child(glyph(icon::FOLDER, size::ICON_SMALL, token::text_muted()))
-                    .child(meta(paths::tilde(path)).min_w_0().truncate()),
-            )
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text_muted())
-                    .child("The folder and its files stay on disk; only the space is removed."),
-            )
+        self.modal("remove-space", DIALOG_WIDTH, cx)
+            .title(format!("Remove “{name}”?"))
+            .child(modal_row(icon::FOLDER, paths::tilde(path)))
+            .note("The folder and its files stay on disk; only the space is removed.")
             .when(live > 0, |dialog| {
                 let sessions = if live == 1 { "session" } else { "sessions" };
-                dialog.child(
-                    div()
-                        .px(zpx(space::S12))
-                        .py(zpx(space::S8))
-                        .flex()
-                        .items_center()
-                        .gap(zpx(space::S10))
-                        .rounded(zpx(radius::MD))
-                        .bg(Tone::Danger.tint())
-                        .text_size(zpx(size::SMALL))
-                        .text_color(Tone::Danger.solid())
-                        .child(glyph(
-                            icon::TERMINAL,
-                            size::ICON_SMALL,
-                            Tone::Danger.solid(),
-                        ))
-                        .child(format!("{live} running {sessions} in it will be ended.")),
-                )
+                dialog.child(modal_notice(
+                    icon::TERMINAL,
+                    format!("{live} running {sessions} in it will be ended."),
+                ))
             })
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("remove-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button(
-                            "remove-confirm",
-                            "Remove space",
-                            Some(theme::token::Tone::Danger),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.remove_space(target.clone(), window, cx)
-                            },
-                        )),
-                    ),
+            .cancel()
+            .submit(
+                "Remove space",
+                Tone::Danger,
+                true,
+                move |this, window, cx| this.remove_space(target.clone(), window, cx),
             )
-    }
-
-    fn remove_space_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => {
-                if let Some(Dialog::RemoveSpace(path)) = self.dialog.clone() {
-                    self.remove_space(path, window, cx);
-                }
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     /// Forget the space and end its running sessions. Focus moves to the next

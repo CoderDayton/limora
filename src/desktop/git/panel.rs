@@ -3,10 +3,7 @@
 use crate::desktop::{
     shell::{Dialog, Shell},
     ui::{
-        components::{
-            Changed, Input, InputState, Tip, key, modal_button, modal_note, modal_notice,
-            modal_panel, switch, zpx,
-        },
+        components::{Changed, Input, InputState, Tip, key, modal_note, modal_notice, switch, zpx},
         theme::{
             icon, radius, size, space,
             token::{self, Tone},
@@ -14,9 +11,8 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Point, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use limora_git::{Badge, changes, commit, log::PAGE};
 use std::{path::PathBuf, time::Duration};
@@ -537,28 +533,11 @@ impl Shell {
         button: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        modal_panel("git-confirm", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::git_confirm_key))
-            .child(self.dialog_header(title.to_owned(), cx))
-            .child(modal_note(body.to_owned()).whitespace_normal())
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("git-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("git-confirm-run", button, Some(Tone::Danger)).on_click(
-                            cx.listener(|this, _, window, cx| this.confirm_git(window, cx)),
-                        ),
-                    ),
-            )
+        self.modal("git-confirm", DIALOG_WIDTH, cx)
+            .title(title.to_owned())
+            .note(body.to_owned())
+            .cancel()
+            .submit(button, Tone::Danger, true, Self::confirm_git)
     }
 
     fn confirm_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -566,20 +545,6 @@ impl Shell {
             self.close_dialog(window, cx);
             self.run_git(op, window, cx);
         }
-    }
-
-    fn git_confirm_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.confirm_git(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn git_name(
@@ -596,10 +561,8 @@ impl Shell {
         let short = &commit.id[..commit.id.len().min(7)];
         let switch_to = panel.switch_to;
         let shell = cx.entity().downgrade();
-        modal_panel("git-name", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::git_name_key))
-            .child(self.dialog_header(title, cx))
+        self.modal("git-name", DIALOG_WIDTH, cx)
+            .title(title)
             .child(modal_note(format!("At {short}: {}", commit.summary)).truncate())
             .child(
                 Input::new(&panel.name)
@@ -607,8 +570,7 @@ impl Shell {
                     .mono()
                     .label("NAME")
                     .icon(mark)
-                    .error(panel.name_error.clone())
-                    .on_key_down(cx.listener(Self::git_name_key)),
+                    .error(panel.name_error.clone()),
             )
             .when(kind == NameKind::Branch, |dialog| {
                 dialog.child(
@@ -626,32 +588,8 @@ impl Shell {
                         .child("Switch to it"),
                 )
             })
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("git-name-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("git-name-run", button, Some(Tone::Accent)).on_click(
-                            cx.listener(|this, _, window, cx| this.submit_git_name(window, cx)),
-                        ),
-                    ),
-            )
-    }
-
-    fn git_name_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.submit_git_name(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
+            .cancel()
+            .submit(button, Tone::Accent, true, Self::submit_git_name)
     }
 
     fn submit_git_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {

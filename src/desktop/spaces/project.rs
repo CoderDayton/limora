@@ -3,8 +3,7 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     ui::{
         components::{
-            Changed, Input, InputState, glyph, label, line, meta, modal_button, modal_confirm,
-            modal_note, modal_notice, modal_panel, zpx,
+            Changed, Input, InputState, glyph, label, line, meta, modal_button, modal_notice, zpx,
         },
         paths,
         theme::{
@@ -15,8 +14,8 @@ use crate::desktop::{
 };
 use anyhow::{Context as _, Result, anyhow};
 use gpui::{
-    AppContext, Context, Div, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    PathPromptOptions, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder,
 };
 use std::{
@@ -115,27 +114,20 @@ impl Shell {
         } else {
             "Create project"
         };
-        modal_panel("new-project", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::new_project_key))
-            .child(
-                back_link("project-back").on_click(cx.listener(|this, _, window, cx| {
-                    this.project_draft = None;
-                    this.show_dialog(Dialog::AddSpace, window, cx);
-                })),
-            )
-            .child(self.dialog_header("Create a new project", cx))
-            .child(modal_note(
-                "Name it and Limora makes the folder and starts a git repository in it.",
-            ))
+        self.modal("new-project", WIDTH, cx)
+            .back(|this, window, cx| {
+                this.project_draft = None;
+                this.show_dialog(Dialog::AddSpace, window, cx);
+            })
+            .title("Create a new project")
+            .note("Name it and Limora makes the folder and starts a git repository in it.")
             .child(
                 Input::new(&draft.name)
                     .dialog()
                     .mono()
                     .label("NAME")
                     .icon(icon::FOLDER)
-                    .error(wrong)
-                    .on_key_down(cx.listener(Self::new_project_key)),
+                    .error(wrong),
             )
             .child(self.project_location(draft.open, &root, &folder, cx))
             .children(
@@ -144,25 +136,8 @@ impl Shell {
                     .clone()
                     .map(|error| modal_notice(icon::FOLDER, error)),
             )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("project-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(modal_confirm(
-                        "project-create",
-                        create,
-                        Tone::Accent,
-                        ready,
-                        cx.listener(|this, _, window, cx| this.create_project(window, cx)),
-                    )),
-            )
+            .cancel()
+            .submit(create, Tone::Accent, ready, Self::create_project)
             .into_any_element()
     }
 
@@ -255,20 +230,6 @@ impl Shell {
                             })),
                     ),
             )
-    }
-
-    fn new_project_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.create_project(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn change_project_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -378,24 +339,6 @@ fn chosen<E>(picked: Result<Result<Option<Vec<PathBuf>>>, E>) -> Result<Option<P
         Ok(Err(error)) => Err(format!("Folder picker unavailable: {error:#}")),
         Err(_) => Ok(None),
     }
-}
-
-pub(super) fn back_link(id: &'static str) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(zpx(space::S6))
-        .text_size(zpx(size::SMALL))
-        .text_color(token::text_muted())
-        .cursor_pointer()
-        .hover(|link| link.text_color(token::text()))
-        .child(glyph(
-            icon::CHEVRON_LEFT,
-            size::ICON_SMALL,
-            token::text_muted(),
-        ))
-        .child(SharedString::from("Back"))
 }
 
 fn tile(glyph_icon: &'static str) -> Div {

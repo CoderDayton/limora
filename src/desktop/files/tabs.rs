@@ -12,9 +12,9 @@ use crate::desktop::{
     tabs::Mode,
     terminal::{OpenFile, PaneCommand},
     ui::{
-        components::{glyph, line, meta, modal_button, modal_panel, zpx},
+        components::{modal_row, zpx},
         paths,
-        theme::{self, icon, radius, size, space, token},
+        theme::{icon, space, token::Tone},
     },
     views::{
         diff::{self, DiffView},
@@ -24,8 +24,8 @@ use crate::desktop::{
     },
 };
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Styled,
+    Subscription, Window,
 };
 use std::path::{Path, PathBuf};
 
@@ -569,62 +569,22 @@ impl Shell {
             ),
             many => format!("Save changes to {} files?", many.len()),
         };
-        modal_panel("unsaved", DIALOG_WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::unsaved_key))
-            .child(self.dialog_header(title, cx))
-            .children(files.iter().filter_map(|key| file_path(key)).map(|path| {
-                div()
-                    .px(zpx(space::S12))
-                    .py(zpx(space::S8))
-                    .flex()
-                    .items_center()
-                    .gap(zpx(space::S10))
-                    .rounded(zpx(radius::MD))
-                    .bg(token::raised())
-                    .border(line())
-                    .border_color(token::border())
-                    .child(glyph(icon::FILE, size::ICON_SMALL, token::text_muted()))
-                    .child(meta(paths::tilde(path)).min_w_0().truncate())
-            }))
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text_muted())
-                    .child("Edits that are not saved are lost when the tab closes."),
+        self.modal("unsaved", DIALOG_WIDTH, cx)
+            .title(title)
+            .children(
+                files
+                    .iter()
+                    .filter_map(|key| file_path(key))
+                    .map(|path| modal_row(icon::FILE, paths::tilde(path)).py(zpx(space::S8))),
             )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("unsaved-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(
-                        modal_button("unsaved-discard", "Don’t save", None).on_click(cx.listener(
-                            |this, _, window, cx| this.finish_unsaved(false, window, cx),
-                        )),
-                    )
-                    .child(
-                        modal_button("unsaved-save", "Save", Some(theme::token::Tone::Accent))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.finish_unsaved(true, window, cx)
-                            })),
-                    ),
-            )
-    }
-
-    fn unsaved_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.finish_unsaved(true, window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
+            .note("Edits that are not saved are lost when the tab closes.")
+            .cancel()
+            .button("Don’t save", |this, window, cx| {
+                this.finish_unsaved(false, window, cx)
+            })
+            .submit("Save", Tone::Accent, true, |this, window, cx| {
+                this.finish_unsaved(true, window, cx)
+            })
     }
 
     pub(crate) fn save_files_under(&mut self, from: &Path, cx: &mut Context<Self>) -> bool {

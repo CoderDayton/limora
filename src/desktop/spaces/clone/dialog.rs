@@ -6,11 +6,10 @@ use super::{
 use crate::desktop::{
     github::Access,
     shell::{Dialog, Shell},
-    spaces::project::back_link,
     ui::{
         components::{
-            Input, glyph, icon_button, key, keyed, label, line, meta, meter, modal_button,
-            modal_confirm, modal_note, modal_notice, modal_panel, zpx,
+            Input, Modal, glyph, icon_button, key, keyed, label, line, meta, meter, modal_note,
+            modal_notice, zpx,
         },
         paths,
         theme::{
@@ -59,6 +58,24 @@ fn destination(draft: &Draft) -> Option<String> {
     })
 }
 
+/// The dialog while the clone it started runs.
+fn cloning(modal: Modal<Shell>, job: &Job) -> Modal<Shell> {
+    let id = job.id;
+    modal
+        .title(format!("Cloning {}", job.name))
+        .note(format!("Into {}", paths::tilde(&job.folder)))
+        .child(meter(job.progress.percent, Tone::Accent.solid()).w_full())
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .child(meta(words(&job.progress, false)))
+                .child(meta(format!("{:.0}%", job.progress.percent)).flex_none()),
+        )
+        .button("Cancel", move |this, _, _| this.cancel_clone(id))
+        .button("Continue in background", Shell::close_dialog)
+}
+
 fn note_row(mark: impl IntoElement, text: String, tint: Hsla) -> Div {
     div()
         .flex()
@@ -73,25 +90,21 @@ impl Shell {
         let Some(draft) = &self.clones.draft else {
             return div().into_any_element();
         };
-        let panel = modal_panel("clone", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::clone_key));
+        let modal = self.modal("clone", WIDTH, cx).keys(Self::clone_key);
         if let Some(job) = draft.job.and_then(|id| self.clones.job(id)) {
-            return self.cloning(panel, job, cx).into_any_element();
+            return cloning(modal, job).into_any_element();
         }
         let signing = draft.signing;
-        let panel = panel.child(back_link("clone-back").on_click(cx.listener(
-            move |this, _, window, cx| {
-                if signing {
-                    this.sign_for_clone(false, window, cx);
-                } else {
-                    this.clones.draft = None;
-                    this.show_dialog(Dialog::AddSpace, window, cx);
-                }
-            },
-        )));
+        let modal = modal.back(move |this, window, cx| {
+            if signing {
+                this.sign_for_clone(false, window, cx);
+            } else {
+                this.clones.draft = None;
+                this.show_dialog(Dialog::AddSpace, window, cx);
+            }
+        });
         if signing {
-            return panel.child(self.sign_in_card(cx)).into_any_element();
+            return modal.child(self.sign_in_card(cx)).into_any_element();
         }
         let wrong = match &draft.read {
             Err(Refusal::Wrong(why)) => Some(why.clone()),
@@ -99,20 +112,19 @@ impl Shell {
         };
         let here = matches!(draft.landing, Some(Landing::Here(_)));
         let others = self.clone_rows(cx);
-        panel
-            .child(self.dialog_header("Clone from URL", cx))
-            .child(modal_note(
+        modal
+            .title("Clone from URL")
+            .note(
                 "Enter the Git URL and choose where to clone it. A page's link, owner/name \
                  or a git clone command works too.",
-            ))
+            )
             .child(
                 Input::new(&draft.address)
                     .dialog()
                     .mono()
                     .label("GIT URL")
                     .icon(icon::LINK)
-                    .error(wrong)
-                    .on_key_down(cx.listener(Self::clone_key)),
+                    .error(wrong),
             )
             .children(self.clone_answer(draft, cx))
             .children(self.offer_list(draft, cx))
@@ -130,8 +142,7 @@ impl Shell {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.browse_clone_folder(window, cx)
                             })),
-                    )
-                    .on_key_down(cx.listener(Self::clone_key)),
+                    ),
             )
             .children(
                 draft
@@ -139,20 +150,15 @@ impl Shell {
                     .clone()
                     .map(|error| modal_notice(icon::BRANCH, error)),
             )
-            .child(
-                modal_confirm(
-                    "clone-start",
-                    if here { "Open" } else { "Clone" },
-                    Tone::Accent,
-                    draft.landing.is_some(),
-                    cx.listener(|this, _, window, cx| this.start_clone(window, cx)),
-                )
-                .mt(zpx(space::S4))
-                .w_full()
-                .justify_center(),
+            .wide()
+            .action(
+                if here { "Open" } else { "Clone" },
+                Tone::Accent,
+                draft.landing.is_some(),
+                Self::start_clone,
             )
-            .when(!others.is_empty(), |panel| {
-                panel.child(label("OTHER CLONES")).child(
+            .when(!others.is_empty(), |modal| {
+                modal.below(label("OTHER CLONES")).below(
                     div()
                         .flex()
                         .flex_col()
@@ -244,43 +250,6 @@ impl Shell {
                 .children(rows.collect::<Vec<_>>())
                 .into_any_element(),
         )
-    }
-
-    /// The dialog while the clone it started runs.
-    fn cloning(
-        &self,
-        panel: gpui::Stateful<Div>,
-        job: &Job,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let id = job.id;
-        panel
-            .child(self.dialog_header(format!("Cloning {}", job.name), cx))
-            .child(modal_note(format!("Into {}", paths::tilde(&job.folder))))
-            .child(meter(job.progress.percent, Tone::Accent.solid()).w_full())
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(meta(words(&job.progress, false)))
-                    .child(meta(format!("{:.0}%", job.progress.percent)).flex_none()),
-            )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("clone-cancel", "Cancel", None)
-                            .on_click(cx.listener(move |this, _, _, _| this.cancel_clone(id))),
-                    )
-                    .child(
-                        modal_button("clone-hide", "Continue in background", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    ),
-            )
     }
 }
 

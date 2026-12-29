@@ -4,15 +4,12 @@ use crate::desktop::{
     shell::{Dialog, Shell},
     spaces,
     ui::{
-        components::{
-            glyph, icon_button, key_hint, label, line, meta, modal_backdrop, modal_panel,
-            modal_title, zpx,
-        },
+        components::{Modal, glyph, key_hint, label, line, meta, modal_backdrop, zpx},
         theme::{icon, radius, size, space, token},
     },
 };
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div,
 };
 use std::path::PathBuf;
@@ -94,30 +91,9 @@ impl Shell {
         .detach();
     }
 
-    fn add_space_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.browse_folder(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
-
-    /// A dialog's title row with its close button.
-    pub(crate) fn dialog_header(
-        &self,
-        title: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(zpx(space::S12))
-            .child(modal_title(title))
-            .child(
-                icon_button("dialog-close", icon::CLOSE)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
-            )
+    /// The frame of a dialog, which every one is built from.
+    pub(crate) fn modal(&self, id: &'static str, width: f32, cx: &Context<Self>) -> Modal<Self> {
+        Modal::new(id, width, &self.dialog_focus, Self::close_dialog, cx)
     }
 
     /// The open dialog over the whole window, or nothing.
@@ -145,16 +121,10 @@ impl Shell {
     }
 
     fn add_space_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        modal_panel("add-space", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::add_space_key))
-            .child(self.dialog_header("Add a space", cx))
-            .child(
-                div()
-                    .text_size(zpx(size::SMALL))
-                    .text_color(token::text_muted())
-                    .child("A space is a folder. New tabs in it start there."),
-            )
+        self.modal("add-space", WIDTH, cx)
+            .on_enter(Self::browse_folder)
+            .title("Add a space")
+            .note("A space is a folder. New tabs in it start there.")
             .child(
                 option(
                     "add-browse",

@@ -1,19 +1,20 @@
-use super::{confirm, muted, notice, path_row, switch_row};
+use super::{notice, switch_row};
 use crate::{
     desktop::{
         shell::{Dialog, Shell},
         spaces,
         ui::{
-            components::{meta, modal_button, modal_panel, zpx},
-            theme::{icon, space, token::Tone},
+            components::{meta, modal_row},
+            paths,
+            theme::{icon, token::Tone},
         },
         workspace::State,
     },
     worker::protocol::{self, Request},
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Window, div,
+    prelude::FluentBuilder,
 };
 use limora_git::worktree::{self, Check};
 use std::{
@@ -140,12 +141,10 @@ impl Shell {
         } else {
             "Remove worktree"
         };
-        modal_panel("remove-worktree", WIDTH)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(Self::remove_worktree_key))
-            .child(self.dialog_header(format!("Remove “{}”?", removal.name), cx))
-            .child(path_row(&removal.worktree))
-            .child(muted(kept))
+        self.modal("remove-worktree", WIDTH, cx)
+            .title(format!("Remove “{}”?", removal.name))
+            .child(modal_row(icon::FOLDER, paths::tilde(&removal.worktree)))
+            .note(kept)
             .when(check.is_none(), |dialog| {
                 dialog.child(meta("Looking for uncommitted changes…"))
             })
@@ -179,24 +178,12 @@ impl Shell {
                     .clone()
                     .map(|error| notice(icon::BRANCH, error)),
             )
-            .child(
-                div()
-                    .mt(zpx(space::S4))
-                    .flex()
-                    .justify_end()
-                    .gap(zpx(space::S8))
-                    .child(
-                        modal_button("worktree-remove-cancel", "Cancel", None).on_click(
-                            cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
-                        ),
-                    )
-                    .child(confirm(
-                        "worktree-remove-confirm",
-                        pressed,
-                        Tone::Danger,
-                        removal.ready(),
-                        cx.listener(|this, _, window, cx| this.remove_worktree(window, cx)),
-                    )),
+            .cancel()
+            .submit(
+                pressed,
+                Tone::Danger,
+                removal.ready(),
+                Self::remove_worktree,
             )
             .into_any_element()
     }
@@ -223,20 +210,6 @@ impl Shell {
             )
             .into_any_element(),
         ]
-    }
-
-    fn remove_worktree_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.close_dialog(window, cx),
-            "enter" => self.remove_worktree(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn remove_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {

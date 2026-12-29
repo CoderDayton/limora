@@ -262,15 +262,20 @@ impl Shell {
         self.address_changed(cx);
     }
 
-    fn clone_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The dialog's own keys: the arrows pick an offer and Enter takes it.
+    fn clone_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(draft) = &self.clones.draft else {
-            return;
+            return false;
         };
         let offered = self.clone_offers(cx);
         match event.keystroke.key.as_str() {
             "escape" if draft.signing => self.sign_for_clone(false, window, cx),
-            "escape" => self.close_dialog(window, cx),
-            _ if draft.signing || draft.job.is_some() => return,
+            _ if draft.signing || draft.job.is_some() => return false,
             "enter" => {
                 let first = draft.read.is_err().then_some(0);
                 let named = draft.picked.or(first).and_then(|at| offered.get(at));
@@ -292,9 +297,9 @@ impl Shell {
                 }
                 cx.notify();
             }
-            _ => return,
+            _ => return false,
         }
-        cx.stop_propagation();
+        true
     }
 
     fn sign_for_clone(&mut self, signing: bool, window: &mut Window, cx: &mut Context<Self>) {
