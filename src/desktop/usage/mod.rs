@@ -330,7 +330,7 @@ fn codex_limits(body: &Value) -> Vec<Limit> {
 }
 
 /// `2026-11-09T06:30:00.875126+00:00` in Unix milliseconds.
-fn rfc3339_ms(text: &str) -> Option<u64> {
+pub(super) fn rfc3339_ms(text: &str) -> Option<u64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);

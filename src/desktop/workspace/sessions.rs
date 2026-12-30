@@ -42,6 +42,8 @@ pub struct Session {
     /// The window title the program last set, such as an agent's
     /// conversation title; empty when none.
     pub title: String,
+    /// The agent conversation last reported in it.
+    pub conversation: Option<agents::Conversation>,
     pub(super) created: SystemTime,
 }
 
@@ -220,6 +222,7 @@ pub(super) fn session(entry: &Recording) -> Option<Session> {
         foreground,
         status,
         title: process["title"].as_str().unwrap_or_default().to_owned(),
+        conversation: serde_json::from_value(process["agent"].clone()).ok(),
         created,
     })
 }

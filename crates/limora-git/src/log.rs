@@ -54,6 +54,13 @@ pub struct Commit {
     pub removed: usize,
 }
 
+/// The first line of the message of the commit at HEAD.
+pub fn subject(cwd: &Path) -> Option<String> {
+    let repo = gix::discover(cwd).ok()?;
+    let commit = repo.head_commit().ok()?;
+    Some(describe(&commit).0).filter(|subject| !subject.is_empty())
+}
+
 /// Up to `limit` of the commits leading to HEAD, newest first; none outside a
 /// repository or before the first commit.
 pub fn log(cwd: &Path, limit: usize) -> Vec<Commit> {

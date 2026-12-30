@@ -3,6 +3,7 @@ use super::{
     rows::{Row, SpaceRow, TabRow, has_new},
     space_badge,
     space_head::tally,
+    temporary::TEMPORARY_ROW,
     worktree_head::WORKTREE_HEAD,
     worktree_rule,
 };
@@ -34,7 +35,7 @@ pub(super) enum Block<'r, T> {
 pub(super) fn blocks<T>(rows: &[Row<T>]) -> Vec<Block<'_, T>> {
     let mut blocks = Vec::new();
     for row in rows {
-        if matches!(row, Row::Head(..)) && !blocks.is_empty() {
+        if matches!(row, Row::Head(..) | Row::Fold(..)) && !blocks.is_empty() {
             blocks.push(Block::Rule);
         }
         blocks.push(Block::Row(row));
@@ -220,7 +221,8 @@ impl Shell {
 
     fn card_height(&self, row: &SpaceRow, cx: &gpui::App) -> f32 {
         let height = |item: &Row<TabRow>| match item {
-            Row::Head(..) => WORKTREE_HEAD,
+            Row::Head(..) | Row::Fold(..) => WORKTREE_HEAD,
+            Row::Made(_) | Row::Loose(_) => TEMPORARY_ROW,
             Row::Item(tab) => self.tab_height(row.space, tab, false, cx),
         };
         blocks(&row.rows)

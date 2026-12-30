@@ -5,6 +5,7 @@ mod rail;
 mod rows;
 mod session_row;
 mod space_head;
+mod temporary;
 mod tree;
 mod worktree_head;
 
@@ -34,6 +35,7 @@ use gpui::{
 };
 use rows::{Row, TabRow};
 use std::path::PathBuf;
+use temporary::Under;
 
 pub(super) const TILE: f32 = 24.;
 const ROW_GAP: f32 = 2.;
@@ -63,6 +65,7 @@ pub(super) enum SidebarAction {
     Open(String),
     End(String),
     ToggleFold(PathBuf),
+    ToggleTemporary(PathBuf),
     EnterSpace(PathBuf),
     NewTab { space: PathBuf, folder: PathBuf },
     OpenWorktree { space: PathBuf, worktree: PathBuf },
@@ -216,6 +219,9 @@ impl Shell {
         match row {
             Row::Head(at, empty) => self.worktree_head(space, *at, *empty, cx),
             Row::Item(tab) => self.session_row(space, tab, compact, cx),
+            Row::Made(at) => self.temporary_row(space, *at, Under::Session { compact }, cx),
+            Row::Fold(folded, open) => self.temporary_fold(space, folded, *open, cx),
+            Row::Loose(at) => self.temporary_row(space, *at, Under::Fold { compact }, cx),
         }
     }
 
@@ -245,7 +251,15 @@ impl Shell {
         match action {
             SidebarAction::Open(selector) => self.open(selector, window, cx),
             SidebarAction::End(selector) => self.end_session(selector, window, cx),
-            SidebarAction::ToggleFold(path) => self.toggle_space(&path),
+            SidebarAction::ToggleFold(path) => {
+                self.toggle_space(&path);
+                self.read_worktrees(cx);
+            }
+            SidebarAction::ToggleTemporary(path) => {
+                if !self.temporary_open.remove(&path) {
+                    self.temporary_open.insert(path);
+                }
+            }
             SidebarAction::EnterSpace(path) => self.enter_space(path, window, cx),
             SidebarAction::NewTab { space, folder } => {
                 self.open_worktree(&space, &folder, cx);

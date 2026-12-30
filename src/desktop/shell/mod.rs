@@ -307,6 +307,9 @@ pub(super) struct Shell {
     pub(crate) usage_detail: Option<crate::desktop::usage::Provider>,
     pub(crate) usage_focus: gpui::FocusHandle,
     pub(crate) reads: reads::Reads,
+    pub(crate) worktree_details: HashMap<PathBuf, crate::desktop::workspace::Detail>,
+    /// Spaces whose temporary worktrees show instead of folding into a line.
+    pub(crate) temporary_open: HashSet<PathBuf>,
 }
 
 pub(super) use handoff::{Message, folder_session, launch_space, send as hand_off};
@@ -556,6 +559,8 @@ impl Shell {
             usage_detail: None,
             usage_focus: cx.focus_handle(),
             reads: Default::default(),
+            worktree_details: HashMap::new(),
+            temporary_open: HashSet::new(),
         };
         // A tiled tab shows all its panes at once.
         for pane in tab_mates {

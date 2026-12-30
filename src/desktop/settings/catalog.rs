@@ -1090,6 +1090,12 @@ pub(crate) const CATEGORIES: &[Category] = &[
                         false,
                     ),
                     toggle(
+                        "sidebar.hide_plain",
+                        "Hide non-agent tabs",
+                        "Show only coding agents in the sidebar, and the focused session.",
+                        false,
+                    ),
+                    toggle(
                         "sidebar.hide_empty",
                         "Hide empty spaces",
                         "Leave out spaces with nothing running, except the one in front.",

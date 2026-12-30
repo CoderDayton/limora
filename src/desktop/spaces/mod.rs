@@ -74,7 +74,12 @@ impl Saved {
                 .iter_mut()
                 .find(|worktree| &worktree.path == path)
             {
-                Some(worktree) => worktree.gone = false,
+                Some(worktree) => {
+                    // Back in a folder used before: someone else may have made it.
+                    if std::mem::take(&mut worktree.gone) {
+                        worktree.maker = None;
+                    }
+                }
                 None => {
                     let home = at == 0 || self.path.starts_with(path);
                     let (new, hidden) = arrival(first, home, show_new);
@@ -140,6 +145,12 @@ impl Saved {
         }
     }
 
+    pub fn made_by(&mut self, path: &Path, maker: Maker) {
+        for worktree in self.worktrees.iter_mut().filter(|w| w.path == path) {
+            worktree.maker = Some(maker.clone());
+        }
+    }
+
     pub fn removed(&mut self, path: &Path) {
         if !self.path.starts_with(path) {
             self.worktrees.retain(|worktree| worktree.path != path);
@@ -153,6 +164,15 @@ impl Saved {
             }
         }
     }
+}
+
+/// The agent that made a worktree. A session's conversation outlives it, and
+/// a session outlives its conversations, so either one names the agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Maker {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +189,8 @@ pub(super) struct SavedWorktree {
     pub gone: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<Maker>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -191,6 +213,7 @@ impl SavedWorktree {
             created_here: false,
             gone: false,
             new: false,
+            maker: None,
             rest: Map::new(),
         }
     }

@@ -20,7 +20,11 @@ use gpui::{
 
 const MENU_WIDTH: f32 = 320.;
 /// The settings that leave sessions or spaces out; any one lights the button.
-const FILTERS: [&str; 2] = ["sidebar.hide_idle", "sidebar.hide_empty"];
+const FILTERS: [&str; 3] = [
+    "sidebar.hide_plain",
+    "sidebar.hide_idle",
+    "sidebar.hide_empty",
+];
 
 fn heading(text: &'static str) -> Div {
     div()

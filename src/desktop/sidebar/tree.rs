@@ -3,6 +3,7 @@ use super::{
     rows::{Row, SpaceRow, TabRow, has_new},
     session_row::COMPACT_ROW,
     space_badge,
+    temporary::TEMPORARY_ROW,
     worktree_head::{BRANCH_GLYPH, WORKTREE_HEAD},
 };
 use crate::desktop::{
@@ -39,7 +40,7 @@ fn branches<T>(rows: &[Row<T>]) -> Vec<Branch<'_, T>> {
     let mut branches: Vec<Branch<T>> = Vec::new();
     for row in rows {
         match row {
-            Row::Head(..) => branches.push(Branch {
+            Row::Head(..) | Row::Fold(..) => branches.push(Branch {
                 head: Some(row),
                 rows: Vec::new(),
             }),
@@ -188,17 +189,22 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let mut top: Vec<(AnyElement, f32)> = Vec::new();
         for branch in branches(rows) {
-            let items: Vec<(AnyElement, f32)> = branch
-                .rows
-                .into_iter()
-                .map(|row| {
-                    let height = match row {
-                        Row::Item(tab) => self.tab_height(space, tab, true, cx),
-                        Row::Head(..) => COMPACT_ROW,
-                    };
-                    (self.row(space, row, true, cx), height / 2.)
-                })
-                .collect();
+            let mut items: Vec<(AnyElement, f32)> = Vec::new();
+            let mut rows = branch.rows.into_iter().peekable();
+            while let Some(row) = rows.next() {
+                let height = match row {
+                    Row::Item(tab) => self.tab_height(space, tab, true, cx),
+                    Row::Made(_) | Row::Loose(_) => TEMPORARY_ROW,
+                    Row::Head(..) | Row::Fold(..) => COMPACT_ROW,
+                };
+                // An agent's worktrees hang from it, not from the guide.
+                let mut stack = vec![self.row(space, row, true, cx)];
+                while let Some(made) = rows.next_if(|row| matches!(row, Row::Made(_))) {
+                    stack.push(self.row(space, made, true, cx));
+                }
+                let item = div().flex().flex_col().gap(zpx(ROW_GAP)).children(stack);
+                items.push((item.into_any_element(), height / 2.));
+            }
             match branch.head {
                 Some(head) => top.push((
                     div()

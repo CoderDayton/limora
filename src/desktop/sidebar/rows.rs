@@ -1,7 +1,10 @@
 use super::SidebarLayout;
 use crate::desktop::{
-    agents::Agent,
-    shell::{Shell, format::state_tint},
+    agents::{Agent, Detection},
+    shell::{
+        Shell,
+        format::{front_program, state_tint},
+    },
     tabs::running::busy_with,
     ui::paths,
     workspace::{Session, Space, State, Worktree},
@@ -13,6 +16,13 @@ use std::path::Path;
 pub(crate) enum Row<T> {
     Head(usize, bool),
     Item(T),
+    /// A temporary worktree with no tab in it, under the agent that made it.
+    Made(usize),
+    /// The line the other temporary worktrees fold into: them, and whether
+    /// they show.
+    Fold(Vec<usize>, bool),
+    /// One of them, while they show.
+    Loose(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +52,14 @@ impl SpaceRow<'_> {
     }
 
     pub(super) fn grouped(&self) -> bool {
-        self.rows.iter().any(|row| matches!(row, Row::Head(..)))
+        self.heads() > 0
+    }
+
+    pub(super) fn heads(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| matches!(row, Row::Head(..)))
+            .count()
     }
 }
 
@@ -68,28 +85,68 @@ pub(super) fn group_of(found: Option<(usize, &Worktree)>) -> usize {
     }
 }
 
+fn made_by(session: &Session, worktree: &Worktree) -> bool {
+    worktree.maker.as_ref().is_some_and(|maker| {
+        let conversation = session.conversation.as_ref().map(|talk| &talk.id);
+        session.selector == maker.session
+            || conversation.is_some() && conversation == maker.conversation.as_ref()
+    })
+}
+
 pub(super) fn rows<T>(
     worktrees: &[Worktree],
     items: Vec<T>,
     at: impl Fn(&T) -> usize,
+    made: impl Fn(&T, &Worktree) -> bool,
+    unfolded: bool,
 ) -> Vec<Row<T>> {
     let mut groups: Vec<Vec<T>> = (0..worktrees.len().max(1)).map(|_| Vec::new()).collect();
     for item in items {
         let index = at(&item).min(groups.len() - 1);
         groups[index].push(item);
     }
-    let linked = worktrees.iter().skip(1).any(|worktree| !worktree.hidden);
+    let mut quiet: Vec<usize> = (1..worktrees.len())
+        .filter(|&index| {
+            let worktree = &worktrees[index];
+            worktree.temporary && !worktree.hidden && groups[index].is_empty()
+        })
+        .collect();
+    let skipped: Vec<bool> = (0..groups.len())
+        .map(|index| index > 0 && (worktrees[index].hidden || quiet.contains(&index)))
+        .collect();
+    let linked = skipped.iter().skip(1).any(|skipped| !skipped);
     let mut rows = Vec::new();
     for (index, items) in groups.into_iter().enumerate() {
-        if index > 0 && worktrees[index].hidden {
+        if skipped[index] {
             continue;
         }
         if index > 0 || linked {
             rows.push(Row::Head(index, items.is_empty()));
         }
-        rows.extend(items.into_iter().map(Row::Item));
+        for item in items {
+            let (own, rest) = quiet
+                .into_iter()
+                .partition(|&index| made(&item, &worktrees[index]));
+            quiet = rest;
+            rows.push(Row::Item(item));
+            rows.extend(Vec::into_iter(own).map(Row::Made));
+        }
+    }
+    if !quiet.is_empty() {
+        rows.push(Row::Fold(quiet.clone(), unfolded));
+        if unfolded {
+            rows.extend(quiet.into_iter().map(Row::Loose));
+        }
     }
     rows
+}
+
+/// Whether a coding agent is in front in `session`, or was when it stopped.
+fn runs_agent(session: &Session, detection: &Detection) -> bool {
+    match session.state {
+        State::Live => detection.agent(front_program(session)),
+        _ => detection.agent(&session.program) || session.conversation.is_some(),
+    }
 }
 
 pub(super) fn place(space: &Space, cwd: &Path) -> String {
@@ -112,7 +169,7 @@ pub(super) fn has_new(space: &Space) -> bool {
     space
         .worktrees
         .iter()
-        .any(|worktree| worktree.new && !worktree.hidden)
+        .any(|worktree| worktree.new && !worktree.hidden && !worktree.temporary)
 }
 
 pub(crate) fn hidden_count(space: &Space) -> usize {
@@ -171,7 +228,13 @@ impl Shell {
                         })
                         .collect();
                     let at = |row: &TabRow| group_of(space.worktree_of(row.session));
-                    rows(&space.worktrees, tabs, at)
+                    rows(
+                        &space.worktrees,
+                        tabs,
+                        at,
+                        |row, worktree| made_by(row.session, worktree),
+                        self.temporary_open.contains(&space.path),
+                    )
                 });
                 SpaceRow {
                     index,
@@ -258,19 +321,23 @@ impl Shell {
             }
         }
         let hides = |key| self.settings.flag(key);
+        let detection = Detection::of(&self.settings);
         let focused =
             |session: &Session| session.selector == self.focus || session.id == self.focus;
         list.retain(|(session, _)| {
-            let busy = self
+            let active = self
                 .agent(session, cx)
-                .is_some_and(|agent| agent.working() || agent.wants_you())
+                .is_some_and(|agent| agent.working() || agent.wants_you());
+            let busy = active
                 || busy_with(
                     session.is_shell(),
                     &session.program,
                     session.foreground.as_deref(),
                 )
                 .is_some();
-            focused(session) || !(hides("sidebar.hide_idle") && !busy)
+            let agent = active || runs_agent(session, &detection);
+            focused(session)
+                || !(hides("sidebar.hide_idle") && !busy || hides("sidebar.hide_plain") && !agent)
         });
         if self.settings.text("sidebar.sort") == "activity" {
             list.sort_by_key(|(session, _)| {
@@ -283,7 +350,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Light, Row, group_of, has_new, hidden_count, place, rollup, rows};
+    use super::{Light, Row, group_of, has_new, hidden_count, place, rollup};
     use crate::desktop::workspace::{Space, Worktree};
     use gpui::hsla;
     use std::path::PathBuf;
@@ -300,8 +367,21 @@ mod tests {
             hidden,
             new: false,
             name: None,
+            temporary: false,
+            maker: None,
             sessions: Vec::new(),
         }
+    }
+
+    fn temporary(path: &str) -> Worktree {
+        Worktree {
+            temporary: true,
+            ..worktree(path, false)
+        }
+    }
+
+    fn rows<T>(worktrees: &[Worktree], items: Vec<T>, at: impl Fn(&T) -> usize) -> Vec<Row<T>> {
+        super::rows(worktrees, items, at, |_, _| false, false)
     }
 
     fn space(worktrees: Vec<Worktree>) -> Space {
@@ -321,6 +401,9 @@ mod tests {
                 Row::Head(at, false) => format!("head {at}"),
                 Row::Head(at, true) => format!("empty {at}"),
                 Row::Item((name, _)) => (*name).to_owned(),
+                Row::Made(at) => format!("made {at}"),
+                Row::Fold(folded, open) => format!("fold {folded:?} {open}"),
+                Row::Loose(at) => format!("loose {at}"),
             })
             .collect()
     }
@@ -344,6 +427,41 @@ mod tests {
             names(&laid),
             ["empty 0", "empty 1", "head 3", "b"],
             "an empty main worktree keeps its head"
+        );
+    }
+
+    #[test]
+    fn temporary_worktrees_go_under_their_maker_or_fold_together() {
+        let worktrees = vec![
+            worktree("/p", false),
+            temporary("/tmp/a"),
+            worktree("/p-fix", false),
+            temporary("/tmp/b"),
+            temporary("/tmp/c"),
+        ];
+        let items = || vec![("x", 0), ("y", 0)];
+        let made = |item: &(&str, usize), worktree: &Worktree| {
+            item.0 == "x" && worktree.path.ends_with("b")
+        };
+        let laid = |open| names(&super::rows(&worktrees, items(), |item| item.1, made, open));
+        let shown = ["head 0", "x", "made 3", "y", "empty 2"];
+        assert_eq!(laid(false), [&shown[..], &["fold [1, 4] false"]].concat());
+        assert_eq!(
+            laid(true),
+            [&shown[..], &["fold [1, 4] true", "loose 1", "loose 4"]].concat()
+        );
+    }
+
+    #[test]
+    fn a_temporary_worktree_with_a_tab_is_like_any_other() {
+        let worktrees = vec![worktree("/p", false), temporary("/tmp/a")];
+        let laid = rows(&worktrees, vec![("x", 1)], |item| item.1);
+        assert_eq!(names(&laid), ["empty 0", "head 1", "x"]);
+        let laid = rows(&worktrees, vec![("x", 0)], |item| item.1);
+        assert_eq!(
+            names(&laid),
+            ["x", "fold [1] false"],
+            "alone, a quiet one gives the space no heads"
         );
     }
 

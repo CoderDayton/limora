@@ -1,10 +1,10 @@
 use super::toplevel;
-use crate::desktop::spaces::{Saved, Spaces};
+use crate::desktop::spaces::{Maker, Saved, Spaces};
 use limora_git::worktree::{self, Listing};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -31,7 +31,25 @@ pub struct Worktree {
     pub hidden: bool,
     pub new: bool,
     pub name: Option<String>,
+    /// In the system's temporary folder, where agents make throwaway ones.
+    pub temporary: bool,
+    pub maker: Option<Maker>,
     pub sessions: Vec<String>,
+}
+
+fn temporary(path: &Path) -> bool {
+    static ROOTS: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
+        [
+            std::env::temp_dir(),
+            "/tmp".into(),
+            "/var/tmp".into(),
+            "/var/folders".into(),
+        ]
+        .into_iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .collect()
+    });
+    ROOTS.iter().any(|root| path.starts_with(root))
 }
 
 impl Worktree {
@@ -229,6 +247,8 @@ pub(super) fn join(saved: &Saved, paths: &[PathBuf], listing: Option<&Listing>) 
                 hidden: kept.is_some_and(|kept| kept.hidden),
                 new: kept.is_some_and(|kept| kept.new),
                 name: kept.and_then(|kept| kept.name.clone()),
+                temporary: temporary(path),
+                maker: kept.and_then(|kept| kept.maker.clone()),
                 sessions: Vec::new(),
             }
         })

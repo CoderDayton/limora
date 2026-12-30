@@ -7,13 +7,17 @@ use crate::desktop::{
             clipped, glyph, hover_button, keyed, menu, menu_at, menu_item, menu_separator,
             meta_style, new_mark, zpx,
         },
-        theme::{self, icon, size, space, token},
+        theme::{
+            self, icon, size, space,
+            token::{self, Tone},
+        },
     },
-    workspace::Space,
+    workspace::{Space, Worktree},
 };
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div,
+    prelude::FluentBuilder,
 };
 use std::path::{Path, PathBuf};
 
@@ -42,6 +46,14 @@ impl Shell {
             space: space.path.clone(),
             worktree: worktree.path.clone(),
         };
+        let label = if worktree.temporary && worktree.branch.is_none() {
+            self.commit_label(worktree)
+        } else {
+            worktree.label()
+        };
+        let changed = (at > 0)
+            .then(|| self.changed_count(&worktree.path))
+            .flatten();
         let head = div()
             .id(group.clone())
             .group(group.clone())
@@ -64,10 +76,16 @@ impl Shell {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(token::text_secondary())
                     .line_height(zpx(WORKTREE_HEAD)),
-                worktree.label(),
+                label,
             ))
             .children((at == 0).then(|| self.line_counts(space)).flatten())
-            .when(worktree.new, |head| head.child(new_mark()))
+            .map(|head| match (changed, worktree.new) {
+                // Both would leave no room for the name.
+                (Some(count), true) => head.child(count.text_color(Tone::Accent.solid())),
+                (Some(count), false) => head.child(count),
+                (None, true) => head.child(new_mark()),
+                (None, false) => head,
+            })
             .child(div().flex_1())
             .child(
                 hover_button(
@@ -82,12 +100,23 @@ impl Shell {
         if worktree.main {
             return head.into_any_element();
         }
+        self.worktree_menu_on(head, space, worktree, cx)
+            .into_any_element()
+    }
+
+    pub(super) fn worktree_menu_on(
+        &self,
+        row: Stateful<Div>,
+        space: &Space,
+        worktree: &Worktree,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let point = self
             .menu_point
             .filter(|_| self.worktree_menu.as_ref() == Some(&worktree.path));
         let path = worktree.path.clone();
-        head.when_some(point, |head, at| {
-            head.child(
+        row.when_some(point, |row, at| {
+            row.child(
                 deferred(menu_at(at).child(self.worktree_menu_popup(
                     &space.path,
                     &worktree.path,
@@ -100,7 +129,6 @@ impl Shell {
             MouseButton::Right,
             self.right_click(move |at| SidebarAction::WorktreeMenu(path.clone(), at), cx),
         )
-        .into_any_element()
     }
 
     fn worktree_menu_popup(

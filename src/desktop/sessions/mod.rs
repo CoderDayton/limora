@@ -180,6 +180,7 @@ impl Shell {
                     this.apply(snapshot, cx);
                     this.share_cwds(cx);
                     this.read_if_moved(cx);
+                    this.read_worktrees(cx);
                     cx.notify();
                 }
             });

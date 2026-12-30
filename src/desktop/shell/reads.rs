@@ -3,13 +3,14 @@ use crate::desktop::{
     files::tabs::Doc,
     git::diff::Source,
     views::diff::parse_key,
-    workspace::{self, Query, Snapshot, Space, Target},
+    workspace::{self, Details, Query, Snapshot, Space, Target},
 };
 use gpui::Context;
 use limora_git::watch::Watch;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -37,6 +38,8 @@ pub(crate) struct Reads {
     repositories: HashMap<PathBuf, Slot>,
     stamps: HashMap<PathBuf, u64>,
     history: HashMap<String, Checked>,
+    details: Arc<Mutex<Details>>,
+    detailing: bool,
 }
 
 impl Default for Reads {
@@ -55,6 +58,8 @@ impl Default for Reads {
             repositories: HashMap::new(),
             stamps: HashMap::new(),
             history: HashMap::new(),
+            details: Default::default(),
+            detailing: false,
         }
     }
 }
@@ -287,6 +292,52 @@ impl Shell {
                 if std::mem::take(&mut this.reads.again) {
                     this.read_soon(cx);
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Read what the open spaces' linked worktrees show beside their names.
+    pub(crate) fn read_worktrees(&mut self, cx: &mut Context<Self>) {
+        if self.reads.detailing {
+            return;
+        }
+        let focused = self.current_space().map(|space| space.path.clone());
+        let spaces: Vec<Space> = self
+            .snapshot
+            .spaces
+            .iter()
+            .filter(|space| {
+                let focused = Some(&space.path) == focused.as_ref();
+                space.worktrees.len() > 1 && (focused || self.unfolded.contains(&space.path))
+            })
+            .cloned()
+            .collect();
+        if spaces.is_empty() {
+            return;
+        }
+        self.reads.detailing = true;
+        let (details, root) = (self.reads.details.clone(), self.root.clone());
+        cx.spawn(async move |this, cx| {
+            let (read, found) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut details = details.lock().unwrap_or_else(PoisonError::into_inner);
+                    details.read(&root, &spaces)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.reads.detailing = false;
+                let shown = &this.snapshot.spaces;
+                this.worktree_details.retain(|path, _| {
+                    let mut worktrees = shown.iter().flat_map(|space| &space.worktrees);
+                    worktrees.any(|worktree| &worktree.path == path)
+                });
+                this.worktree_details.extend(read);
+                if found {
+                    this.refresh_sessions(cx);
+                }
+                cx.notify();
             });
         })
         .detach();

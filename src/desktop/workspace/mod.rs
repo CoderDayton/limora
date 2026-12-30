@@ -1,12 +1,15 @@
 //! What the workspace chrome shows: the saved spaces with the coordinator's
 //! sessions inside them, and git and file state for the focused directory.
 //! Gathered off the UI thread.
+mod details;
 mod files;
+mod makers;
 mod sessions;
 mod spaces;
 mod worktrees;
 
 use crate::coordinator::{self, wire::Request};
+pub use details::{Detail, Details};
 pub use files::Entry;
 use files::files;
 pub use limora_git::{Badge, Git, Summary as SpaceGit};

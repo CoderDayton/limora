@@ -47,12 +47,7 @@ impl Shell {
             .items_center()
             .gap(zpx(space::S6));
         if row.grouped() {
-            let worktrees = row
-                .space
-                .worktrees
-                .iter()
-                .filter(|worktree| !worktree.hidden)
-                .count();
+            let worktrees = row.heads();
             let tabs = row.tabs();
             let plural = |count: usize| if count == 1 { "" } else { "s" };
             return line.child(clipped(
