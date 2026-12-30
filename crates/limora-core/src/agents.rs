@@ -585,11 +585,17 @@ mod tests {
                 command.env(SESSION_VAR, session);
             }
             let mut child = command.stdin(std::process::Stdio::piped()).spawn()?;
-            child
+            let wrote = child
                 .stdin
                 .take()
                 .unwrap()
-                .write_all(br#"{"session_id":"s-1","cwd":"/w","source":"startup"}"#)?;
+                .write_all(br#"{"session_id":"s-1","cwd":"/w","source":"startup"}"#);
+            match wrote {
+                // Outside a session the hook quits without reading.
+                Err(error)
+                    if session.is_none() && error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                wrote => wrote?,
+            }
             anyhow::ensure!(child.wait()?.success(), "hook failed");
             Ok(())
         };
